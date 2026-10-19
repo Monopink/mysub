@@ -21,11 +21,11 @@ dns:
   use-hosts: true
   use-system-hosts: false
   proxy-server-nameserver:
-    - 'https://1.1.1.1/dns-query'
-    - 'https://8.8.8.8/dns-query'
+    - 'https://doh.pub/dns-query'
+    - 'https://dns.alidns.com/dns-query'
   direct-nameserver:
-    - 'https://1.1.1.1/dns-query'
-    - 'https://8.8.8.8/dns-query'
+    - 'https://doh.pub/dns-query'
+    - 'https://dns.alidns.com/dns-query'
   nameserver:
     - 'https://1.1.1.1/dns-query#节点选择'
     - 'https://8.8.8.8/dns-query#节点选择'
