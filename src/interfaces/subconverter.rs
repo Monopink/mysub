@@ -649,7 +649,8 @@ fn should_forward_request_header(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::should_forward_request_header;
+    use super::{should_forward_request_header, RuleBases};
+    use crate::{ExternalSettings, SubconverterTarget};
 
     #[test]
     fn drops_hop_by_hop_and_encoding_headers() {
@@ -664,6 +665,128 @@ mod tests {
         assert!(should_forward_request_header("Authorization"));
         assert!(should_forward_request_header("X-Auth-Token"));
         assert!(should_forward_request_header("User-Agent"));
+    }
+
+    #[tokio::test]
+    async fn explicit_missing_base_errors_instead_of_falling_back() {
+        let mut bases = RuleBases {
+            clash_rule_base: "embedded://base/base/clash.yaml".into(),
+            ..Default::default()
+        };
+        let external = ExternalSettings {
+            clash_rule_base: "embedded://base/base/missing-dns-template.yaml".into(),
+            ..Default::default()
+        };
+        let err = bases
+            .check_external_bases(&external, "base")
+            .await
+            .unwrap_err();
+        assert!(err.contains("clash_rule_base"), "{err}");
+        assert!(err.contains("missing-dns-template.yaml"), "{err}");
+
+        bases.clash_rule_base = external.clash_rule_base;
+        let err = bases
+            .get_base_content(&SubconverterTarget::Clash, None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("missing-dns-template.yaml"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn omitted_base_remains_supported_and_embedded_base_renders_defaults() {
+        let mut bases = RuleBases::default();
+        bases
+            .check_external_bases(&ExternalSettings::default(), "base")
+            .await
+            .unwrap();
+        assert_eq!(
+            bases
+                .get_base_content(&SubconverterTarget::Clash, None)
+                .await
+                .unwrap(),
+            ""
+        );
+        bases.clash_rule_base = "embedded://base/base/clash.yaml".into();
+        let content = bases
+            .get_base_content(&SubconverterTarget::Clash, None)
+            .await
+            .unwrap();
+        assert!(content.contains("#🌐 墙外"), "{content}");
+        assert!(!content.contains("{{"));
+    }
+
+    #[tokio::test]
+    async fn empty_and_invalid_templates_error_instead_of_returning_unrendered_content() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("dns-template.yaml");
+        let bases = RuleBases {
+            clash_rule_base: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        for content in [
+            "",
+            "{% invalid-template %}",
+            "{% if false %}dns: {}{% endif %}",
+        ] {
+            std::fs::write(&path, content).unwrap();
+            assert!(bases
+                .get_base_content(&SubconverterTarget::Clash, None)
+                .await
+                .is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn shadowrocket_profiles_load_their_base_and_export_dns_settings() {
+        use crate::generator::config::formats::surge::proxy_to_surge;
+        use crate::models::{ExtraSettings, Proxy, ProxyType};
+
+        for name in ["beginner-shadowrocket", "apple-tv"] {
+            let external =
+                ExternalSettings::load_from_file(&format!("embedded://base/config/{}.ini", name))
+                    .await
+                    .unwrap();
+            let mut bases = RuleBases::default();
+            bases.check_external_bases(&external, "base").await.unwrap();
+            let base = bases
+                .get_base_content(&SubconverterTarget::Surge(4), None)
+                .await
+                .unwrap();
+            let mut extra = ExtraSettings::default();
+            extra.enable_rule_generator = false;
+            let output = proxy_to_surge(
+                &mut vec![Proxy {
+                    remark: "香港 01".into(),
+                    hostname: "node.example.com".into(),
+                    port: 443,
+                    proxy_type: ProxyType::Shadowsocks,
+                    encrypt_method: Some("aes-128-gcm".into()),
+                    password: Some("test-password".into()),
+                    ..Default::default()
+                }],
+                &base,
+                &mut Vec::new(),
+                &external.custom_proxy_groups,
+                4,
+                &mut extra,
+            )
+            .await;
+            for setting in [
+                "dns-server = https://",
+                "fallback-dns-server = https://",
+                "dns-direct-system = false",
+                "dns-direct-fallback-proxy = true",
+                "udp-policy-not-supported-behaviour = REJECT",
+            ] {
+                assert!(
+                    output.contains(setting),
+                    "{} missing {}: {}",
+                    name,
+                    setting,
+                    output
+                );
+            }
+        }
     }
 }
 
@@ -946,7 +1069,6 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
         if global.prepend_proxy_direct_ruleset {
             prepend_proxy_direct_ruleset(&mut ruleset_content, &nodes);
         }
-
     }
 
     // Generate output based on target
@@ -956,7 +1078,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&SubconverterTarget::Clash, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_clash(
                 &mut nodes,
                 &base,
@@ -964,14 +1086,14 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &config.proxy_groups,
                 false,
                 &mut config.extra,
-            )
+            )?
         }
         SubconverterTarget::ClashR => {
             info!("Generate target: ClashR");
             let base = config
                 .rule_bases
                 .get_base_content(&SubconverterTarget::ClashR, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_clash(
                 &mut nodes,
                 &base,
@@ -979,14 +1101,14 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &config.proxy_groups,
                 true,
                 &mut config.extra,
-            )
+            )?
         }
         SubconverterTarget::Surge(ver) => {
             info!("Generate target: Surge {}", ver);
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             let output = proxy_to_surge(
                 &mut nodes,
                 &base,
@@ -1027,7 +1149,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             let output = proxy_to_surge(
                 &mut nodes,
                 &base,
@@ -1067,7 +1189,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_mellow(
                 &mut nodes,
                 &base,
@@ -1082,7 +1204,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_ss_sub(&base, &mut nodes, &mut config.extra)
         }
         SubconverterTarget::SS => {
@@ -1114,7 +1236,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_quan(
                 &mut nodes,
                 &base,
@@ -1129,7 +1251,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_quanx(
                 &mut nodes,
                 &base,
@@ -1144,7 +1266,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_loon(
                 &mut nodes,
                 &base,
@@ -1168,7 +1290,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&config.target, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_singbox(
                 &mut nodes,
                 &base,
@@ -1185,7 +1307,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
             let base = config
                 .rule_bases
                 .get_base_content(&SubconverterTarget::Clash, config.template_args.as_ref())
-                .await;
+                .await?;
             proxy_to_clash(
                 &mut nodes,
                 &base,
@@ -1193,7 +1315,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &config.proxy_groups,
                 false,
                 &mut config.extra,
-            )
+            )?
         }
     };
 
@@ -1311,74 +1433,34 @@ fn prepend_proxy_direct_ruleset(ruleset_content: &mut Vec<RulesetContent>, nodes
 
 impl RuleBases {
     /// Load rule base content from files or URLs
-    pub async fn load_content(&self) -> HashMap<SubconverterTarget, String> {
+    pub async fn load_content(&self) -> Result<HashMap<SubconverterTarget, String>, String> {
         let mut base_content = HashMap::new();
-
-        let global = Settings::current();
-        let proxy_config = parse_proxy(&global.proxy_config);
-
-        // Helper function to load content from any supported resource location
-        let load_content = async move |path: &str| -> Option<String> {
-            if path.is_empty() {
-                return None;
-            }
-            let options = ResourceLoadOptions {
-                proxy: Some(&proxy_config),
-                scope_base_path: None,
-            };
-            match load_text(path, &options).await {
-                Ok(content) if content.is_empty() => {
-                    debug!("Empty content from resource: {}", path);
-                    None
+        for target in [
+            SubconverterTarget::Clash,
+            SubconverterTarget::Surge(3),
+            SubconverterTarget::Surfboard,
+            SubconverterTarget::Mellow,
+            SubconverterTarget::Quantumult,
+            SubconverterTarget::QuantumultX,
+            SubconverterTarget::Loon,
+            SubconverterTarget::SSSub,
+            SubconverterTarget::SingBox,
+        ] {
+            let content = self.get_base_content(&target, None).await?;
+            if !content.is_empty() {
+                match target {
+                    SubconverterTarget::Clash => {
+                        base_content.insert(SubconverterTarget::ClashR, content.clone());
+                    }
+                    SubconverterTarget::Surge(3) => {
+                        base_content.insert(SubconverterTarget::Surge(4), content.clone());
+                    }
+                    _ => {}
                 }
-                Ok(content) => Some(content),
-                Err(e) => {
-                    warn!("Failed to load rule base from {}: {}", path, e);
-                    None
-                }
+                base_content.insert(target, content);
             }
-        };
-
-        // Load rule bases for each target format
-        if let Some(content) = load_content(&self.clash_rule_base).await {
-            base_content.insert(SubconverterTarget::Clash, content.clone());
-            base_content.insert(SubconverterTarget::ClashR, content);
         }
-
-        if let Some(content) = load_content(&self.surge_rule_base).await {
-            base_content.insert(SubconverterTarget::Surge(3), content.clone());
-            base_content.insert(SubconverterTarget::Surge(4), content);
-        }
-
-        if let Some(content) = load_content(&self.surfboard_rule_base).await {
-            base_content.insert(SubconverterTarget::Surfboard, content);
-        }
-
-        if let Some(content) = load_content(&self.mellow_rule_base).await {
-            base_content.insert(SubconverterTarget::Mellow, content);
-        }
-
-        if let Some(content) = load_content(&self.quan_rule_base).await {
-            base_content.insert(SubconverterTarget::Quantumult, content);
-        }
-
-        if let Some(content) = load_content(&self.quanx_rule_base).await {
-            base_content.insert(SubconverterTarget::QuantumultX, content);
-        }
-
-        if let Some(content) = load_content(&self.loon_rule_base).await {
-            base_content.insert(SubconverterTarget::Loon, content);
-        }
-
-        if let Some(content) = load_content(&self.sssub_rule_base).await {
-            base_content.insert(SubconverterTarget::SSSub, content);
-        }
-
-        if let Some(content) = load_content(&self.singbox_rule_base).await {
-            base_content.insert(SubconverterTarget::SingBox, content);
-        }
-
-        base_content
+        Ok(base_content)
     }
 
     /// Get base content for a specific target
@@ -1386,31 +1468,9 @@ impl RuleBases {
         &self,
         target: &SubconverterTarget,
         template_args: Option<&TemplateArgs>,
-    ) -> String {
+    ) -> Result<String, String> {
         let global = Settings::current();
         let proxy_config = parse_proxy(&global.proxy_config);
-
-        // Helper function to load content from any supported resource location
-        let load_content = async move |path: &str| -> String {
-            if path.is_empty() {
-                return String::new();
-            }
-            let options = ResourceLoadOptions {
-                proxy: Some(&proxy_config),
-                scope_base_path: None,
-            };
-            match load_text(path, &options).await {
-                Ok(content) if content.is_empty() => {
-                    debug!("Empty content from resource: {}", path);
-                    String::new()
-                }
-                Ok(content) => content,
-                Err(e) => {
-                    warn!("Failed to load rule base from {}: {}", path, e);
-                    String::new()
-                }
-            }
-        };
 
         // Get path based on target
         let path = match target {
@@ -1423,32 +1483,46 @@ impl RuleBases {
             SubconverterTarget::Loon => &self.loon_rule_base,
             SubconverterTarget::SSSub => &self.sssub_rule_base,
             SubconverterTarget::SingBox => &self.singbox_rule_base,
-            _ => return String::new(),
+            _ => return Ok(String::new()),
         };
 
-        // Load the base content
-        let content = load_content(path).await;
-        if content.is_empty() {
-            return content;
+        // An omitted base is supported by rules/groups-only profiles.
+        if path.trim().is_empty() {
+            return Ok(String::new());
         }
 
-        // Apply template if template args are provided
-        if let Some(args) = template_args {
-            // Using template rendering
-            info!("Applying template to rule base for {}", target.to_str());
-            match crate::template::render_template(&content, args, &global.template_path) {
-                Ok(rendered) => {
-                    debug!("Successfully rendered template for rule base");
-                    rendered
-                }
-                Err(e) => {
-                    warn!("Failed to render template for rule base: {}", e);
-                    content // Return original content if rendering fails
-                }
-            }
-        } else {
-            content
+        let options = ResourceLoadOptions {
+            proxy: Some(&proxy_config),
+            scope_base_path: None,
+        };
+        let content = load_text(path, &options).await.map_err(|err| {
+            format!(
+                "Failed to load {} rule base {}: {}",
+                target.to_str(),
+                path,
+                err
+            )
+        })?;
+        if content.trim().is_empty() {
+            return Err(format!("{} rule base {} is empty", target.to_str(), path));
         }
+
+        let mut default_args = TemplateArgs::default();
+        default_args.request_params.target = Some(target.to_str().to_string());
+        let rendered = crate::template::render_template(
+            &content,
+            template_args.unwrap_or(&default_args),
+            &global.template_path,
+        )
+        .map_err(|err| format!("Failed to render rule base {}: {}", path, err))?;
+        if rendered.trim().is_empty() {
+            return Err(format!(
+                "{} rule base {} rendered empty",
+                target.to_str(),
+                path
+            ));
+        }
+        Ok(rendered)
     }
 
     /// Check and update rule bases with external configuration paths
@@ -1460,71 +1534,65 @@ impl RuleBases {
         &mut self,
         ext_conf: &crate::settings::external::ExternalSettings,
         base_path: &str,
-    ) {
-        Self::check_external_base(
-            &ext_conf.clash_rule_base,
-            &mut self.clash_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.surge_rule_base,
-            &mut self.surge_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.surfboard_rule_base,
-            &mut self.surfboard_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.mellow_rule_base,
-            &mut self.mellow_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.quan_rule_base,
-            &mut self.quan_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.quanx_rule_base,
-            &mut self.quanx_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.loon_rule_base,
-            &mut self.loon_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.sssub_rule_base,
-            &mut self.sssub_rule_base,
-            base_path,
-        )
-        .await;
-        Self::check_external_base(
-            &ext_conf.singbox_rule_base,
-            &mut self.singbox_rule_base,
-            base_path,
-        )
-        .await;
-    }
-
-    /// Check if a path is a link or exists in the base path and update the
-    /// destination if valid
-    async fn check_external_base(path: &str, dest: &mut String, base_path: &str) -> bool {
-        if resource_exists(path, Some(base_path)).await {
-            *dest = path.to_string();
-            true
-        } else {
-            false
+    ) -> Result<(), String> {
+        for (key, path, destination) in [
+            (
+                "clash_rule_base",
+                &ext_conf.clash_rule_base,
+                &mut self.clash_rule_base,
+            ),
+            (
+                "surge_rule_base",
+                &ext_conf.surge_rule_base,
+                &mut self.surge_rule_base,
+            ),
+            (
+                "surfboard_rule_base",
+                &ext_conf.surfboard_rule_base,
+                &mut self.surfboard_rule_base,
+            ),
+            (
+                "mellow_rule_base",
+                &ext_conf.mellow_rule_base,
+                &mut self.mellow_rule_base,
+            ),
+            (
+                "quan_rule_base",
+                &ext_conf.quan_rule_base,
+                &mut self.quan_rule_base,
+            ),
+            (
+                "quanx_rule_base",
+                &ext_conf.quanx_rule_base,
+                &mut self.quanx_rule_base,
+            ),
+            (
+                "loon_rule_base",
+                &ext_conf.loon_rule_base,
+                &mut self.loon_rule_base,
+            ),
+            (
+                "sssub_rule_base",
+                &ext_conf.sssub_rule_base,
+                &mut self.sssub_rule_base,
+            ),
+            (
+                "singbox_rule_base",
+                &ext_conf.singbox_rule_base,
+                &mut self.singbox_rule_base,
+            ),
+        ] {
+            if path.trim().is_empty() {
+                continue;
+            }
+            if !resource_exists(path, Some(base_path)).await {
+                return Err(format!(
+                    "{} cannot be loaded: {}. Workers require embedded://base/... or an HTTP(S) URL",
+                    key, path
+                ));
+            }
+            *destination = path.to_string();
         }
+        Ok(())
     }
 }

@@ -485,9 +485,15 @@ pub async fn sub_process(
             Ok(extconf) => {
                 debug!("Successfully loaded external config from {}", ext_config);
                 if !nodelist {
-                    rule_bases
+                    if let Err(err) = rule_bases
                         .check_external_bases(&extconf, &global.base_path)
-                        .await;
+                        .await
+                    {
+                        return Ok(SubResponse::error(
+                            format!("Configuration error: {}", err),
+                            400,
+                        ));
+                    }
                     builder.rule_bases(rule_bases);
 
                     if let Some(tpl_args) = extconf.tpl_args {
@@ -532,6 +538,10 @@ pub async fn sub_process(
             }
             Err(e) => {
                 error!("Failed to load external config from {}: {}", ext_config, e);
+                return Ok(SubResponse::error(
+                    format!("Failed to load external config {}: {}", ext_config, e),
+                    400,
+                ));
             }
         }
     }

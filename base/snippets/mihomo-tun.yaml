@@ -1,0 +1,11 @@
+# Optional desktop Mihomo overlay. Merge into the full exported configuration.
+# Client VPN/TUN permissions and platform DNS settings are still required.
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53

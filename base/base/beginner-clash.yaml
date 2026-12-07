@@ -5,6 +5,10 @@ mode: rule
 log-level: info
 ipv6: false
 
+# Converter-only validation; removed from the exported subscription.
+x-subconverter:
+  dns-guard: true
+
 dns:
   enable: true
   ipv6: false
@@ -20,12 +24,17 @@ dns:
     - www.msftconnecttest.com
   use-hosts: true
   use-system-hosts: false
+  # IP endpoints bootstrap encrypted DNS without a plaintext DNS lookup.
+  default-nameserver:
+    - 'https://223.5.5.5/dns-query'
+    - 'https://223.6.6.6/dns-query'
+  # Node and DIRECT lookups must not depend on an established proxy tunnel.
   proxy-server-nameserver:
-    - 'https://doh.pub/dns-query'
-    - 'https://dns.alidns.com/dns-query'
+    - 'https://223.5.5.5/dns-query#DIRECT'
+    - 'https://223.6.6.6/dns-query#DIRECT'
   direct-nameserver:
-    - 'https://doh.pub/dns-query'
-    - 'https://dns.alidns.com/dns-query'
+    - 'https://223.5.5.5/dns-query#DIRECT'
+    - 'https://223.6.6.6/dns-query#DIRECT'
   nameserver:
     - 'https://1.1.1.1/dns-query#节点选择'
     - 'https://8.8.8.8/dns-query#节点选择'

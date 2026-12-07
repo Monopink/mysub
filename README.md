@@ -92,6 +92,11 @@ CF_ACCESS_AUD=
 CF_ACCESS_ISSUER=
 ```
 
+## DNS Configuration
+
+DNS template behavior, client VPN/TUN setup, and verification:
+[DNS configuration](docs/dns.md).
+
 ## License
 
 GPL-3.0+ (same as upstream project license in this repository).
