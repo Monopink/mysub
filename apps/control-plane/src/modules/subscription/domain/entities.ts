@@ -96,3 +96,7 @@ export interface PullLog {
   resultBytes: number;
   error: string | null;
 }
+
+export interface PullLogEntry extends PullLog {
+  aliasDescription: string | null;
+}

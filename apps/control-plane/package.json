@@ -9,7 +9,7 @@
     "preview:cf": "wrangler dev",
     "deploy:cf": "opennextjs-cloudflare deploy",
     "start": "next start",
-    "test": "node --test tests/client-ip.test.mjs",
+    "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

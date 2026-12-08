@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { dateOnlyIso } from "@/modules/subscription/domain/rules";
+import { queryPullLogs } from "@/modules/subscription/application/pullLogs";
 import { getSubscriptionService } from "@/modules/subscription/interface/container";
 import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
 
@@ -67,6 +68,15 @@ export async function GET(request: Request) {
     const dateToRaw = url.searchParams.get("dateTo");
     const alias = url.searchParams.get("alias");
     const statusRaw = url.searchParams.get("status");
+    const hideUnmatchedRaw = url.searchParams.get("hideUnmatched");
+    if (
+      hideUnmatchedRaw !== null &&
+      hideUnmatchedRaw !== "true" &&
+      hideUnmatchedRaw !== "false"
+    ) {
+      return fail("invalid filter", 400, "hideUnmatched must be true or false");
+    }
+    const hideUnmatched = hideUnmatchedRaw === "true";
     const limit = parsePositiveInt(url.searchParams.get("limit"), 50, 200);
     const offset = parsePositiveInt(url.searchParams.get("offset"), 0, 100000);
 
@@ -99,32 +109,25 @@ export async function GET(request: Request) {
     const svc = getSubscriptionService();
 
     const dates = datesInRange(rangeFrom, rangeTo);
-    const chunks = await Promise.all(
-      dates.map((date) => svc.listPullLogsByDate(date))
-    );
-    const logs = chunks
-      .flat()
-      .sort((a, b) => b.ts.localeCompare(a.ts));
-
-    const filtered = logs.filter((item) => {
-      if (alias && item.alias !== alias) {
-        return false;
-      }
-      if (statusFilter !== null && item.status !== statusFilter) {
-        return false;
-      }
-      return true;
+    const [chunks, aliases] = await Promise.all([
+      Promise.all(dates.map((date) => svc.listPullLogsByDate(date))),
+      svc.listAliases(),
+    ]);
+    const page = queryPullLogs(chunks.flat(), aliases, {
+      alias,
+      status: statusFilter,
+      hideUnmatched,
+      limit,
+      offset,
     });
 
-    const items = filtered.slice(offset, offset + limit);
     return NextResponse.json({
       dateFrom: toDateOnlyIso(rangeFrom),
       dateTo: toDateOnlyIso(rangeTo),
       limit,
       offset,
-      total: filtered.length,
-      hasMore: offset + items.length < filtered.length,
-      items,
+      hideUnmatched,
+      ...page,
     });
   } catch (error) {
     return fail("failed to list pull logs", 500, String(error));

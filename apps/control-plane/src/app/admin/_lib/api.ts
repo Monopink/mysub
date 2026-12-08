@@ -3,7 +3,7 @@
 import type {
   AliasMapping,
   Profile,
-  PullLog,
+  PullLogEntry,
   Source,
   Template,
 } from "@/modules/subscription/domain/entities";
@@ -183,9 +183,10 @@ export type PullLogsResponse = {
   dateTo: string;
   limit: number;
   offset: number;
+  hideUnmatched: boolean;
   total: number;
   hasMore: boolean;
-  items: PullLog[];
+  items: PullLogEntry[];
 };
 
 export async function listPullLogs(params: {
@@ -193,6 +194,7 @@ export async function listPullLogs(params: {
   dateTo: string;
   alias?: string;
   status?: string;
+  hideUnmatched?: boolean;
   limit?: number;
   offset?: number;
 }): Promise<PullLogsResponse> {
@@ -204,6 +206,9 @@ export async function listPullLogs(params: {
   }
   if (params.status) {
     query.set("status", params.status);
+  }
+  if (params.hideUnmatched !== undefined) {
+    query.set("hideUnmatched", String(params.hideUnmatched));
   }
   query.set("limit", `${params.limit ?? 50}`);
   query.set("offset", `${params.offset ?? 0}`);

@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { Profile, PullLog } from "@/modules/subscription/domain/entities";
+import type { Profile } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -30,6 +31,7 @@ const schema = z.object({
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   alias: z.string(),
   status: z.string(),
+  hideUnmatched: z.boolean(),
   limit: z.number().int().min(1).max(200),
 });
 
@@ -40,6 +42,7 @@ const DEFAULT_FORM: FormValue = {
   dateTo: dateOnly(0),
   alias: "",
   status: "",
+  hideUnmatched: false,
   limit: 50,
 };
 
@@ -49,13 +52,12 @@ export default function PullLogsPage() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PullLogsResponse | null>(null);
   const [offset, setOffset] = useState(0);
+  const [appliedFilter, setAppliedFilter] = useState<FormValue>(DEFAULT_FORM);
 
   const form = useForm<FormValue>({
     resolver: zodResolver(schema),
     defaultValues: DEFAULT_FORM,
   });
-
-  const activeFilter = form.watch();
 
   const profileNameById = useMemo(
     () => new Map(profiles.map((item) => [item.id, item.name])),
@@ -85,20 +87,22 @@ export default function PullLogsPage() {
     };
   }, []);
 
-  async function load(nextOffset = 0) {
+  async function load(nextOffset = 0, filters = form.getValues()) {
     try {
       setLoading(true);
       setError("");
-      const value = schema.parse(form.getValues());
+      const value = schema.parse(filters);
       const response = await listPullLogs({
         dateFrom: value.dateFrom,
         dateTo: value.dateTo,
         alias: value.alias.trim() || undefined,
         status: value.status.trim() || undefined,
+        hideUnmatched: value.hideUnmatched,
         limit: value.limit,
         offset: nextOffset,
       });
       setOffset(nextOffset);
+      setAppliedFilter(value);
       setResult(response);
     } catch (err) {
       setError(formatApiError(err));
@@ -109,8 +113,8 @@ export default function PullLogsPage() {
 
   const hasPrev = offset > 0;
   const hasNext = Boolean(result?.hasMore);
-  const from = result ? offset + 1 : 0;
-  const to = result ? offset + result.items.length : 0;
+  const from = result?.items.length ? offset + 1 : 0;
+  const to = result?.items.length ? offset + result.items.length : 0;
   const total = result?.total ?? 0;
 
   const subtitle = useMemo(() => {
@@ -124,7 +128,7 @@ export default function PullLogsPage() {
     <div className="space-y-4">
       <PageTitle
         title="Pull Logs"
-        description="Query pull logs by date range, alias, and status code."
+        description="Query pull logs by date range, alias, and status code, with optional filtering of unmatched aliases."
       />
 
       <InlineError message={error} />
@@ -175,6 +179,15 @@ export default function PullLogsPage() {
                 <option value="200">200</option>
               </Select>
             </div>
+            <div className="space-y-1 self-end">
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox {...form.register("hideUnmatched")} />
+                <span>Hide unmatched aliases</span>
+              </label>
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Only show requests for currently configured aliases.
+              </p>
+            </div>
             <div className="flex items-end gap-2">
               <Button type="submit" disabled={loading}>
                 {loading ? "Loading..." : "Search"}
@@ -182,11 +195,13 @@ export default function PullLogsPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={loading}
                 onClick={() => {
                   form.reset(DEFAULT_FORM);
                   setResult(null);
                   setError("");
                   setOffset(0);
+                  setAppliedFilter(DEFAULT_FORM);
                 }}
               >
                 Reset
@@ -208,14 +223,16 @@ export default function PullLogsPage() {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => load(Math.max(0, offset - activeFilter.limit))}
+                onClick={() =>
+                  load(Math.max(0, offset - appliedFilter.limit), appliedFilter)
+                }
                 disabled={!hasPrev || loading}
               >
                 Prev
               </Button>
               <Button
                 variant="outline"
-                onClick={() => load(offset + activeFilter.limit)}
+                onClick={() => load(offset + appliedFilter.limit, appliedFilter)}
                 disabled={!hasNext || loading}
               >
                 Next
@@ -228,6 +245,7 @@ export default function PullLogsPage() {
                 <TR>
                   <TH>Time</TH>
                   <TH>Alias</TH>
+                  <TH>Alias Description</TH>
                   <TH>Profile</TH>
                   <TH>Status</TH>
                   <TH>Latency</TH>
@@ -238,10 +256,13 @@ export default function PullLogsPage() {
                 </TR>
               </THead>
               <TBody>
-                {(result?.items ?? []).map((item: PullLog, index) => (
+                {(result?.items ?? []).map((item, index) => (
                   <TR key={`${item.ts}-${item.alias}-${index}`}>
                     <TD>{new Date(item.ts).toLocaleString()}</TD>
                     <TD>{item.alias}</TD>
+                    <TD className="max-w-xs whitespace-pre-wrap break-words">
+                      {item.aliasDescription || "—"}
+                    </TD>
                     <TD>{profileNameById.get(item.profileId) ?? item.profileId}</TD>
                     <TD>{item.status}</TD>
                     <TD>{item.latencyMs} ms</TD>
