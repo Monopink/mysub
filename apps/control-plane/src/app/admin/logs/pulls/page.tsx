@@ -19,6 +19,7 @@ import {
   type PullLogsResponse,
 } from "@/app/admin/_lib/api";
 import { InlineError, PageTitle } from "@/app/admin/_components/common";
+import { PullLogRow } from "./_components/pull-log-row";
 
 function dateOnly(offsetDays = 0): string {
   const date = new Date();
@@ -53,6 +54,7 @@ export default function PullLogsPage() {
   const [result, setResult] = useState<PullLogsResponse | null>(null);
   const [offset, setOffset] = useState(0);
   const [appliedFilter, setAppliedFilter] = useState<FormValue>(DEFAULT_FORM);
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
   const form = useForm<FormValue>({
     resolver: zodResolver(schema),
@@ -104,6 +106,7 @@ export default function PullLogsPage() {
       setOffset(nextOffset);
       setAppliedFilter(value);
       setResult(response);
+      setExpandedIndex(null);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -125,7 +128,7 @@ export default function PullLogsPage() {
   }, [result]);
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <PageTitle
         title="Pull Logs"
         description="Query pull logs by date range, alias, and status code, with optional filtering of unmatched aliases."
@@ -202,6 +205,7 @@ export default function PullLogsPage() {
                   setError("");
                   setOffset(0);
                   setAppliedFilter(DEFAULT_FORM);
+                  setExpandedIndex(null);
                 }}
               >
                 Reset
@@ -239,39 +243,67 @@ export default function PullLogsPage() {
               </Button>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <Table>
+          <div
+            className="relative overflow-x-auto"
+            role="region"
+            aria-label="Pull log results"
+            tabIndex={0}
+          >
+            <Table className="min-w-[1040px] table-fixed">
+              <caption className="sr-only">
+                Pull request summaries. Expand Details to view the full user agent,
+                alias description, profile, and error.
+              </caption>
+              <colgroup>
+                <col className="w-[120px]" />
+                <col className="w-[190px]" />
+                <col className="w-[220px]" />
+                <col className="w-[116px]" />
+                <col className="w-[112px]" />
+                <col className="w-[184px]" />
+                <col className="w-[88px]" />
+              </colgroup>
               <THead>
                 <TR>
-                  <TH>Time</TH>
-                  <TH>Alias</TH>
-                  <TH>Alias Description</TH>
-                  <TH>Profile</TH>
-                  <TH>Status</TH>
-                  <TH>Latency</TH>
-                  <TH>Bytes</TH>
-                  <TH>IP</TH>
-                  <TH>UA</TH>
-                  <TH>Error</TH>
+                  <TH scope="col">Time</TH>
+                  <TH scope="col">Alias / Description</TH>
+                  <TH scope="col">Client / UA</TH>
+                  <TH scope="col">Status</TH>
+                  <TH scope="col">Latency / Size</TH>
+                  <TH scope="col">IP</TH>
+                  <TH scope="col">Details</TH>
                 </TR>
               </THead>
               <TBody>
                 {(result?.items ?? []).map((item, index) => (
-                  <TR key={`${item.ts}-${item.alias}-${index}`}>
-                    <TD>{new Date(item.ts).toLocaleString()}</TD>
-                    <TD>{item.alias}</TD>
-                    <TD className="max-w-xs whitespace-pre-wrap break-words">
-                      {item.aliasDescription || "—"}
-                    </TD>
-                    <TD>{profileNameById.get(item.profileId) ?? item.profileId}</TD>
-                    <TD>{item.status}</TD>
-                    <TD>{item.latencyMs} ms</TD>
-                    <TD>{item.resultBytes}</TD>
-                    <TD>{item.ip}</TD>
-                    <TD className="max-w-xs break-all">{item.ua}</TD>
-                    <TD className="max-w-xs break-all">{item.error ?? ""}</TD>
-                  </TR>
+                  <PullLogRow
+                    key={`${item.ts}-${item.alias}-${index}`}
+                    item={item}
+                    profileName={
+                      profileNameById.get(item.profileId) ?? item.profileId
+                    }
+                    expanded={expandedIndex === index}
+                    onToggle={() =>
+                      setExpandedIndex((current) =>
+                        current === index ? null : index
+                      )
+                    }
+                  />
                 ))}
+                {!result?.items.length && (
+                  <TR>
+                    <TD
+                      colSpan={7}
+                      className="py-10 text-center text-[var(--muted-foreground)]"
+                    >
+                      {loading
+                        ? "Loading..."
+                        : result
+                          ? "No matching pull logs."
+                          : "Choose filters and search to view pull logs."}
+                    </TD>
+                  </TR>
+                )}
               </TBody>
             </Table>
           </div>
