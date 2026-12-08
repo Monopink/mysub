@@ -21,6 +21,8 @@ Subscription aggregation service for multi-device use, based on `subconverter-rs
 
 ## Deploy (Cloudflare)
 
+The control plane requires Node.js 22.12.0 or newer. GitHub Actions uses Node.js 22.
+
 ### Recommended: GitHub Actions Auto Deploy
 
 Workflow file:
@@ -66,7 +68,7 @@ Control plane:
 
 ```bash
 cd apps/control-plane
-npm install
+npm ci
 npm run build:cf
 npm run deploy:cf
 ```
