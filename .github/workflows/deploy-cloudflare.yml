@@ -85,6 +85,10 @@ jobs:
         working-directory: apps/control-plane
         run: npm ci --no-audit --no-fund
 
+      - name: Test Control Plane
+        working-directory: apps/control-plane
+        run: npm test
+
       - name: Build Control Plane
         working-directory: apps/control-plane
         run: npm run build:cf
