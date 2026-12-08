@@ -1,0 +1,84 @@
+# Office proxy allowlist. Unlisted destinations use the profile's DIRECT fallback.
+# Keep shared infrastructure scoped to exact hosts; do not import whole providers.
+
+# TikTok / TikTok Shop, including media required for operations
+DOMAIN-SUFFIX,tiktok.com
+DOMAIN-SUFFIX,tiktokv.com
+DOMAIN-SUFFIX,tiktokv.us
+DOMAIN-SUFFIX,tiktokd.net
+DOMAIN-SUFFIX,tiktokd.org
+DOMAIN-SUFFIX,tiktokcdn.com
+DOMAIN-SUFFIX,tiktokcdn-us.com
+DOMAIN-SUFFIX,musical.ly
+DOMAIN-SUFFIX,muscdn.com
+DOMAIN-SUFFIX,tik-tokapi.com
+DOMAIN-SUFFIX,ttwstatic.com
+DOMAIN-SUFFIX,ttwebview.com
+DOMAIN-SUFFIX,tiktokshop.com
+DOMAIN-SUFFIX,tiktokglobalshop.com
+DOMAIN-SUFFIX,tiktokshopglobalselling.com
+DOMAIN,p16-tiktokcdn-com.akamaized.net
+DOMAIN,lf16-tiktok-common.ibytedtos.com
+DOMAIN,lf16-tiktok-web.ibytedtos.com
+DOMAIN,starling-oversea.byteoversea.com
+DOMAIN,vmweb-sg.byteoversea.com
+DOMAIN,sf16-short-sg.bytedapm.com
+
+# Google Search and a small set of regional entry points
+DOMAIN,google.com
+DOMAIN,www.google.com
+DOMAIN,google.co.jp
+DOMAIN,www.google.co.jp
+DOMAIN,google.com.hk
+DOMAIN,www.google.com.hk
+DOMAIN,google.com.tw
+DOMAIN,www.google.com.tw
+DOMAIN,encrypted-tbn0.gstatic.com
+DOMAIN,encrypted-tbn1.gstatic.com
+DOMAIN,encrypted-tbn2.gstatic.com
+DOMAIN,encrypted-tbn3.gstatic.com
+
+# Gmail, including native mail protocols and attachments
+DOMAIN,mail.google.com
+DOMAIN-SUFFIX,gmail.com
+DOMAIN-SUFFIX,googlemail.com
+DOMAIN,gmail.googleapis.com
+DOMAIN,mail-attachment.googleusercontent.com
+
+# Google Translate
+DOMAIN,translate.google.com
+DOMAIN,translate.googleapis.com
+DOMAIN,translate-pa.googleapis.com
+DOMAIN,translate.googleusercontent.com
+
+# Google login, CAPTCHA and shared static resources used by the services above
+DOMAIN,accounts.google.com
+DOMAIN,consent.google.com
+DOMAIN,oauth2.googleapis.com
+DOMAIN,apis.google.com
+DOMAIN,ogs.google.com
+DOMAIN,accounts.gstatic.com
+DOMAIN,ssl.gstatic.com
+DOMAIN,www.gstatic.com
+DOMAIN,fonts.gstatic.com
+DOMAIN,fonts.googleapis.com
+DOMAIN,www.recaptcha.net
+
+# ChatGPT web/app, authentication, static assets and attachments
+# Deliberately excludes the general OpenAI API, developer platform and Sora.
+DOMAIN-SUFFIX,chatgpt.com
+DOMAIN-SUFFIX,chat.openai.com
+DOMAIN-SUFFIX,auth.openai.com
+DOMAIN,auth0.openai.com
+DOMAIN-SUFFIX,oaistatic.com
+DOMAIN-SUFFIX,oaiusercontent.com
+DOMAIN-SUFFIX,oaistatsig.com
+DOMAIN,cdn.openaimerge.com
+DOMAIN,cdn.platform.openai.com
+DOMAIN,cdn.workos.com
+DOMAIN,forwarder.workos.com
+DOMAIN,frontend-apps-multi-region.workos.com
+DOMAIN,setup.workos.com
+DOMAIN,images.workoscdn.com
+DOMAIN,workos.imgix.net
+DOMAIN,challenges.cloudflare.com

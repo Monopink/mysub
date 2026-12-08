@@ -534,6 +534,7 @@ mod tests {
 
         for name in [
             "beginner-clash",
+            "office-clash",
             "universal",
             "main",
             "main-backup",

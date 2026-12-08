@@ -7,7 +7,7 @@
 
 | 配置 | 基础模板 | 默认 DNS 出口 |
 | --- | --- | --- |
-| `beginner-clash` | `beginner-clash.yaml` | `节点选择` |
+| `beginner-clash`、`office-clash` | `beginner-clash.yaml` | `节点选择` |
 | `universal`、`main`、`apple-tv` 的 Clash 输出 | `clash.yaml` | `🌐 墙外` |
 | `main-backup` 的 Clash 输出 | `clash.yaml` | `🌐 国际` |
 | `beginner-shadowrocket`、`apple-tv` 的 Shadowrocket 输出 | `beginner-shadowrocket.conf` | 按 Shadowrocket 的代理规则处理 |

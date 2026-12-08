@@ -108,6 +108,10 @@ DNS template behavior, client VPN/TUN setup, and verification:
 Main profile routing, download boundaries, source exclusions, and health checks:
 [Routing configuration](docs/routing.md).
 
+Lightweight office profile for TikTok, Google Search/Gmail/Translate, and ChatGPT,
+with direct routing for all unlisted destinations:
+[Office configuration](docs/office.md).
+
 ## License
 
 GPL-3.0+ (same as upstream project license in this repository).
