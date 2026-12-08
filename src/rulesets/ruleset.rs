@@ -2,12 +2,43 @@
 use futures::future::{join_all, LocalBoxFuture};
 use log::{debug, info, warn}; // Import for parallel execution
 
+use crate::generator::ruleconvert::convert_ruleset;
 use crate::models::ruleset::{get_ruleset_type_from_url, RulesetContent, RulesetType};
 use crate::models::RulesetConfig;
 use crate::resources::{load_text, ResourceLoadOptions};
 use crate::utils::http::{parse_proxy, ProxyConfig};
 use crate::utils::memory_cache;
 use crate::Settings;
+
+/// Filter a normalized copy; cached upstream content remains available to
+/// profiles which do not opt into exclusions.
+fn apply_rule_exclusions(
+    content: String,
+    rule_type: RulesetType,
+    exclude_rules: &[String],
+) -> (String, RulesetType) {
+    if exclude_rules.is_empty() {
+        return (content, rule_type);
+    }
+    let normalize = |line: &str| {
+        line.split("//")
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let exclusions: std::collections::HashSet<_> =
+        exclude_rules.iter().map(|rule| normalize(rule)).collect();
+    let normalized = convert_ruleset(&content, rule_type);
+    let filtered = normalized
+        .lines()
+        .filter(|line| !exclusions.contains(&normalize(line)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (filtered, RulesetType::Surge)
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct RulesetRefreshReport {
@@ -76,12 +107,14 @@ pub async fn refresh_rulesets(
 
     // Create a vector of boxed futures for parallel ruleset fetching
     let mut fetch_futures: Vec<LocalBoxFuture<'static, FetchResult>> = Vec::new();
+    let mut ordered_rulesets = Vec::new();
 
     // Prepare futures for all rulesets (inline handled separately later)
-    for ruleset_config in ruleset_list {
+    for (index, ruleset_config) in ruleset_list.iter().enumerate() {
         let rule_group = ruleset_config.group.clone();
         let rule_url = ruleset_config.url.clone();
         let interval = ruleset_config.interval;
+        let exclude_rules = ruleset_config.exclude_rules.clone();
 
         // Handle inline rules directly
         if let Some(pos) = rule_url.find("[]") {
@@ -92,7 +125,7 @@ pub async fn refresh_rulesets(
             );
             let mut ruleset = RulesetContent::new("", &rule_group);
             ruleset.set_rule_content(&rule_url[pos..]); // Use original url with "[]" prefix
-            ruleset_content_array.push(ruleset);
+            ordered_rulesets.push((index, ruleset));
             report.inline += 1;
             continue; // Skip fetching for inline rules
         }
@@ -123,6 +156,8 @@ pub async fn refresh_rulesets(
                                 .await;
 
                         FetchResult {
+                            index,
+                            exclude_rules,
                             url: fetch_url,
                             group: rule_group,
                             original_url: original_url_clone, // Use cloned original URL
@@ -156,6 +191,8 @@ pub async fn refresh_rulesets(
                     fetch_ruleset(&fetch_url, &proxy_clone, cache_ruleset, async_fetch).await;
 
                 FetchResult {
+                    index,
+                    exclude_rules,
                     url: fetch_url, // Use fetch_url (which is same as original_url here)
                     group: rule_group,
                     original_url: original_url_clone,
@@ -175,15 +212,17 @@ pub async fn refresh_rulesets(
     // Process results
     for result in results {
         if let Some(content) = result.content {
+            let (content, rule_type) =
+                apply_rule_exclusions(content, result.url_type, &result.exclude_rules);
             // Set ruleset properties
             let mut ruleset = RulesetContent::new(&result.url, &result.group); // Use the fetched URL (without prefix)
             ruleset.rule_path_typed = result.original_url; // Store the original URL with type prefix
-            ruleset.rule_type = result.url_type;
+            ruleset.rule_type = rule_type;
             ruleset.update_interval = result.interval;
 
             // Set rule content
             ruleset.set_rule_content(&content);
-            ruleset_content_array.push(ruleset);
+            ordered_rulesets.push((result.index, ruleset));
             report.fetch_ok += 1;
         } else {
             // Log error if fetching failed
@@ -195,6 +234,8 @@ pub async fn refresh_rulesets(
             report.failed_urls.push(result.original_url);
         }
     }
+    ordered_rulesets.sort_by_key(|(index, _)| *index);
+    ruleset_content_array.extend(ordered_rulesets.into_iter().map(|(_, ruleset)| ruleset));
     report
 }
 
@@ -271,9 +312,11 @@ pub async fn refresh_rulesets(
         // Process the result
         match content_result {
             Ok(content) => {
+                let (content, rule_type) =
+                    apply_rule_exclusions(content, detected_type, &ruleset_config.exclude_rules);
                 let mut ruleset = RulesetContent::new(&fetch_url, &rule_group); // Use fetched URL
                 ruleset.rule_path_typed = original_url; // Store original URL
-                ruleset.rule_type = detected_type;
+                ruleset.rule_type = rule_type;
                 ruleset.update_interval = interval;
                 ruleset.set_rule_content(&content);
                 ruleset_content_array.push(ruleset);
@@ -296,6 +339,8 @@ pub async fn refresh_rulesets(
 /// Helper struct to store fetch results and metadata
 #[cfg(not(target_arch = "wasm32"))]
 struct FetchResult {
+    index: usize,
+    exclude_rules: Vec<String>,
     url: String,
     group: String,
     original_url: String,
@@ -313,6 +358,93 @@ mod tests {
     // Create a test proxy
     fn create_test_proxy() -> ProxyConfig {
         parse_proxy("NONE")
+    }
+
+    #[test]
+    fn exclusions_remove_only_exact_rules_after_source_conversion() {
+        let rules = "DOMAIN-SUFFIX, akamaized.net // shared CDN\n\
+                     DOMAIN,audio4-ak-spotify-com.akamaized.net\n\
+                     DOMAIN-SUFFIX,spotify-com.akamaized.net\n\
+                     DOMAIN,akamaized.net\n\
+                     IP-CIDR,192.0.2.0/24,no-resolve\n";
+        let exclusions = vec!["DOMAIN-SUFFIX,akamaized.net".into()];
+        for (content, rule_type) in [
+            (rules.to_string(), RulesetType::Surge),
+            (
+                format!(
+                    "payload:\n{}",
+                    rules
+                        .lines()
+                        .map(|line| format!("  - '{line}'\n"))
+                        .collect::<String>()
+                ),
+                RulesetType::ClashClassical,
+            ),
+        ] {
+            let (filtered, filtered_type) = apply_rule_exclusions(content, rule_type, &exclusions);
+            assert_eq!(filtered_type, RulesetType::Surge);
+            assert!(!filtered.contains("shared CDN"));
+            for retained in rules.lines().skip(1) {
+                assert!(filtered.contains(retained), "{retained}");
+            }
+        }
+
+        let (filtered, _) = apply_rule_exclusions(
+            "IP-CIDR,192.0.2.0/24\nIP-CIDR,192.0.2.0/24,no-resolve".into(),
+            RulesetType::Surge,
+            &["IP-CIDR,192.0.2.0/24".into()],
+        );
+        assert_eq!(filtered, "IP-CIDR,192.0.2.0/24,no-resolve");
+    }
+
+    #[tokio::test]
+    async fn refresh_preserves_input_order_and_does_not_filter_shared_cache() {
+        use crate::generator::ruleconvert::ruleset_to_clash_str;
+
+        let source = "embedded://base/rules/clash/download.list";
+        let configs = vec![
+            RulesetConfig {
+                group: "Filtered".into(),
+                url: source.into(),
+                exclude_rules: vec!["DOMAIN,download.microsoft.com".into()],
+                ..Default::default()
+            },
+            RulesetConfig {
+                group: "Inline".into(),
+                url: "[]DOMAIN,inline.example.com".into(),
+                ..Default::default()
+            },
+            RulesetConfig {
+                group: "Unfiltered".into(),
+                url: source.into(),
+                ..Default::default()
+            },
+            RulesetConfig {
+                group: "Default".into(),
+                url: "[]FINAL".into(),
+                ..Default::default()
+            },
+        ];
+        let mut content = Vec::new();
+        let report = refresh_rulesets(&configs, &mut content).await;
+        assert_eq!(report.fetch_ok, 2);
+        assert_eq!(report.inline, 2);
+        assert_eq!(report.fetch_fail, 0);
+        let groups: Vec<_> = content
+            .iter()
+            .map(|ruleset| ruleset.group.as_str())
+            .collect();
+        assert_eq!(groups, ["Filtered", "Inline", "Unfiltered", "Default"]);
+        let output = ruleset_to_clash_str(&serde_yaml::Value::Null, &content, true, true);
+        assert!(!output.contains("DOMAIN,download.microsoft.com,Filtered"));
+        assert!(output.contains("DOMAIN,download.microsoft.com,Unfiltered"));
+        assert!(output.contains("DOMAIN,officecdn.microsoft.com,Filtered"));
+        assert!(output.ends_with("  - MATCH,Default\n"));
+
+        let raw = fetch_ruleset(source, &create_test_proxy(), 3600, false)
+            .await
+            .unwrap();
+        assert!(raw.contains("DOMAIN,download.microsoft.com"));
     }
 
     #[test]

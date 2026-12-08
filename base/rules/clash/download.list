@@ -1,6 +1,23 @@
 DOMAIN-SUFFIX,download.adobe.com
 DOMAIN-SUFFIX,e-daixia.top
 
+# Microsoft software and Office payloads
+DOMAIN,download.microsoft.com
+DOMAIN,officecdn.microsoft.com
+DOMAIN,officecdn.microsoft.com.edgesuite.net
+DOMAIN,officecdn-microsoft-com.akamaized.net
+
+# JetBrains installers
+DOMAIN,download.jetbrains.com
+
+# Apple software update payloads
+DOMAIN,swcdn.apple.com
+DOMAIN,swdownload.apple.com
+DOMAIN,updates.cdn-apple.com
+DOMAIN,updates-http.cdn-apple.com
+DOMAIN,appldnld.apple.com
+DOMAIN,appldnld.apple.com.edgesuite.net
+
 # Steam
 DOMAIN,egdownload.fastly-edge.com
 DOMAIN,steamcdn-a.akamaihd.net

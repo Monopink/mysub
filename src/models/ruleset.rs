@@ -53,6 +53,8 @@ pub struct RulesetConfig {
     pub group: String,
     pub url: String,
     pub interval: u32,
+    /// Exact source rules to omit, before attaching the destination group.
+    pub exclude_rules: Vec<String>,
 }
 
 pub type RulesetConfigs = Vec<RulesetConfig>;

@@ -155,7 +155,7 @@ pub struct ClashProxyGroup {
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub interval: u32,
 
-    /// Timeout in seconds for tests
+    /// Timeout in milliseconds for Clash health checks
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub timeout: u32,
 
@@ -222,6 +222,16 @@ impl From<&ProxyGroupConfig> for ClashProxyGroup {
             persistent: config.persistent,
             evaluate_before_use: config.evaluate_before_use,
         };
+
+        if matches!(
+            config.group_type,
+            ProxyGroupType::LoadBalance
+                | ProxyGroupType::URLTest
+                | ProxyGroupType::Smart
+                | ProxyGroupType::Fallback
+        ) {
+            clash_group.timeout = config.timeout.saturating_mul(1000);
+        }
 
         // Add type-specific fields
         match config.group_type {
@@ -360,4 +370,29 @@ pub fn example_clash_groups() -> Vec<ClashProxyGroup> {
 
     // Convert to Clash format
     convert_proxy_groups(&groups, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ProxyGroupConfigs;
+    use crate::settings::ini_bindings::FromIni;
+
+    #[test]
+    fn health_check_timeout_is_converted_from_seconds_to_milliseconds() {
+        let groups = ProxyGroupConfigs::from_ini(&[
+            "Auto`url-test`.*`https://example.com`300,7,100".into(),
+            "Backup`fallback`.*`https://example.com`300,,50".into(),
+            "Balance`load-balance`.*`https://example.com`600,3,50".into(),
+            "Manual`select`.*".into(),
+        ]);
+        for (group, timeout) in groups.iter().zip([7000, 5000, 3000, 0]) {
+            let output = serde_yaml::to_value(ClashProxyGroup::from(group)).unwrap();
+            if timeout == 0 {
+                assert!(output.get("timeout").is_none());
+            } else {
+                assert_eq!(output["timeout"].as_u64(), Some(timeout));
+            }
+        }
+    }
 }

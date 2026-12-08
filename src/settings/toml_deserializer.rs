@@ -61,6 +61,7 @@ pub struct RulesetConfigInToml {
     #[serde(rename = "type")]
     pub ruleset_type: Option<String>,
     pub interval: Option<u32>,
+    pub exclude_rules: Vec<String>,
     pub import: Option<String>,
 }
 
@@ -80,6 +81,7 @@ impl Into<RulesetConfig> for RulesetConfigInToml {
             url: self.ruleset.unwrap_or_default(),
             group: self.group,
             interval: self.interval.unwrap_or(300),
+            exclude_rules: self.exclude_rules,
         }
     }
 }

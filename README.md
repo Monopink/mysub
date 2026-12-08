@@ -105,6 +105,9 @@ CF_ACCESS_ISSUER=
 DNS template behavior, client VPN/TUN setup, and verification:
 [DNS configuration](docs/dns.md).
 
+Main profile routing, download boundaries, source exclusions, and health checks:
+[Routing configuration](docs/routing.md).
+
 ## License
 
 GPL-3.0+ (same as upstream project license in this repository).
