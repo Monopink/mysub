@@ -89,6 +89,9 @@ export interface PullLog {
   ts: string;
   alias: string;
   profileId: string;
+  // Request-time snapshots. Older stored logs may omit these fields.
+  profileName?: string | null;
+  aliasDescription?: string | null;
   ip: string;
   ua: string;
   status: number;
@@ -98,5 +101,8 @@ export interface PullLog {
 }
 
 export interface PullLogEntry extends PullLog {
+  profileName: string | null;
   aliasDescription: string | null;
+  // Display fallback for logs without a description snapshot.
+  currentAliasDescription: string | null;
 }

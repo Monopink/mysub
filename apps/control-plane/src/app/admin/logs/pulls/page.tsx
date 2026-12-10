@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { Profile } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,7 +13,6 @@ import { Select } from "@/components/ui/select";
 import { TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
-  listProfiles,
   listPullLogs,
   type PullLogsResponse,
 } from "@/app/admin/_lib/api";
@@ -48,7 +46,6 @@ const DEFAULT_FORM: FormValue = {
 };
 
 export default function PullLogsPage() {
-  const [profiles, setProfiles] = useState<Profile[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PullLogsResponse | null>(null);
@@ -60,34 +57,6 @@ export default function PullLogsPage() {
     resolver: zodResolver(schema),
     defaultValues: DEFAULT_FORM,
   });
-
-  const profileNameById = useMemo(
-    () => new Map(profiles.map((item) => [item.id, item.name])),
-    [profiles]
-  );
-
-  useEffect(() => {
-    let alive = true;
-
-    async function loadProfiles() {
-      try {
-        const items = await listProfiles();
-        if (alive) {
-          setProfiles(items);
-        }
-      } catch (err) {
-        if (alive) {
-          setError(formatApiError(err));
-        }
-      }
-    }
-
-    void loadProfiles();
-
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   async function load(nextOffset = 0, filters = form.getValues()) {
     try {
@@ -266,7 +235,7 @@ export default function PullLogsPage() {
               <THead>
                 <TR>
                   <TH scope="col">Time</TH>
-                  <TH scope="col">Alias / Description</TH>
+                  <TH scope="col">Description / Alias</TH>
                   <TH scope="col">Client / UA</TH>
                   <TH scope="col">Status</TH>
                   <TH scope="col">Latency / Size</TH>
@@ -279,9 +248,6 @@ export default function PullLogsPage() {
                   <PullLogRow
                     key={`${item.ts}-${item.alias}-${index}`}
                     item={item}
-                    profileName={
-                      profileNameById.get(item.profileId) ?? item.profileId
-                    }
                     expanded={expandedIndex === index}
                     onToggle={() =>
                       setExpandedIndex((current) =>

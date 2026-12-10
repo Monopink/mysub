@@ -19,12 +19,6 @@ Subscription aggregation service for multi-device use, based on `subconverter-rs
 - Admin API: `/api/admin/*`
 - Admin UI: `/admin/*`
 
-In **Admin → Pull Logs**, enable **Hide unmatched aliases** and click **Search**
-to show requests for currently configured aliases. Filtering applies before
-pagination and keeps failed requests for configured aliases. The **Alias Description**
-column shows the current alias description, including for older logs. Deleted
-aliases are treated as unmatched.
-
 ## Deploy (Cloudflare)
 
 The control plane requires Node.js 22.12.0 or newer. GitHub Actions uses Node.js 22.

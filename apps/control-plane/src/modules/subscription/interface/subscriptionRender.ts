@@ -3,6 +3,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type {
   AliasMapping,
   Profile,
+  PullLog,
   Source,
   TargetType,
   Template,
@@ -561,13 +562,21 @@ export async function renderAliasSubscription(
   const svc = getSubscriptionService();
   const ip = clientIpFromHeaders(request.headers);
   const ua = request.headers.get("user-agent") ?? "";
+  let logContext: Pick<
+    PullLog,
+    "alias" | "profileId" | "profileName" | "aliasDescription"
+  > = {
+    alias,
+    profileId: "unknown",
+    profileName: null,
+    aliasDescription: null,
+  };
 
   try {
     const resolved = await svc.resolveAlias(alias);
     if (!resolved) {
       await svc.appendPullLog({
-        alias,
-        profileId: "unknown",
+        ...logContext,
         ip,
         ua,
         status: 404,
@@ -578,10 +587,18 @@ export async function renderAliasSubscription(
       return notFoundResponse();
     }
 
+    // Capture names before conversion/cache access so subsequent failures retain
+    // the resolved identity and later edits cannot alter this request's log.
+    logContext = {
+      alias: resolved.alias.alias,
+      profileId: resolved.profile.id,
+      profileName: resolved.profile.name,
+      aliasDescription: resolved.alias.description?.trim() || null,
+    };
+
     if (resolved.sources.length === 0) {
       await svc.appendPullLog({
-        alias,
-        profileId: resolved.profile.id,
+        ...logContext,
         ip,
         ua,
         status: 400,
@@ -683,8 +700,7 @@ export async function renderAliasSubscription(
     }
 
     await svc.appendPullLog({
-      alias: resolved.alias.alias,
-      profileId: resolved.profile.id,
+      ...logContext,
       ip,
       ua,
       status,
@@ -698,8 +714,7 @@ export async function renderAliasSubscription(
     const timeoutError = error instanceof Error && error.message.includes("converter request timeout");
     const status = timeoutError ? 504 : 500;
     await svc.appendPullLog({
-      alias,
-      profileId: "unknown",
+      ...logContext,
       ip,
       ua,
       status,

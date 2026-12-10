@@ -37,7 +37,10 @@ export function queryPullLogs(
     .slice(query.offset, query.offset + query.limit)
     .map((item) => ({
       ...item,
-      aliasDescription: aliasesByName.get(item.alias)?.description?.trim() || null,
+      profileName: item.profileName ?? null,
+      aliasDescription: item.aliasDescription ?? null,
+      currentAliasDescription:
+        aliasesByName.get(item.alias)?.description?.trim() || null,
     }));
 
   return {

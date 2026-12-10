@@ -172,17 +172,19 @@ function DetailField({
 
 export function PullLogRow({
   item,
-  profileName,
   expanded,
   onToggle,
 }: {
   item: PullLogEntry;
-  profileName: string;
   expanded: boolean;
   onToggle: () => void;
 }) {
   const detailsId = useId();
   const date = new Date(item.ts);
+  const recordedDescription = item.aliasDescription?.trim();
+  const description =
+    recordedDescription || item.currentAliasDescription?.trim();
+  const profileName = item.profileName?.trim();
   const statusColor =
     item.status >= 500
       ? "bg-red-500/10 text-red-700 dark:text-red-300"
@@ -212,15 +214,20 @@ export function PullLogRow({
           </time>
         </TD>
         <TD>
-          <div className="truncate font-medium" title={item.alias}>
-            {item.alias}
-          </div>
           <div
-            className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-[var(--muted-foreground)] [overflow-wrap:anywhere]"
-            title={item.aliasDescription || undefined}
+            className="line-clamp-2 whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
+            title={description || item.alias}
           >
-            {item.aliasDescription || "—"}
+            {description || item.alias}
           </div>
+          {description && (
+            <div
+              className="mt-1 truncate font-mono text-xs leading-5 text-[var(--muted-foreground)]"
+              title={item.alias}
+            >
+              {item.alias}
+            </div>
+          )}
         </TD>
         <TD>
           <div
@@ -290,15 +297,28 @@ export function PullLogRow({
               aria-label={`Request details for ${item.alias}`}
               className="grid max-w-full gap-x-6 gap-y-4 sm:grid-cols-2"
             >
-              <DetailField label="Alias" value={item.alias} />
               <DetailField
-                label="Profile"
+                label="Profile at download"
                 value={
-                  profileName === item.profileId
-                    ? profileName
-                    : `${profileName} (${item.profileId})`
+                  profileName ||
+                  (item.profileId === "unknown"
+                    ? "Profile not resolved"
+                    : "Historical name not recorded")
                 }
               />
+              <DetailField label="Profile ID" value={item.profileId} monospace />
+              <DetailField
+                label="Description at download"
+                value={item.aliasDescription || "Description not recorded"}
+              />
+              <DetailField label="Alias" value={item.alias} monospace />
+              {!recordedDescription && description && (
+                <DetailField
+                  label="Current description"
+                  value={description}
+                  wide
+                />
+              )}
               <DetailField label="IP" value={item.ip} copy monospace />
               <DetailField label="Timestamp" value={item.ts} monospace />
               <DetailField
@@ -308,11 +328,6 @@ export function PullLogRow({
               <DetailField
                 label="Response size"
                 value={`${item.resultBytes.toLocaleString()} bytes`}
-              />
-              <DetailField
-                label="Alias Description"
-                value={item.aliasDescription || ""}
-                wide
               />
               <DetailField label="UA" value={item.ua} copy wide monospace />
               <DetailField label="Error" value={item.error || ""} copy wide monospace />

@@ -46,6 +46,9 @@ function log(alias, minute, status = 200, profileId = "phone-profile") {
     ts: `2026-12-08T00:0${minute}:00.000Z`,
     alias,
     profileId,
+    profileName: profileId === "unknown" ? null : `Original ${profileId}`,
+    aliasDescription:
+      aliases.find((item) => item.alias === alias)?.description?.trim() || null,
     ip: "203.0.113.7",
     ua: "Test client",
     status,
@@ -144,14 +147,22 @@ test("returns an empty page when the requested alias is not configured", () => {
   assert.deepEqual(result, { items: [], total: 0, hasMore: false });
 });
 
-test("adds descriptions to existing logs and handles missing descriptions", () => {
+test("returns recorded descriptions and handles requests without a description", () => {
   const result = queryPullLogs(logs, aliases, defaults);
   assert.equal(
     result.items.find((item) => item.alias === "phone").aliasDescription,
     "我的手机"
   );
   assert.equal(
+    result.items.find((item) => item.alias === "phone").currentAliasDescription,
+    "我的手机"
+  );
+  assert.equal(
     result.items.find((item) => item.alias === "tv").aliasDescription,
+    "Living room TV"
+  );
+  assert.equal(
+    result.items.find((item) => item.alias === "tv").currentAliasDescription,
     "Living room TV"
   );
   for (const alias of ["wp-admin", "missing", "no-description"]) {
@@ -159,29 +170,87 @@ test("adds descriptions to existing logs and handles missing descriptions", () =
       result.items.find((item) => item.alias === alias).aliasDescription,
       null
     );
+    assert.equal(
+      result.items.find((item) => item.alias === alias).currentAliasDescription,
+      null
+    );
   }
 });
 
-test("uses current alias descriptions for historical requests", () => {
+test("preserves recorded descriptions and Profile names after edits or rebinding", () => {
   const updatedAliases = aliases.map((item) => ({
     ...item,
+    profileId: "replacement-profile",
     description: item.alias === "phone" ? "New phone" : " ",
   }));
   const result = queryPullLogs(logs, updatedAliases, defaults);
   assert.equal(
     result.items.find((item) => item.alias === "phone").aliasDescription,
+    "我的手机"
+  );
+  assert.equal(
+    result.items.find((item) => item.alias === "phone").currentAliasDescription,
     "New phone"
   );
   assert.equal(
     result.items.find((item) => item.alias === "tv").aliasDescription,
+    "Living room TV"
+  );
+  assert.equal(
+    result.items.find((item) => item.alias === "tv").currentAliasDescription,
     null
   );
+  assert.equal(
+    result.items.find((item) => item.alias === "phone" && item.status === 200).profileName,
+    "Original phone-profile"
+  );
+  assert.equal(
+    result.items.find((item) => item.alias === "phone" && item.status === 200).profileId,
+    "phone-profile"
+  );
+});
+
+test("returns current descriptions for legacy display while preserving missing snapshots", () => {
+  const { profileName, aliasDescription, ...legacy } = log("phone", 2);
+  const result = queryPullLogs([legacy], aliases, defaults);
+  assert.equal(result.items[0].profileId, "phone-profile");
+  assert.equal(result.items[0].profileName, null);
+  assert.equal(result.items[0].aliasDescription, null);
+  assert.equal(result.items[0].currentAliasDescription, "我的手机");
+  assert.ok(!("profileName" in legacy));
+  assert.ok(!("aliasDescription" in legacy));
+});
+
+test("keeps an explicitly empty snapshot even when a description is added later", () => {
+  const updatedAliases = aliases.map((item) => ({
+    ...item,
+    description: "A description added after the request",
+  }));
+  const result = queryPullLogs(
+    [log("no-description", 3)],
+    updatedAliases,
+    defaults
+  );
+  assert.equal(result.items[0].aliasDescription, null);
+  assert.equal(
+    result.items[0].currentAliasDescription,
+    "A description added after the request"
+  );
+  assert.equal(result.items[0].profileName, "Original phone-profile");
 });
 
 test("handles an empty alias list with the filter enabled and disabled", () => {
   const all = queryPullLogs(logs, [], defaults);
   assert.equal(all.total, logs.length);
-  assert.ok(all.items.every((item) => item.aliasDescription === null));
+  assert.ok(all.items.every((item) => item.currentAliasDescription === null));
+  assert.equal(
+    all.items.find((item) => item.alias === "phone").aliasDescription,
+    "我的手机"
+  );
+  assert.equal(
+    all.items.find((item) => item.alias === "tv").profileName,
+    "Original tv-profile"
+  );
   const filtered = queryPullLogs(logs, [], {
     ...defaults,
     hideUnmatched: true,
@@ -193,7 +262,7 @@ test("does not reorder or modify stored logs", () => {
   const frozenLogs = Object.freeze(logs.map((item) => Object.freeze({ ...item })));
   const result = queryPullLogs(frozenLogs, aliases, defaults);
   assert.equal(frozenLogs[0].ts, logs[0].ts);
-  assert.ok(frozenLogs.every((item) => !("aliasDescription" in item)));
+  assert.deepEqual(frozenLogs, logs);
   assert.ok(result.items.every((item) => !frozenLogs.includes(item)));
 });
 
