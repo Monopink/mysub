@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -22,7 +23,6 @@ import {
 import { Modal } from "@/app/admin/_components/modal";
 import {
   InlineError,
-  InlineSuccess,
   PageTitle,
 } from "@/app/admin/_components/common";
 
@@ -44,7 +44,6 @@ export default function AliasesPage() {
   const [items, setItems] = useState<AliasMapping[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingAlias, setDeletingAlias] = useState("");
   const [open, setOpen] = useState(false);
@@ -89,7 +88,6 @@ export default function AliasesPage() {
     });
     setEditingAlias(null);
     setOpen(true);
-    setSuccess("");
     setError("");
   }
 
@@ -101,14 +99,12 @@ export default function AliasesPage() {
     });
     setEditingAlias(item.alias);
     setOpen(true);
-    setSuccess("");
     setError("");
   }
 
   async function onSubmit(value: FormValue) {
     try {
       setError("");
-      setSuccess("");
       if (editingAlias) {
         await updateAlias(editingAlias, {
           profileId: value.profileId.trim(),
@@ -122,10 +118,13 @@ export default function AliasesPage() {
         });
       }
       setOpen(false);
-      setSuccess(editingAlias ? "updated" : "created");
+      toast.success(editingAlias ? "Alias saved" : "Alias created");
       await refresh();
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to save alias", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     }
   }
 
@@ -136,12 +135,14 @@ export default function AliasesPage() {
     try {
       setDeletingAlias(alias);
       setError("");
-      setSuccess("");
       await removeAlias(alias);
-      setSuccess("deleted");
+      toast.success("Alias deleted");
       await refresh();
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to delete alias", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setDeletingAlias("");
     }
@@ -151,7 +152,6 @@ export default function AliasesPage() {
     <div className="space-y-4">
       <PageTitle title="Aliases" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

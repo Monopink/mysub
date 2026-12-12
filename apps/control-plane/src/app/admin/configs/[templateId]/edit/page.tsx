@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useParams, useRouter } from "next/navigation";
 import type { Template } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +12,6 @@ import {
 } from "@/app/admin/_lib/api";
 import {
   InlineError,
-  InlineSuccess,
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
@@ -26,7 +26,6 @@ export default function EditTemplatePage() {
   const templateId = params.templateId ?? "";
   const [template, setTemplate] = useState<Template | null>(null);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -45,17 +44,19 @@ export default function EditTemplatePage() {
     try {
       setSubmitting(true);
       setError("");
-      setSuccess("");
       const updated = await updateTemplate(templateId, {
         name: value.name.trim(),
         ref: value.ref.trim(),
         enabled: value.enabled,
       });
       setTemplate(updated);
-      setSuccess("updated");
+      toast.success("Config saved");
       router.replace(`/admin/configs/${encodeURIComponent(updated.id)}/edit`);
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to save config", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -65,7 +66,6 @@ export default function EditTemplatePage() {
     <div className="space-y-4">
       <PageTitle title="Edit Config" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>

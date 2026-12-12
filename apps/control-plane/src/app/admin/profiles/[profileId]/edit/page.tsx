@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useParams, useRouter } from "next/navigation";
 import type { Profile, Source, Template } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,6 @@ import {
 } from "@/app/admin/_lib/api";
 import {
   InlineError,
-  InlineSuccess,
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
@@ -34,7 +34,6 @@ export default function EditProfilePage() {
   const [sources, setSources] = useState<Source[]>([]);
   const [targets, setTargets] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -58,7 +57,6 @@ export default function EditProfilePage() {
     try {
       setSubmitting(true);
       setError("");
-      setSuccess("");
       const updated = await updateProfile(profileId, {
         name: value.name.trim(),
         enabled: value.enabled,
@@ -69,10 +67,13 @@ export default function EditProfilePage() {
         notes: value.notes.trim(),
       });
       setProfile(updated);
-      setSuccess("updated");
+      toast.success("Profile saved");
       router.replace(`/admin/profiles/${encodeURIComponent(updated.id)}/edit`);
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to save profile", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -82,7 +83,6 @@ export default function EditProfilePage() {
     <div className="space-y-4">
       <PageTitle title="Edit Profile" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>

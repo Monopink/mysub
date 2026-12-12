@@ -18,15 +18,6 @@ export function InlineError({ message }: { message: string }) {
   );
 }
 
-export function InlineSuccess({ message }: { message: string }) {
-  if (!message) {
-    return null;
-  }
-  return (
-    <p className="rounded-md bg-[#e7f9ef] px-3 py-2 text-sm text-[#0c7a47]">{message}</p>
-  );
-}
-
 type LinkButtonProps = ComponentProps<typeof Link> & {
   variant?: ButtonVariant;
 };

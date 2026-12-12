@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import type { Profile, Template } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,6 @@ import {
 import {
   InlineError,
   LinkButton,
-  InlineSuccess,
   PageTitle,
 } from "@/app/admin/_components/common";
 
@@ -27,7 +27,6 @@ export default function ProfilesPage() {
   const [items, setItems] = useState<Profile[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
 
@@ -56,12 +55,14 @@ export default function ProfilesPage() {
     try {
       setDeletingId(id);
       setError("");
-      setSuccess("");
       await removeProfile(id);
-      setSuccess("deleted");
+      toast.success("Profile deleted");
       await refresh();
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to delete profile", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setDeletingId("");
     }
@@ -72,7 +73,6 @@ export default function ProfilesPage() {
       <PageTitle title="Profiles" />
 
       <InlineError message={error} />
-      <InlineSuccess message={success} />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

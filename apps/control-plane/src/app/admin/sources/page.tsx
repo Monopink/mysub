@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import type { Source } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,14 +14,12 @@ import {
 import {
   InlineError,
   LinkButton,
-  InlineSuccess,
   PageTitle,
 } from "@/app/admin/_components/common";
 
 export default function SourcesPage() {
   const [items, setItems] = useState<Source[]>([]);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
 
@@ -48,12 +47,14 @@ export default function SourcesPage() {
     try {
       setDeletingId(id);
       setError("");
-      setSuccess("");
       await removeSource(id);
-      setSuccess("deleted");
+      toast.success("Source deleted");
       await refresh();
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to delete source", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setDeletingId("");
     }
@@ -63,7 +64,6 @@ export default function SourcesPage() {
     <div className="space-y-4">
       <PageTitle title="Sources" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

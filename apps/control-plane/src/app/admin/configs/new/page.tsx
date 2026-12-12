@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createTemplate, formatApiError } from "@/app/admin/_lib/api";
-import { InlineError, LinkButton, PageTitle } from "@/app/admin/_components/common";
+import { LinkButton, PageTitle } from "@/app/admin/_components/common";
 import {
   TemplateForm,
   type TemplateFormValue,
@@ -12,21 +13,23 @@ import {
 
 export default function NewTemplatePage() {
   const router = useRouter();
-  const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(value: TemplateFormValue) {
     try {
       setSubmitting(true);
-      setError("");
       await createTemplate({
         name: value.name.trim(),
         ref: value.ref.trim(),
         enabled: value.enabled,
       });
+      toast.success("Config created");
       router.replace("/admin/configs");
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to create config", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -35,7 +38,6 @@ export default function NewTemplatePage() {
   return (
     <div className="space-y-4">
       <PageTitle title="New Config" />
-      <InlineError message={error} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Create Config</CardTitle>

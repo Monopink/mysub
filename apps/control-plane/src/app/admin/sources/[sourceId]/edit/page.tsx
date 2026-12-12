@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useParams, useRouter } from "next/navigation";
 import type { Source } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +12,6 @@ import {
 } from "@/app/admin/_lib/api";
 import {
   InlineError,
-  InlineSuccess,
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
@@ -26,7 +26,6 @@ export default function EditSourcePage() {
   const sourceId = params.sourceId ?? "";
   const [source, setSource] = useState<Source | null>(null);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -45,7 +44,6 @@ export default function EditSourcePage() {
     try {
       setSubmitting(true);
       setError("");
-      setSuccess("");
       const updated = await updateSource(sourceId, {
         name: value.name.trim(),
         url: value.url.trim(),
@@ -56,10 +54,13 @@ export default function EditSourcePage() {
           .filter(Boolean),
       });
       setSource(updated);
-      setSuccess("updated");
+      toast.success("Source saved");
       router.replace(`/admin/sources/${encodeURIComponent(updated.id)}/edit`);
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to save source", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -69,7 +70,6 @@ export default function EditSourcePage() {
     <div className="space-y-4">
       <PageTitle title="Edit Source" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>

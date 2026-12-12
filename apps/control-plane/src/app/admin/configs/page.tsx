@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import type { Template } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,14 +14,12 @@ import {
 import {
   InlineError,
   LinkButton,
-  InlineSuccess,
   PageTitle,
 } from "@/app/admin/_components/common";
 
 export default function TemplatesPage() {
   const [items, setItems] = useState<Template[]>([]);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
 
@@ -48,12 +47,14 @@ export default function TemplatesPage() {
     try {
       setDeletingId(id);
       setError("");
-      setSuccess("");
       await removeTemplate(id);
-      setSuccess("deleted");
+      toast.success("Config deleted");
       await refresh();
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to delete config", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setDeletingId("");
     }
@@ -63,7 +64,6 @@ export default function TemplatesPage() {
     <div className="space-y-4">
       <PageTitle title="Configs" />
       <InlineError message={error} />
-      <InlineSuccess message={success} />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

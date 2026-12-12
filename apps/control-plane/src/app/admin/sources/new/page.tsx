@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createSource, formatApiError } from "@/app/admin/_lib/api";
-import { InlineError, LinkButton, PageTitle } from "@/app/admin/_components/common";
+import { LinkButton, PageTitle } from "@/app/admin/_components/common";
 import {
   SourceForm,
   type SourceFormValue,
@@ -12,13 +13,11 @@ import {
 
 export default function NewSourcePage() {
   const router = useRouter();
-  const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(value: SourceFormValue) {
     try {
       setSubmitting(true);
-      setError("");
       await createSource({
         name: value.name.trim(),
         url: value.url.trim(),
@@ -28,9 +27,13 @@ export default function NewSourcePage() {
           .map((item) => item.trim())
           .filter(Boolean),
       });
+      toast.success("Source created");
       router.replace("/admin/sources");
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to create source", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -39,7 +42,6 @@ export default function NewSourcePage() {
   return (
     <div className="space-y-4">
       <PageTitle title="New Source" />
-      <InlineError message={error} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Create Source</CardTitle>

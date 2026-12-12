@@ -2,6 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { AdminNav } from "@/app/admin/_components/nav";
+import { Toaster } from "@/components/ui/sonner";
 import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
 
 const NAV_ITEMS = [
@@ -55,6 +56,7 @@ export default async function AdminLayout({
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl px-4 py-6">{children}</main>
+      <Toaster />
     </div>
   );
 }

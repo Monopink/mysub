@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Profile, Source, Template } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -92,9 +93,13 @@ export default function NewProfilePage() {
         converterOptions: buildConverterOptionsFromForm(value),
         notes: value.notes.trim(),
       });
+      toast.success("Profile created");
       router.replace("/admin/profiles");
     } catch (err) {
-      setError(formatApiError(err));
+      toast.error("Failed to create profile", {
+        description: formatApiError(err),
+        duration: Infinity,
+      });
     } finally {
       setSubmitting(false);
     }
