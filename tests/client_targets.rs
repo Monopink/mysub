@@ -25,6 +25,7 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
         settings.base_path = directory.path().to_str().unwrap().into();
         settings.clash_base = clash_base.to_str().unwrap().into();
         settings.surge_base = surge_base.to_str().unwrap().into();
+        settings.shadowrocket_base = "embedded://base/base/shadowrocket.conf".into();
     }
     let external = directory.path().join("external.ini");
     let rules = "[custom]\nenable_rule_generator=true\noverwrite_original_rules=true\n\

@@ -72,7 +72,7 @@ function createResolved() {
       id: "office-config",
       name: "Office config",
       enabled: true,
-      ref: "embedded://base/config/office-clash.ini",
+      ref: "embedded://base/config/office.ini",
       updatedAt: "2026-12-10T00:00:00.000Z",
     },
     sources: [{

@@ -399,15 +399,19 @@ mod tests {
         serde_yaml::from_str(&output).map_err(|err| err.to_string())
     }
 
-    const BEGINNER: &str = include_str!("../../../base/base/beginner-clash.yaml");
+    static BEGINNER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut args = TemplateArgs::default();
+        args.local_vars.insert("dns_proxy_group".into(), "节点选择".into());
+        render_template(include_str!("../../../base/base/clash.yaml"), &args, "").unwrap()
+    });
 
     #[test]
     fn dns_guard_rejects_missing_or_empty_outbounds() {
-        let err = convert(BEGINNER, vec![node()], vec![group("Wrong", &[".*"])]).unwrap_err();
+        let err = convert(&BEGINNER, vec![node()], vec![group("Wrong", &[".*"])]).unwrap_err();
         assert!(err.contains("missing proxy or group '节点选择'"), "{err}");
 
         let err = convert(
-            BEGINNER,
+            &BEGINNER,
             vec![node()],
             vec![group("节点选择", &["does-not-match"])],
         )
@@ -418,7 +422,7 @@ mod tests {
     #[test]
     fn dns_guard_checks_nested_groups_and_rejects_cycles() {
         let err = convert(
-            BEGINNER,
+            &BEGINNER,
             vec![node()],
             vec![group("节点选择", &[".*", "[]Missing"])],
         )
@@ -432,7 +436,7 @@ mod tests {
         assert!(err.contains("missing proxy or group 'Missing'"), "{err}");
 
         let err = convert(
-            BEGINNER,
+            &BEGINNER,
             vec![node()],
             vec![
                 group("节点选择", &["[]Nested"]),
@@ -446,7 +450,7 @@ mod tests {
     #[test]
     fn dns_guard_uses_reject_for_empty_branches_and_keeps_explicit_direct() {
         let output = convert(
-            BEGINNER,
+            &BEGINNER,
             vec![node()],
             vec![
                 group("节点选择", &["[]Empty", "[]Available", "[]DIRECT"]),
@@ -501,7 +505,7 @@ mod tests {
         extra.clash_new_field_name = false;
         let output = proxy_to_clash(
             &mut vec![node()],
-            BEGINNER,
+            &BEGINNER,
             &mut Vec::new(),
             &vec![group("节点选择", &[".*"])],
             false,
@@ -515,7 +519,7 @@ mod tests {
         extra.nodelist = true;
         let output = proxy_to_clash(
             &mut vec![node()],
-            BEGINNER,
+            &BEGINNER,
             &mut Vec::new(),
             &Vec::new(),
             false,
@@ -533,8 +537,8 @@ mod tests {
         use crate::settings::external::ini_external::IniExternalSettings;
 
         for name in [
-            "beginner-clash",
-            "office-clash",
+            "beginner",
+            "office",
             "universal",
             "main",
             "main-backup",

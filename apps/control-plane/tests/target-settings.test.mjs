@@ -88,14 +88,14 @@ test("Profile selects any globally supported output independently of Config base
 test("Config save and read never inspect templates or load converter targets", async () => {
   const { repository } = await setup();
   const service = new SubscriptionService(repository, async () => { throw new Error("must not call converter"); });
-  const saved = await service.upsertTemplate({ id: "office", name: "Office", ref: "embedded://base/config/office-clash.ini" });
+  const saved = await service.upsertTemplate({ id: "office", name: "Office", ref: "embedded://base/config/office.ini" });
   assert.deepEqual(await service.getTemplate("office"), saved);
   assert.deepEqual(await service.listTemplates(), [saved]);
 });
 
 test("reading existing Profiles and Configs preserves data without any KV writes", async () => {
   const app = await setup();
-  const config = { id: "office", name: "Office", enabled: true, ref: "embedded://base/config/office-clash.ini", updatedAt: "original" };
+  const config = { id: "office", name: "Office", enabled: true, ref: "embedded://base/config/office.ini", updatedAt: "original" };
   const profile = { id: "office", name: "Office", enabled: true, target: "clash", templateId: config.id, sourceIds: [], converterOptions: {}, updatedAt: "original" };
   app.stored.set(keys.KV_KEYS.template(config.id), JSON.stringify(config));
   app.stored.set(keys.KV_KEYS.profile(profile.id), JSON.stringify(profile));

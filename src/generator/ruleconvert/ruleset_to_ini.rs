@@ -119,6 +119,42 @@ impl IniDialect {
     }
 }
 
+fn format_rule(input: &str, group: &str, dialect: IniDialect) -> String {
+    if dialect == IniDialect::QuantumultX {
+        let mut parts = input.split(',');
+        let kind = parts.next().unwrap_or_default();
+        let kind = match kind {
+            "DOMAIN" => "host",
+            "DOMAIN-SUFFIX" => "host-suffix",
+            "DOMAIN-KEYWORD" => "host-keyword",
+            "IP-CIDR6" => "ip6-cidr",
+            "MATCH" | "FINAL" => "final",
+            other => other,
+        }
+        .to_ascii_lowercase();
+        let policy = match group {
+            "DIRECT" => "direct",
+            "REJECT" => "reject",
+            "REJECT-TINYGIF" => "reject-tinygif",
+            other => other,
+        };
+        return if kind == "final" {
+            format!("final,{policy}")
+        } else {
+            // Quantumult X uses native filter names and three-field IP rules.
+            format!("{kind},{},{policy}", parts.next().unwrap_or_default())
+        };
+    }
+    if dialect == IniDialect::Quantumult {
+        return transform_rule_to_common(&input.replacen("IP-CIDR6", "IP6-CIDR", 1), group, true);
+    }
+    if input.starts_with("AND") || input.starts_with("OR") || input.starts_with("NOT") {
+        input.to_string()
+    } else {
+        transform_rule_to_common(input, group, false)
+    }
+}
+
 pub async fn ruleset_to_ini(
     base_rule: &mut IniReader,
     ruleset_content_array: &[RulesetContent],
@@ -169,16 +205,7 @@ pub async fn ruleset_to_ini(
                 str_line = "FINAL".to_string();
             }
 
-            if matches!(dialect, IniDialect::QuantumultX | IniDialect::Quantumult) {
-                str_line = transform_rule_to_common(&str_line, rule_group, true);
-            } else {
-                if !starts_with(&str_line, "AND")
-                    && !starts_with(&str_line, "OR")
-                    && !starts_with(&str_line, "NOT")
-                {
-                    str_line = transform_rule_to_common(&str_line, rule_group, false);
-                }
-            }
+            str_line = format_rule(&str_line, rule_group, dialect);
 
             // Replace double commas with single comma
             str_line = str_line.replace(",,", ",");
@@ -188,6 +215,7 @@ pub async fn ruleset_to_ini(
         } else {
             // Handle file or URL paths
             if dialect == IniDialect::QuantumultX
+                && !ruleset.has_exclusions
                 && ruleset.rule_type == crate::models::RulesetType::Quanx
                 && is_url_reference(rule_path)
             {
@@ -200,7 +228,10 @@ pub async fn ruleset_to_ini(
             }
 
             if !is_url_reference(rule_path) && resource_exists(rule_path, None).await {
-                if dialect.surge_remote_rules() && !remote_path_prefix.is_empty() {
+                if !ruleset.has_exclusions
+                    && dialect.surge_remote_rules()
+                    && !remote_path_prefix.is_empty()
+                {
                     let mut str_line = format!(
                         "RULE-SET,{}/getruleset?type=1&url={},{}",
                         remote_path_prefix,
@@ -214,7 +245,10 @@ pub async fn ruleset_to_ini(
 
                     all_rules.push(str_line);
                     continue;
-                } else if dialect == IniDialect::QuantumultX && !remote_path_prefix.is_empty() {
+                } else if !ruleset.has_exclusions
+                    && dialect == IniDialect::QuantumultX
+                    && !remote_path_prefix.is_empty()
+                {
                     let str_line = format!(
                         "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
                         remote_path_prefix,
@@ -225,19 +259,9 @@ pub async fn ruleset_to_ini(
 
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                     continue;
-                } else if dialect == IniDialect::Loon && !remote_path_prefix.is_empty() {
-                    let str_line = format!(
-                        "{}/getruleset?type=1&url={},{}",
-                        remote_path_prefix,
-                        url_safe_base64_encode(rule_path_typed),
-                        rule_group
-                    );
-
-                    let _ = base_rule.set("Remote Rule", "{NONAME}", &str_line);
-                    continue;
                 }
             } else if is_url_reference(rule_path) {
-                if dialect.surge_remote_rules() {
+                if !ruleset.has_exclusions && dialect.surge_remote_rules() {
                     if ruleset.rule_type != crate::models::RulesetType::Surge {
                         if !remote_path_prefix.is_empty() {
                             let mut str_line = format!(
@@ -255,8 +279,8 @@ pub async fn ruleset_to_ini(
                             }
 
                             all_rules.push(str_line);
+                            continue;
                         }
-                        continue;
                     } else {
                         let mut str_line = format!("RULE-SET,{},{}", rule_path, rule_group);
 
@@ -268,7 +292,10 @@ pub async fn ruleset_to_ini(
                         all_rules.push(str_line);
                         continue;
                     }
-                } else if dialect == IniDialect::QuantumultX && !remote_path_prefix.is_empty() {
+                } else if !ruleset.has_exclusions
+                    && dialect == IniDialect::QuantumultX
+                    && !remote_path_prefix.is_empty()
+                {
                     let str_line = format!(
                         "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
                         remote_path_prefix,
@@ -279,16 +306,14 @@ pub async fn ruleset_to_ini(
 
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                     continue;
-                } else if dialect == IniDialect::Loon {
-                    let str_line = format!("{},{}", rule_path, rule_group);
-                    let _ = base_rule.set("Remote Rule", "{NONAME}", &str_line);
-                    continue;
                 }
             } else {
                 continue;
             }
 
-            // Process the rules content
+            // Loon keeps remote and embedded sources together in [Rule], so
+            // its local-before-remote evaluation cannot reorder the policies.
+            // Filtered and non-native sources also require the fetched content.
             let retrieved_rules = ruleset.get_rule_content();
             if retrieved_rules.is_empty() {
                 warn!(
@@ -365,19 +390,7 @@ pub async fn ruleset_to_ini(
                 }
 
                 // Transform the rule based on target type
-                if matches!(dialect, IniDialect::QuantumultX | IniDialect::Quantumult) {
-                    if starts_with(&str_line, "IP-CIDR6") {
-                        str_line = str_line.replacen("IP-CIDR6", "IP6-CIDR", 1);
-                    }
-                    str_line = transform_rule_to_common(&str_line, rule_group, true);
-                } else {
-                    if !starts_with(&str_line, "AND")
-                        && !starts_with(&str_line, "OR")
-                        && !starts_with(&str_line, "NOT")
-                    {
-                        str_line = transform_rule_to_common(&str_line, rule_group, false);
-                    }
-                }
+                str_line = format_rule(&str_line, rule_group, dialect);
 
                 all_rules.push(str_line);
                 total_rules += 1;
@@ -388,5 +401,50 @@ pub async fn ruleset_to_ini(
     // Add all collected rules to the INI
     for rule in all_rules {
         let _ = base_rule.set_current("{NONAME}", &rule);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::RulesetType;
+
+    #[tokio::test]
+    async fn filtered_remote_rules_and_foreign_payloads_are_not_replaced_or_omitted() {
+        let mut filtered = RulesetContent::new("https://example.com/shared.list", "Filtered");
+        filtered.has_exclusions = true;
+        filtered.set_rule_content("DOMAIN,kept.example\n");
+        let mut foreign = RulesetContent::new("https://example.com/payload.yaml", "Foreign");
+        foreign.rule_type = RulesetType::ClashClassical;
+        foreign.set_rule_content("payload:\n  - DOMAIN-SUFFIX,t.me\n");
+        let mut native = RulesetContent::new("https://example.com/native.list", "Native");
+        native.set_rule_content("DOMAIN,native.example\n");
+        let mut ini = IniReader::new();
+        ruleset_to_ini(
+            &mut ini,
+            &[filtered, foreign, native],
+            IniDialect::Surge(3),
+            true,
+            "",
+        )
+        .await;
+        let output = ini.to_string();
+        assert!(output.contains("DOMAIN,kept.example,Filtered"), "{output}");
+        assert!(!output.contains("RULE-SET,https://example.com/shared.list"));
+        assert!(output.contains("DOMAIN-SUFFIX,t.me,Foreign"), "{output}");
+        assert!(output.contains("RULE-SET,https://example.com/native.list,Native"));
+    }
+
+    #[tokio::test]
+    async fn loon_preserves_priority_across_remote_and_embedded_sources() {
+        let mut earlier = RulesetContent::new("https://example.com/earlier.list", "Earlier");
+        earlier.set_rule_content("DOMAIN,shared.example\n");
+        let mut later = RulesetContent::new("embedded://base/rules/common/ip_check.list", "Later");
+        later.set_rule_content("DOMAIN,shared.example\n");
+        let mut ini = IniReader::new();
+        ruleset_to_ini(&mut ini, &[earlier, later], IniDialect::Loon, true, "").await;
+        let output = ini.to_string();
+        assert!(output.contains("DOMAIN,shared.example,Earlier\nDOMAIN,shared.example,Later"));
+        assert!(!output.contains("[Remote Rule]"));
     }
 }

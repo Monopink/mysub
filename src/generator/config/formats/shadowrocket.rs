@@ -26,7 +26,7 @@ pub async fn proxy_to_shadowrocket(
         if ext.nodelist {
             output.push_str(&format!("{remark} = {value}\n"));
         } else {
-            ini.set("{NONAME}", &format!("{remark} = {value}"), "")
+            ini.set_current("{NONAME}", &format!("{remark} = {value}"))
                 .map_err(|error| format!("Cannot write Shadowrocket node: {error:?}"))?;
             let mut saved = node.clone();
             saved.remark = remark.clone();

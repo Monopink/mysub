@@ -25,7 +25,7 @@ fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
 
 #[tokio::test]
 async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
-    let profile = ExternalSettings::load_from_file("embedded://base/config/office-clash.ini")
+    let profile = ExternalSettings::load_from_file("embedded://base/config/office.ini")
         .await
         .unwrap();
     assert_eq!(profile.enable_rule_generator, Some(true));
@@ -86,6 +86,19 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
     }
 
     for host in [
+        "ip.fm",
+        "api.ip.fm",
+        "ipv6.ip.fm",
+        "ip.sb",
+        "api.ip.sb",
+        "ipinfo.io",
+        "myip.ipip.net",
+        "cip.cc",
+        "ifconfig.me",
+        "ifconfig.co",
+        "ipv4.icanhazip.com",
+        "api.ipify.org",
+        "api64.ipify.org",
         "www.tiktok.com",
         "api16-normal-c-useast1a.tiktokv.com",
         "v16.tiktokcdn.com",
@@ -198,6 +211,12 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         "chatgpt.com.evil.example",
         "nottiktok.com",
         "tiktok.com.evil.example",
+        "ip.fm.evil.example",
+        "notip.fm",
+        "ipify.org",
+        "unrelated.ipify.org",
+        "api.ipify.org.evil.example",
+        "speedtest.net",
         "office.example",
         "printer.lan",
         "localhost",

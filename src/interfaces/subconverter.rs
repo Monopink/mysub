@@ -778,7 +778,7 @@ mod tests {
         use crate::generator::config::formats::shadowrocket::proxy_to_shadowrocket;
         use crate::models::{ExtraSettings, Proxy, ProxyType};
 
-        for name in ["beginner-shadowrocket", "apple-tv"] {
+        for name in ["beginner", "office", "main", "apple-tv"] {
             let external =
                 ExternalSettings::load_from_file(&format!("embedded://base/config/{}.ini", name))
                     .await

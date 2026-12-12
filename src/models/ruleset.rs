@@ -84,6 +84,8 @@ pub struct RulesetContent {
     pub rule_content: Arc<RwLock<Option<String>>>,
 
     pub update_interval: u32, // update_interval in C++
+    /// A remote reference would bypass these source-specific exclusions.
+    pub has_exclusions: bool,
 }
 
 impl RulesetContent {
@@ -96,6 +98,7 @@ impl RulesetContent {
             rule_type: RulesetType::default(),
             rule_content: Arc::new(RwLock::new(None)),
             update_interval: 0,
+            has_exclusions: false,
         }
     }
 

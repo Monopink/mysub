@@ -1,0 +1,13 @@
+# Proxy exit checks. Keep separate from application IP-attribution overrides.
+# Service-specific suffixes also cover their own API and IPv4/IPv6 endpoints.
+DOMAIN-SUFFIX,ip.fm
+DOMAIN-SUFFIX,ip.sb
+DOMAIN-SUFFIX,ipinfo.io
+DOMAIN-SUFFIX,ipip.net
+DOMAIN-SUFFIX,cip.cc
+DOMAIN-SUFFIX,ifconfig.me
+DOMAIN-SUFFIX,ifconfig.co
+DOMAIN-SUFFIX,icanhazip.com
+# Shared providers must be scoped to the actual IP-query host.
+DOMAIN,api.ipify.org
+DOMAIN,api64.ipify.org

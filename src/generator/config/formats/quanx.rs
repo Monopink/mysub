@@ -380,7 +380,7 @@ async fn proxy_to_quanx_internal(
         _proxy_str.push_str(&format!(", tag={}", node.remark));
 
         // Add to INI
-        ini.set("{NONAME}", &_proxy_str, "").unwrap_or(());
+        ini.set_current("{NONAME}", &_proxy_str).unwrap_or(());
         remarks_list.push(node.remark.clone());
         nodelist.push(node.clone());
     }
@@ -437,6 +437,14 @@ async fn proxy_to_quanx_internal(
             if filtered_nodelist.is_empty() {
                 filtered_nodelist.push("direct".to_string());
             }
+            for name in &mut filtered_nodelist {
+                if name.eq_ignore_ascii_case("DIRECT")
+                    || name.eq_ignore_ascii_case("REJECT")
+                    || name.eq_ignore_ascii_case("REJECT-TINYGIF")
+                {
+                    name.make_ascii_lowercase();
+                }
+            }
 
             // Force groups with 1 node to be static
             if filtered_nodelist.len() < 2 {
@@ -468,7 +476,7 @@ async fn proxy_to_quanx_internal(
         let mut single_group = format!("{}={}, {}", _type_str, group.name, proxies);
 
         // Add type-specific options
-        if group.group_type != ProxyGroupType::Select && group.group_type != ProxyGroupType::SSID {
+        if _type_str != "static" && group.group_type != ProxyGroupType::SSID {
             single_group.push_str(&format!(", check-interval={}", group.interval));
 
             if group.tolerance > 0 {
@@ -477,7 +485,7 @@ async fn proxy_to_quanx_internal(
         }
 
         // Add to INI
-        ini.set("{NONAME}", &single_group, "").unwrap_or(());
+        ini.set_current("{NONAME}", &single_group).unwrap_or(());
     }
 
     // Generate rules if enabled

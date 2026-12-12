@@ -62,7 +62,7 @@ pub fn write_proxy_groups(
             ProxyGroupType::SSID => {
                 _group_str = format!("{},default={},", group.type_str(), group.proxies[0]);
                 _group_str.push_str(&join(&group.proxies[1..], ","));
-                ini.set("{NONAME}", &format!("{} = {}", group.name, _group_str), "")
+                ini.set_current("{NONAME}", &format!("{} = {}", group.name, _group_str))
                     .unwrap_or(());
                 continue;
             }
@@ -123,7 +123,7 @@ pub fn write_proxy_groups(
             }
         }
 
-        ini.set("{NONAME}", &format!("{} = {}", group.name, _group_str), "")
+        ini.set_current("{NONAME}", &format!("{} = {}", group.name, _group_str))
             .unwrap_or(());
     }
 }

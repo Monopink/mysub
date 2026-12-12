@@ -218,6 +218,7 @@ pub async fn refresh_rulesets(
             let mut ruleset = RulesetContent::new(&result.url, &result.group); // Use the fetched URL (without prefix)
             ruleset.rule_path_typed = result.original_url; // Store the original URL with type prefix
             ruleset.rule_type = rule_type;
+            ruleset.has_exclusions = !result.exclude_rules.is_empty();
             ruleset.update_interval = result.interval;
 
             // Set rule content
@@ -317,6 +318,7 @@ pub async fn refresh_rulesets(
                 let mut ruleset = RulesetContent::new(&fetch_url, &rule_group); // Use fetched URL
                 ruleset.rule_path_typed = original_url; // Store original URL
                 ruleset.rule_type = rule_type;
+                ruleset.has_exclusions = !ruleset_config.exclude_rules.is_empty();
                 ruleset.update_interval = interval;
                 ruleset.set_rule_content(&content);
                 ruleset_content_array.push(ruleset);
@@ -435,6 +437,8 @@ mod tests {
             .map(|ruleset| ruleset.group.as_str())
             .collect();
         assert_eq!(groups, ["Filtered", "Inline", "Unfiltered", "Default"]);
+        assert!(content[0].has_exclusions);
+        assert!(!content[2].has_exclusions);
         let output = ruleset_to_clash_str(&serde_yaml::Value::Null, &content, true, true);
         assert!(!output.contains("DOMAIN,download.microsoft.com,Filtered"));
         assert!(output.contains("DOMAIN,download.microsoft.com,Unfiltered"));

@@ -535,7 +535,7 @@ pub async fn proxy_to_surge(
         if ext.nodelist {
             output_nodelist.push_str(&format!("{} = {}\n", remark, _proxy));
         } else {
-            ini.set("{NONAME}", &format!("{} = {}", remark, _proxy), "")
+            ini.set_current("{NONAME}", &format!("{} = {}", remark, _proxy))
                 .unwrap_or(());
             nodelist.push(node.clone());
         }
