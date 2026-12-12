@@ -1,0 +1,40 @@
+# Subscription delivery
+
+The [delivery handler](../apps/control-plane/src/modules/subscription/interface/subscriptionRender.ts)
+coordinates resolution, conversion, caching, and logging. Target semantics are
+owned by [Client targets](client-targets.md).
+
+## Resolution and cache identity
+
+Resolve the effective output through Rust before cache lookup, using the same
+resolution contract as conversion. Keep the downloading client's User-Agent
+separate from the User-Agent used to fetch upstream subscriptions: the latter
+may affect source content but must not identify the downloading client.
+
+Cache identity must distinguish alias, effective format, and every input that
+can alter conversion results. Version and field-style decisions matter even
+when the format name is unchanged. Config/source revisions, conversion options,
+and the source-fetch UA also affect whether cached output is reusable.
+
+Fresh responses can be reused; stale responses can be served within policy while
+refreshing in the background. A failed refresh must not replace usable content
+with an error response. Expired or mismatched entries require a new conversion.
+Keep public intermediaries from sharing an alias response across clients when
+its representation can vary by UA.
+
+Content changes behind stable resource references are not necessarily visible
+to the cache signature. Publishing new converter assets and refreshing cached
+output are separate steps; resource deployment is described in
+[Configuration composition](configs.md).
+
+## Request-time log snapshots
+
+Capture resolved human-readable names and the delivery decision during the
+request, including cache hits. Logs distinguish the requested Target from the
+actual selected output and retain the resolved client identity.
+
+Record only what was known at the failure stage: a resolution failure has no
+selected Target, while a later conversion failure retains its selection.
+Historical values remain snapshots after entity edits or deletion. Missing
+values stay unknown; current entity lookups or newer UA rules must not invent
+historical information.

@@ -1,110 +1,46 @@
-# Main routing profile
+# Routing contracts
 
-`base/config/main.ini` evaluates rules in their configured order. An earlier
-match takes precedence over later application or fallback rules.
+Routing is ordered: the first matching rule determines the policy. Preserve
+that order across loading, source normalization, exclusions, and client export.
+A later default policy does not make an earlier rule redundant when it exposes
+a different user-selectable group or protects a deliberate policy boundary.
 
-## Download traffic
+## Main policy boundaries
 
-The `🌊 下载` selector starts with `🧱 墙内`. It also offers `DIRECT`, `🌐 墙外`,
-and `🛫 海外`, so downloads can be switched to a proxy without editing rules.
+Specific application and overseas overrides precede generic domestic rules and
+the final policy. Known download payloads can precede application rules, but
+account, authentication, payment, API, and media traffic retain their application
+policy unless an explicit override applies.
 
-After blocking and LAN rules, main loads the upstream `GameDownload` and
-`GameDownloadCN` lists, including Steam/Epic payload hosts and their domestic
-CDN endpoints.
+Public CDN roots are shared infrastructure, not evidence of download traffic or
+location. Prefer verified payload hosts and service-owned suffixes. Keep legacy
+network rules in their intended position; moving a broad rule earlier can alter
+unrelated traffic even if the new entries are narrow.
 
-`base/rules/clash/download.list` is the shared local download list. It includes
-Microsoft installers and Office CDN, JetBrains installers, Apple updates, and
-the existing Adobe and Steam rules. Main loads it at its original position,
-after the IP-attribution and explicit overseas overrides, before application and
-general domestic rules. This preserves the priority of its legacy Steam IP
-ranges and network domains, whose coverage extends beyond verified payloads.
+The download selector is intentionally direct-first while allowing a manual
+proxy choice. Simplification must preserve that choice and the service groups'
+boundaries. Exact sources, group members, and order live in
+[main.ini](../base/config/main.ini), not a second documentation inventory.
+Office's different routing contract is defined in [Office policy](office.md).
 
-The same list is referenced by `universal` and `nobase` through embedded
-resources, and by `main-backup` through the repository's raw URL. These profiles
-also load the added software/update rules; earlier rules in each profile still
-take precedence. The raw URL reflects the merged list after it is published to
-the referenced branch.
+## Exclusions and client export
 
-Account, payment, API, music, and video traffic continues to use its application
-policy unless a specific existing override matches. Public CDN roots are not
-download rules.
+An exclusion belongs to an exact source reference, including its format prefix.
+It matches a complete normalized rule, not a domain subtree; removing a parent
+suffix does not remove explicit child-host rules. Apply exclusions to that
+consumer's rules without mutating the shared raw source cache.
 
-Application rules precede main's generic local domestic list. For example,
-TikTokShop's seller portal follows `🛍️ TikTokShop`. Explicit overseas overrides
-such as `sg.larksuite.com` still precede the domestic fallback.
-
-## Source-specific exclusions
-
-An INI external profile can exclude exact rules from a particular ruleset:
-
-```ini
-[custom]
-ruleset=Example,https://example.com/rules.list
-ruleset_exclude=https://example.com/rules.list`DOMAIN-SUFFIX,shared-cdn.example
-```
-
-Repeat `ruleset_exclude` for additional rules. The source must exactly match a
-configured `ruleset` reference, including any format prefix. Imports are expanded
-before validation. A malformed entry or an unconfigured source fails profile
-loading instead of silently ignoring the exclusion.
-
-Comparison occurs after source format conversion, before the destination group
-is attached. Whitespace around comma-separated fields and `//` inline comments
-are ignored; rule types, values, and options must otherwise match exactly.
-Excluding a parent suffix does not exclude explicit child host rules. The raw
-source cache is preserved for other profiles. Upstream additions continue to
-update normally; new broad rules require review.
-
-Main excludes these shared CDN suffixes only from the indicated sources:
-
-| Source | Excluded rule |
-| --- | --- |
-| anti-ip-attribution direct | `DOMAIN-SUFFIX,akamaized.net` |
-| Microsoft | `DOMAIN-SUFFIX,edgesuite.net` |
-| ProxyGFWlist | `DOMAIN-SUFFIX,akamaihd.net` |
-| ProxyGFWlist | `DOMAIN-SUFFIX,akamaized.net` |
-
-Other rules from those sources remain active. Spotify precedes Microsoft so its
-explicit CDN hosts retain the Spotify policy.
-
-TOML ruleset objects support the equivalent `exclude_rules` array. The
-`ruleset_exclude` directive above belongs to the INI external profile format.
+Remote references are valid only when they preserve effective content and
+priority. A client fetching the original source can bypass exclusions. Clients
+may also evaluate local and remote sections in a different order. Inline the
+converted content when either behavior would change the scenario's semantics.
+The [rule conversion layer](../src/generator/ruleconvert/ruleset_to_ini.rs)
+owns client representation; policies remain scenario-owned.
 
 ## Health checks
 
-Main opts into `proxy_group_lazy=true` in `[custom]`. Unused automatic groups can
-skip periodic health checks. Omitting this option preserves the existing profile
-defaults; it does not change the global lazy setting.
-
-| Group type | Interval | Tolerance |
-| --- | --- | --- |
-| Main URL test | 300 seconds | 100 ms |
-| Other URL tests | 600 seconds | 100 ms, or 150 ms for US |
-| Fallback | 300 seconds | Existing values |
-| Load balance | 600 seconds | Not used to choose by latency |
-
-The INI group timing tuple is `interval,timeout,tolerance`: interval and timeout
-are in seconds; tolerance is in milliseconds. An empty timeout uses 5 seconds.
-Clash YAML exports that timeout as `5000` milliseconds.
-
-## Scope and verification
-
-The GoogleSearch, GoogleVoice, and GoogleCNProxyIP references were removed from
-main because earlier rules in the same groups already covered their entries at
-the time of review. Other domestic IP/media lists and ad/privacy coverage remain.
-This change improves policy precision and reduces health-check traffic; it is
-not intended to substantially shrink the multi-megabyte ad/privacy rule output.
-
-`cargo test --test main_routing` checks generated YAML using local upstream
-fixtures. It covers download precedence, application boundaries, CDN exclusions,
-final fallback order, and health-check settings. It does not test live CDN
-reachability, real node latency, or device DNS interception. DNS protection and
-client setup are documented in [dns.md](dns.md).
-
-Main declares an independent `shadowrocket_rule_base` for native Shadowrocket delivery. The
-same external rules and groups are converted to the selected representation;
-client-specific fields and health-check behavior still depend on the exporter
-and client. Upstream Auto selection, global template inheritance, cache isolation,
-and export limitations are documented in [client-targets.md](client-targets.md).
-Auto maps Shadowrocket to a mixed node subscription; choose the explicit
-`shadowrocket` Target to receive this native routing configuration.
+Balance recovery time against background traffic. Main checks and regional
+checks serve different purposes; preserve those choices when tuning schedules.
+Lazy checks depend on exporter and client support and cannot be assumed across
+formats. The INI timing tuple is `interval,timeout,tolerance`: the first two are
+seconds and tolerance is milliseconds; exporters convert to native units.
