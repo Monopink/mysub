@@ -40,6 +40,13 @@ pub async fn sub_handler(req: HttpRequest, query: web::Query<SubconverterQuery>)
     }
 
     let mut modified_query = query.into_inner();
+    modified_query.request_user_agent = Some(
+        req.headers()
+            .get("user-agent")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_owned(),
+    );
     modified_query.request_headers = Some(request_headers);
 
     match sub_process(Some(req_url), modified_query).await {
@@ -61,24 +68,24 @@ pub async fn simple_handler(
     let req_url = req.uri().to_string();
 
     // Set appropriate target based on path
-    match target_type.as_str() {
-        "clash" | "clashr" | "surge" | "quan" | "quanx" | "loon" | "ss" | "ssr" | "ssd"
-        | "v2ray" | "trojan" | "mixed" | "singbox" => {
-            // Create a modified query with the target set
-            let mut modified_query = query.into_inner();
-            modified_query.target = Some(target_type.clone());
-
-            // Reuse the sub_handler logic
-            match sub_process(Some(req_url), modified_query).await {
-                Ok(response) => response.to_http_response(),
-                Err(e) => {
-                    error!("Subconverter process error: {}", e);
-                    HttpResponse::InternalServerError()
-                        .body(format!("Internal server error: {}", e))
-                }
+    if target_type == "auto" || crate::models::SubconverterTarget::from_str(target_type).is_some() {
+        let mut modified_query = query.into_inner();
+        modified_query.target = Some(target_type.clone());
+        modified_query.request_user_agent = Some(
+            req.headers()
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("")
+                .to_owned(),
+        );
+        match sub_process(Some(req_url), modified_query).await {
+            Ok(response) => response.to_http_response(),
+            Err(error) => {
+                HttpResponse::InternalServerError().body(format!("Internal server error: {error}"))
             }
         }
-        _ => HttpResponse::BadRequest().body(format!("Unsupported target type: {}", target_type)),
+    } else {
+        HttpResponse::BadRequest().body(format!("Unsupported target type: {target_type}"))
     }
 }
 

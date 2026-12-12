@@ -9,7 +9,10 @@ import { assertAlias, assertTarget } from "@/modules/subscription/domain/rules";
 import type { SubscriptionRepository } from "@/modules/subscription/application/ports";
 
 export class SubscriptionService {
-  constructor(private readonly repository: SubscriptionRepository) {}
+  constructor(
+    private readonly repository: SubscriptionRepository,
+    private readonly loadTargets: () => Promise<string[]>
+  ) {}
 
   async health(): Promise<{ ok: true; schema: string }> {
     await this.repository.ensureSchemaVersion();
@@ -52,6 +55,10 @@ export class SubscriptionService {
 
   deleteSource(id: string): Promise<void> {
     return this.repository.deleteSource(id);
+  }
+
+  listTargets(): Promise<string[]> {
+    return this.loadTargets();
   }
 
   listTemplates(): Promise<Template[]> {
@@ -127,6 +134,10 @@ export class SubscriptionService {
     const resolvedTarget = input.target ?? current?.target;
     if (!resolvedTarget) {
       throw new Error("profile.target is required");
+    }
+    assertTarget(resolvedTarget);
+    if (!(await this.loadTargets()).includes(resolvedTarget)) {
+      throw new Error(`Unsupported converter target: ${resolvedTarget}`);
     }
 
     const resolvedTemplateId = input.templateId ?? current?.templateId;

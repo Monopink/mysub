@@ -1,12 +1,10 @@
-use crate::settings::external::ExternalSettings;
-
 /// The output format for subconverter
 #[derive(Debug, Clone, PartialEq, Hash, Eq)]
 pub enum SubconverterTarget {
-    Auto,
     Clash,
     ClashR,
     Surge(i32), // Surge version as parameter
+    Shadowrocket,
     Surfboard,
     Mellow,
     SSSub,
@@ -25,11 +23,10 @@ pub enum SubconverterTarget {
 impl SubconverterTarget {
     /// Convert string to target enum
     pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "auto" => Some(SubconverterTarget::Auto),
+        match s {
             "clash" => Some(SubconverterTarget::Clash),
             "clashr" => Some(SubconverterTarget::ClashR),
-            "surge" => Some(SubconverterTarget::Surge(3)), // Default to Surge 3
+            "surge" => Some(SubconverterTarget::Surge(3)),
             "surfboard" => Some(SubconverterTarget::Surfboard),
             "mellow" => Some(SubconverterTarget::Mellow),
             "sssub" => Some(SubconverterTarget::SSSub),
@@ -43,10 +40,7 @@ impl SubconverterTarget {
             "loon" => Some(SubconverterTarget::Loon),
             "ssd" => Some(SubconverterTarget::SSD),
             "singbox" => Some(SubconverterTarget::SingBox),
-            // Map shadowrocket to Mixed
-            "shadowrocket" => Some(SubconverterTarget::Mixed),
-            // Map surfboardios to regular Surfboard
-            "surfboardios" => Some(SubconverterTarget::Surfboard),
+            "shadowrocket" => Some(SubconverterTarget::Shadowrocket),
             _ => None,
         }
     }
@@ -54,10 +48,10 @@ impl SubconverterTarget {
     /// Convert target enum to string
     pub fn to_str(&self) -> String {
         match self {
-            SubconverterTarget::Auto => "auto".to_string(),
             SubconverterTarget::Clash => "clash".to_string(),
             SubconverterTarget::ClashR => "clashr".to_string(),
-            SubconverterTarget::Surge(ver) => format!("surge{}", ver),
+            SubconverterTarget::Surge(_) => "surge".to_string(),
+            SubconverterTarget::Shadowrocket => "shadowrocket".to_string(),
             SubconverterTarget::Surfboard => "surfboard".to_string(),
             SubconverterTarget::Mellow => "mellow".to_string(),
             SubconverterTarget::SSSub => "sssub".to_string(),
@@ -78,6 +72,41 @@ impl SubconverterTarget {
         matches!(self, SubconverterTarget::Clash | SubconverterTarget::ClashR)
     }
 
+    /// All implemented outputs. `auto` is a selection mode, not an output.
+    pub fn all() -> Vec<Self> {
+        use SubconverterTarget::*;
+        vec![
+            Clash,
+            ClashR,
+            Surge(3),
+            Shadowrocket,
+            Surfboard,
+            Mellow,
+            SSSub,
+            SS,
+            SSR,
+            V2Ray,
+            Trojan,
+            Mixed,
+            Quantumult,
+            QuantumultX,
+            Loon,
+            SSD,
+            SingBox,
+        ]
+    }
+
+    pub fn source_user_agent(&self) -> &'static str {
+        match self {
+            Self::Surge(_) => "Surge",
+            Self::Quantumult => "Quantumult",
+            Self::QuantumultX => "Quantumult X",
+            Self::Loon => "Loon",
+            Self::SingBox => "sing-box",
+            _ => "clash.meta",
+        }
+    }
+
     /// Returns true if the target represents a simple type (e.g. ss, ssr, trojan)
     pub fn is_simple(&self) -> bool {
         matches!(
@@ -85,78 +114,10 @@ impl SubconverterTarget {
             SubconverterTarget::SS
                 | SubconverterTarget::SSR
                 | SubconverterTarget::SSD
+                | SubconverterTarget::SSSub
                 | SubconverterTarget::V2Ray
                 | SubconverterTarget::Trojan
+                | SubconverterTarget::Mixed
         )
-    }
-
-    /// Gets the base content for this target from the external config
-    pub fn get_base_content_from_external(&self, external: &ExternalSettings) -> Option<String> {
-        match self {
-            SubconverterTarget::Clash | SubconverterTarget::ClashR => {
-                if !external.clash_rule_base.is_empty() {
-                    Some(external.clash_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::Surge(_) => {
-                if !external.surge_rule_base.is_empty() {
-                    Some(external.surge_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::Surfboard => {
-                if !external.surfboard_rule_base.is_empty() {
-                    Some(external.surfboard_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::Mellow => {
-                if !external.mellow_rule_base.is_empty() {
-                    Some(external.mellow_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::Quantumult => {
-                if !external.quan_rule_base.is_empty() {
-                    Some(external.quan_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::QuantumultX => {
-                if !external.quanx_rule_base.is_empty() {
-                    Some(external.quanx_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::Loon => {
-                if !external.loon_rule_base.is_empty() {
-                    Some(external.loon_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::SSSub => {
-                if !external.sssub_rule_base.is_empty() {
-                    Some(external.sssub_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            SubconverterTarget::SingBox => {
-                if !external.singbox_rule_base.is_empty() {
-                    Some(external.singbox_rule_base.clone())
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
     }
 }

@@ -6,37 +6,6 @@ import { Button } from "@/components/ui/button";
 import { TD, TR } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
-const CLIENT_PATTERNS: Array<[string, RegExp]> = [
-  ["Clash Verge", /\bclash[- ]?verge(?:[- ]?rev)?(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["FlClash", /\bflclash(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Shadowrocket", /\bshadowrocket(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Quantumult X", /\bquantumult[ -]?x(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Quantumult", /\bquantumult(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Stash", /\bstash(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Surge", /\bsurge(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Hiddify", /\bhiddify(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["sing-box", /\bsing-box(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Mihomo", /\bmihomo(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Clash Meta", /\bclash[.-]meta(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Clash", /\bclash(?:[ /]v?([\d][\w.+-]*))?/i],
-  ["Edge", /\bEdg(?:A|iOS)?\/([\d.]+)/i],
-  ["Opera", /\bOPR\/([\d.]+)/i],
-  ["Firefox", /\b(?:Firefox|FxiOS)\/([\d.]+)/i],
-  ["Chrome", /\b(?:Chrome|CriOS)\/([\d.]+)/i],
-  ["Safari", /\bVersion\/([\d.]+).*\bSafari\//i],
-  ["curl", /\bcurl\/([\d.]+)/i],
-];
-
-function summarizeUserAgent(ua: string): string {
-  for (const [name, pattern] of CLIENT_PATTERNS) {
-    const match = ua.match(pattern);
-    if (match) {
-      return match[1] ? `${name} / ${match[1]}` : name;
-    }
-  }
-  return ua.trim() || "Unknown client";
-}
-
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
     return "—";
@@ -234,7 +203,7 @@ export function PullLogRow({
             className="line-clamp-2 [overflow-wrap:anywhere]"
             title={item.ua || undefined}
           >
-            {summarizeUserAgent(item.ua)}
+            {item.clientName ? `${item.clientName}${item.clientVersion ? ` / ${item.clientVersion}` : ""}` : item.ua.trim() || "Unknown client"}
           </div>
         </TD>
         <TD>
@@ -306,7 +275,22 @@ export function PullLogRow({
                     : "Historical name not recorded")
                 }
               />
-              <DetailField label="Profile ID" value={item.profileId} monospace />
+              <DetailField
+                label="Config at download"
+                value={item.configName || (item.configId ? "Historical name not recorded" : "Config not recorded")}
+              />
+              <DetailField label="Requested Target" value={item.requestedTarget || "Not recorded"} monospace />
+              <DetailField label="Target" value={item.target || "Not recorded"} monospace />
+              <DetailField
+                label="Target selected by"
+                value={
+                  item.targetSource === "user-agent"
+                    ? "User-Agent"
+                    : item.targetSource === "fixed"
+                      ? "Fixed"
+                      : "Not recorded"
+                }
+              />
               <DetailField
                 label="Description at download"
                 value={item.aliasDescription || "Description not recorded"}

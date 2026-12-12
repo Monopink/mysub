@@ -1,5 +1,3 @@
-import { SUPPORTED_TARGETS } from "@/modules/subscription/domain/entities";
-
 const ALIAS_REGEX = /^[a-z0-9-_]+$/;
 
 export function assertAlias(alias: string): void {
@@ -18,8 +16,8 @@ export function assertId(id: string, fieldName: string): void {
 }
 
 export function assertTarget(target: string): void {
-  if (!SUPPORTED_TARGETS.includes(target as (typeof SUPPORTED_TARGETS)[number])) {
-    throw new Error(`target must be one of: ${SUPPORTED_TARGETS.join(", ")}`);
+  if (typeof target !== "string" || !/^[a-z][a-z0-9]*$/.test(target)) {
+    throw new Error("target must be a converter target identifier");
   }
 }
 

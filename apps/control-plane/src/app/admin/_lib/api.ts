@@ -54,6 +54,11 @@ export async function listProfiles(): Promise<Profile[]> {
   return body.items;
 }
 
+export async function listTargets(): Promise<string[]> {
+  const body = await requestJson<{ items: string[] }>("/api/admin/targets");
+  return body.items;
+}
+
 export async function getProfile(profileId: string): Promise<Profile> {
   return requestJson(`/api/admin/profiles/${encodeURIComponent(profileId)}`);
 }

@@ -9,10 +9,10 @@ pub mod convert_ruleset;
 mod ruleset;
 // mod ruleset_to_clash; // @deprecated
 pub mod ruleset_to_clash_str;
+pub mod ruleset_to_ini;
 pub mod ruleset_to_sing_box;
-pub mod ruleset_to_surge;
 
 pub use convert_ruleset::convert_ruleset;
 pub use ruleset_to_clash_str::ruleset_to_clash_str;
+pub use ruleset_to_ini::ruleset_to_ini;
 pub use ruleset_to_sing_box::ruleset_to_sing_box;
-pub use ruleset_to_surge::ruleset_to_surge;

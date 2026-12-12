@@ -1,6 +1,6 @@
 use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_surge::ruleset_to_surge;
+use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
     BalanceStrategy, ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType,
     RulesetContent,
@@ -450,10 +450,10 @@ async fn ruleset_to_loon(
     overwrite_original_rules: bool,
     managed_config_prefix: &str,
 ) {
-    ruleset_to_surge(
+    ruleset_to_ini(
         ini,
         ruleset_content_array,
-        -4,
+        IniDialect::Loon,
         overwrite_original_rules,
         managed_config_prefix,
     )

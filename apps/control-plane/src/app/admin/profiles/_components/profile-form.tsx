@@ -10,7 +10,6 @@ import type {
   Source,
   Template,
 } from "@/modules/subscription/domain/entities";
-import { SUPPORTED_TARGETS } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -43,7 +42,7 @@ const schema = z
   .object({
     name: z.string().min(1, "name is required"),
     enabled: z.boolean(),
-    target: z.enum(SUPPORTED_TARGETS),
+    target: z.string().min(1, "target is required"),
     templateId: z.string().min(1, "config is required"),
     sourceIds: z.array(z.string()),
     infoSourceIds: z.array(z.string()),
@@ -299,6 +298,7 @@ export function ProfileForm({
   mode,
   initial,
   templates,
+  targets,
   sources,
   submitting,
   onSubmit,
@@ -307,11 +307,12 @@ export function ProfileForm({
   initial?: Profile;
   // UI copy refers to configs, but profiles still persist a templateId internally.
   templates: Template[];
+  targets: string[];
   sources: Source[];
   submitting: boolean;
   onSubmit: (value: ProfileFormValue) => Promise<void>;
 }) {
-  const defaultTarget = initial?.target ?? "clash";
+  const defaultTarget = initial?.target ?? "auto";
   const enabledTemplates = useMemo(
     () => templates.filter((item) => item.enabled),
     [templates]
@@ -395,6 +396,9 @@ export function ProfileForm({
 
   const selectedTemplateId = form.watch("templateId");
   const templateOptions = enabledTemplates;
+  const selectedTarget = form.watch("target");
+  const targetOptions = targets;
+  const targetValid = targetOptions.some((target) => target === selectedTarget);
 
   const selectedSourceIds = form.watch("sourceIds");
   const selectedInfoSourceIds = form.watch("infoSourceIds");
@@ -436,6 +440,7 @@ export function ProfileForm({
   return (
     <form
       onSubmit={form.handleSubmit(async (value) => {
+        if (!targetValid) return;
         await onSubmit(value);
       })}
       className="grid gap-4"
@@ -448,8 +453,9 @@ export function ProfileForm({
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <Label htmlFor="target">Target</Label>
-          <Select id="target" {...form.register("target")}>
-            {SUPPORTED_TARGETS.map((target) => (
+          <Select id="target" {...form.register("target")} value={targetValid ? selectedTarget : ""}>
+            {!targetValid && <option value="" disabled>Select a supported target</option>}
+            {targetOptions.map((target) => (
               <option key={target} value={target}>
                 {target}
               </option>
@@ -783,7 +789,7 @@ export function ProfileForm({
       </div>
 
       <div className="flex justify-end gap-2">
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={submitting || !targetValid}>
           {submitting
             ? "Saving..."
             : mode === "create"

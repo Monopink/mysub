@@ -67,6 +67,7 @@ jobs:
         run: npx wrangler deploy
 
   deploy-control-plane:
+    needs: deploy-converter
     name: Deploy Control Plane Worker
     runs-on: ubuntu-latest
     environment: production

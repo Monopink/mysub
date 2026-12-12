@@ -130,6 +130,7 @@ pub struct IniSettings {
     // Base configs
     pub clash_base: String,
     pub surge_base: String,
+    pub shadowrocket_base: String,
     pub surfboard_base: String,
     pub mellow_base: String,
     pub quan_base: String,
@@ -376,6 +377,7 @@ impl IniSettings {
             "base_path" => self.base_path = value.to_string(),
             "clash_rule_base" => self.clash_base = value.to_string(),
             "surge_rule_base" => self.surge_base = value.to_string(),
+            "shadowrocket_rule_base" => self.shadowrocket_base = value.to_string(),
             "surfboard_rule_base" => self.surfboard_base = value.to_string(),
             "mellow_rule_base" => self.mellow_base = value.to_string(),
             "quan_rule_base" => self.quan_base = value.to_string(),

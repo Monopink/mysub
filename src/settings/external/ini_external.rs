@@ -14,6 +14,7 @@ pub struct IniExternalSettings {
     // Rule bases
     pub clash_rule_base: String,
     pub surge_rule_base: String,
+    pub shadowrocket_rule_base: String,
     pub surfboard_rule_base: String,
     pub mellow_rule_base: String,
     pub quan_rule_base: String,
@@ -101,6 +102,7 @@ impl IniExternalSettings {
         match key {
             "clash_rule_base" => self.clash_rule_base = value.to_string(),
             "surge_rule_base" => self.surge_rule_base = value.to_string(),
+            "shadowrocket_rule_base" => self.shadowrocket_rule_base = value.to_string(),
             "surfboard_rule_base" => self.surfboard_rule_base = value.to_string(),
             "mellow_rule_base" => self.mellow_rule_base = value.to_string(),
             "quan_rule_base" => self.quan_rule_base = value.to_string(),

@@ -27,6 +27,7 @@ impl From<YamlSettings> for Settings {
         settings.base_path = yaml_settings.common.base_path;
         settings.clash_base = yaml_settings.common.clash_rule_base;
         settings.surge_base = yaml_settings.common.surge_rule_base;
+        settings.shadowrocket_base = yaml_settings.common.shadowrocket_rule_base;
         settings.surfboard_base = yaml_settings.common.surfboard_rule_base;
         settings.mellow_base = yaml_settings.common.mellow_rule_base;
         settings.quan_base = yaml_settings.common.quan_rule_base;
@@ -147,6 +148,7 @@ impl From<TomlSettings> for Settings {
         settings.base_path = common.base_path;
         settings.clash_base = common.clash_rule_base;
         settings.surge_base = common.surge_rule_base;
+        settings.shadowrocket_base = common.shadowrocket_rule_base;
         settings.surfboard_base = common.surfboard_rule_base;
         settings.mellow_base = common.mellow_rule_base;
         settings.quan_base = common.quan_rule_base;
@@ -300,6 +302,7 @@ impl From<IniSettings> for Settings {
         settings.base_path = ini_settings.base_path.clone();
         settings.clash_base = ini_settings.clash_base.clone();
         settings.surge_base = ini_settings.surge_base.clone();
+        settings.shadowrocket_base = ini_settings.shadowrocket_base.clone();
         settings.surfboard_base = ini_settings.surfboard_base.clone();
         settings.mellow_base = ini_settings.mellow_base.clone();
         settings.quan_base = ini_settings.quan_base.clone();

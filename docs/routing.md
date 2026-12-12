@@ -100,3 +100,11 @@ fixtures. It covers download precedence, application boundaries, CDN exclusions,
 final fallback order, and health-check settings. It does not test live CDN
 reachability, real node latency, or device DNS interception. DNS protection and
 client setup are documented in [dns.md](dns.md).
+
+Main declares an independent `shadowrocket_rule_base` for native Shadowrocket delivery. The
+same external rules and groups are converted to the selected representation;
+client-specific fields and health-check behavior still depend on the exporter
+and client. Upstream Auto selection, global template inheritance, cache isolation,
+and export limitations are documented in [client-targets.md](client-targets.md).
+Auto maps Shadowrocket to a mixed node subscription; choose the explicit
+`shadowrocket` Target to receive this native routing configuration.

@@ -106,7 +106,9 @@ export default function ProfilesPage() {
                       <div className="font-medium">{item.name}</div>
                       <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
                     </TD>
-                    <TD>{item.target}</TD>
+                    <TD>
+                      {item.target}
+                    </TD>
                     <TD className="max-w-xs break-all">
                       {templateNameById(templates, item.templateId)}
                     </TD>

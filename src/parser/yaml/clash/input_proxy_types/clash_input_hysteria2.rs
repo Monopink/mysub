@@ -28,7 +28,7 @@ pub struct ClashInputHysteria2 {
     down: Option<String>,
     #[serde(default)]
     obfs: Option<String>,
-    #[serde(alias = "obfs-password", default)]
+    #[serde(alias = "obfs-password", default, deserialize_with = "deserialize_string_or_number")]
     obfs_password: Option<String>,
     #[serde(default)]
     fingerprint: Option<String>,

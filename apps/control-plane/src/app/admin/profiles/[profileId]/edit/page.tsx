@@ -9,6 +9,7 @@ import {
   getProfile,
   listSources,
   listTemplates,
+  listTargets,
   updateProfile,
 } from "@/app/admin/_lib/api";
 import {
@@ -31,6 +32,7 @@ export default function EditProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [targets, setTargets] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -39,11 +41,12 @@ export default function EditProfilePage() {
     if (!profileId) {
       return;
     }
-    Promise.all([getProfile(profileId), listTemplates(), listSources()])
-      .then(([profileValue, allTemplates, allSources]) => {
+    Promise.all([getProfile(profileId), listTemplates(), listSources(), listTargets()])
+      .then(([profileValue, allTemplates, allSources, allTargets]) => {
         setProfile(profileValue);
         setTemplates(allTemplates);
         setSources(allSources);
+        setTargets(allTargets);
       })
       .catch((err) => setError(formatApiError(err)));
   }, [profileId]);
@@ -102,6 +105,7 @@ export default function EditProfilePage() {
               mode="edit"
               initial={profile}
               templates={templates}
+              targets={targets}
               sources={sources}
               submitting={submitting}
               onSubmit={handleSubmit}

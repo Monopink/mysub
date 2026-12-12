@@ -15,6 +15,7 @@ impl From<YamlExternalSettings> for ExternalSettings {
         // Copy rule bases
         settings.clash_rule_base = yaml_settings.custom.rule_bases.clash_rule_base;
         settings.surge_rule_base = yaml_settings.custom.rule_bases.surge_rule_base;
+        settings.shadowrocket_rule_base = yaml_settings.custom.rule_bases.shadowrocket_rule_base;
         settings.surfboard_rule_base = yaml_settings.custom.rule_bases.surfboard_rule_base;
         settings.mellow_rule_base = yaml_settings.custom.rule_bases.mellow_rule_base;
         settings.quan_rule_base = yaml_settings.custom.rule_bases.quan_rule_base;
@@ -62,6 +63,7 @@ impl From<TomlExternalSettings> for ExternalSettings {
         // Copy rule bases
         settings.clash_rule_base = toml_settings.custom.rule_bases.clash_rule_base;
         settings.surge_rule_base = toml_settings.custom.rule_bases.surge_rule_base;
+        settings.shadowrocket_rule_base = toml_settings.custom.rule_bases.shadowrocket_rule_base;
         settings.surfboard_rule_base = toml_settings.custom.rule_bases.surfboard_rule_base;
         settings.mellow_rule_base = toml_settings.custom.rule_bases.mellow_rule_base;
         settings.quan_rule_base = toml_settings.custom.rule_bases.quan_rule_base;
@@ -109,6 +111,7 @@ impl From<IniExternalSettings> for ExternalSettings {
         // Copy rule bases
         settings.clash_rule_base = ini_settings.clash_rule_base;
         settings.surge_rule_base = ini_settings.surge_rule_base;
+        settings.shadowrocket_rule_base = ini_settings.shadowrocket_rule_base;
         settings.surfboard_rule_base = ini_settings.surfboard_rule_base;
         settings.mellow_rule_base = ini_settings.mellow_rule_base;
         settings.quan_rule_base = ini_settings.quan_rule_base;

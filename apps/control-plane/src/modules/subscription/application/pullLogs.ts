@@ -39,6 +39,11 @@ export function queryPullLogs(
       ...item,
       profileName: item.profileName ?? null,
       aliasDescription: item.aliasDescription ?? null,
+      configId: item.configId ?? null,
+      configName: item.configName ?? null,
+      requestedTarget: item.requestedTarget ?? null,
+      target: item.target ?? null,
+      targetSource: item.targetSource ?? null,
       currentAliasDescription:
         aliasesByName.get(item.alias)?.description?.trim() || null,
     }));

@@ -19,6 +19,15 @@ Subscription aggregation service for multi-device use, based on `subconverter-rs
 - Admin API: `/api/admin/*`
 - Admin UI: `/admin/*`
 
+One alias can serve multiple clients through the Rust converter's `target=auto`.
+Profiles select **Target** from the converter's supported formats, with `auto` as
+the default for new profiles. Auto selection and template inheritance follow
+upstream; an unknown UA returns 400. Auto Shadowrocket uses `mixed`, while explicit
+`shadowrocket` retains an independent native exporter. Pull Logs retain the Config
+name, requested and actual Targets, selection source, and client identity.
+Behavior, errors, caching, deployment, and upstream references are documented in
+[Client target selection](docs/client-targets.md).
+
 ## Deploy (Cloudflare)
 
 The control plane requires Node.js 22.12.0 or newer. GitHub Actions uses Node.js 22.

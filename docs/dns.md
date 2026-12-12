@@ -7,19 +7,26 @@
 
 | 配置 | 基础模板 | 默认 DNS 出口 |
 | --- | --- | --- |
-| `beginner-clash`、`office-clash` | `beginner-clash.yaml` | `节点选择` |
+| `beginner-clash`、`beginner-shadowrocket`、`office-clash` 的 Clash 输出 | `beginner-clash.yaml` | `节点选择` |
 | `universal`、`main`、`apple-tv` 的 Clash 输出 | `clash.yaml` | `🌐 墙外` |
 | `main-backup` 的 Clash 输出 | `clash.yaml` | `🌐 国际` |
-| `beginner-shadowrocket`、`apple-tv` 的 Shadowrocket 输出 | `beginner-shadowrocket.conf` | 按 Shadowrocket 的代理规则处理 |
-| `nobase` | 无 | 由客户端已有配置提供 |
+| `beginner-clash`、`beginner-shadowrocket`、`office-clash`、`universal`、`main`、`main-backup`、`apple-tv` 的 Shadowrocket 输出 | `beginner-shadowrocket.conf` | 按 Shadowrocket 的代理规则处理 |
+| `nobase` | 继承全局同格式模板；全局未设置时为空 | 取决于实际基础模板及客户端设置 |
 
 Cloudflare Worker 使用 `embedded://base/...` 加载仓库内嵌资源，
-不支持 `base/xxx.yaml` 这类本地文件路径。明确指定的外部配置或基础模板缺失、
-加载失败、内容为空或渲染失败时，转换器返回错误。
+不支持 `base/xxx.yaml` 这类本地文件路径。外部配置未声明对应模板、路径无效，
+或外部配置本身加载失败时，沿用全局同格式设置。已选中的基础模板加载失败、
+内容为空或渲染失败时，转换器返回错误。
 
 这里只对表中对应的输出格式提供 DNS 基础模板。转换成节点列表或其他格式时，
 不能假定这些 DNS 设置会随节点一起导入。旧 Clash 内核不支持所有 Mihomo DNS 字段，
 Clash 格式的完整配置应使用兼容这些字段的 Mihomo 客户端。
+
+Profile 的 **Target** 选择 `auto` 时由 Rust 按上游 UA 规则选择格式，未知 UA 返回 400；
+选择具体格式时固定输出。Auto 的 Shadowrocket UA 得到 `mixed` 节点订阅，
+不包含这里的 DNS 与分流设置。需要原生完整配置时显式选择 `shadowrocket`。
+模板继承、下载错误、缓存和日志行为见 [客户端格式适配](client-targets.md)。
+`nobase` 不声明基础模板，也不会清空全局模板；实际是否包含 DNS 取决于最终生成结果。
 
 ## Clash / Mihomo
 
@@ -88,7 +95,8 @@ DoH/DoT 需要另行核对；仅劫持 53 端口不能覆盖加密 DNS。
 
 ## Shadowrocket
 
-该模板用于 Shadowrocket 导入的 Surge 格式配置，不代表这些扩展字段适用于 Surge。
+该模板用于独立的 `target=shadowrocket` 原生配置，通过 `shadowrocket_rule_base` 关联。
+Surge 使用独立的 `target=surge` 和 `surge_rule_base`，不复用 Shadowrocket 扩展字段。
 模板配置了 IP 形式的 DoH、加密备用 DNS，关闭直连流量使用系统 DNS，
 并允许直连解析失败后经代理重试。常见硬编码公共 DNS 的 53 端口请求列入劫持列表，
 不支持的 UDP 策略设置为 `REJECT`。

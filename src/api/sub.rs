@@ -15,10 +15,6 @@ use crate::{RuleBases, Settings, TemplateArgs};
 #[cfg(target_arch = "wasm32")]
 use {js_sys::Promise, wasm_bindgen::prelude::*, wasm_bindgen_futures::future_to_promise};
 
-fn default_ver() -> u32 {
-    3
-}
-
 // START Helper function for deserializing boolean-like values
 mod bool_deserializer {
     use serde::{self, Deserialize, Deserializer};
@@ -59,11 +55,13 @@ mod bool_deserializer {
 /// Query parameters for subscription conversion
 #[derive(Deserialize, Serialize, Debug, Default, Clone)]
 pub struct SubconverterQuery {
-    /// Target format
+    /// Explicit output format, or `auto` to select from the original client UA.
     pub target: Option<String>,
-    /// Surge version number
-    #[serde(default = "default_ver")]
-    pub ver: u32,
+    /// Optional explicit Surge syntax version; otherwise use detected/default version.
+    pub ver: Option<u32>,
+    /// Original download UA. Kept separate from headers used to fetch node sources.
+    #[serde(skip)]
+    pub request_user_agent: Option<String>,
     /// Clash new field name
     #[serde(
         default,
@@ -235,6 +233,32 @@ pub struct SubconverterQuery {
     pub request_headers: Option<HashMap<String, String>>,
 }
 
+impl SubconverterQuery {
+    pub fn resolve_target(
+        &self,
+    ) -> Result<crate::utils::useragent::TargetResolution, crate::utils::useragent::TargetError>
+    {
+        let ua = self
+            .request_user_agent
+            .as_deref()
+            .or_else(|| {
+                self.request_headers.as_ref().and_then(|headers| {
+                    headers
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case("user-agent"))
+                        .map(|(_, value)| value.as_str())
+                })
+            })
+            .unwrap_or("");
+        crate::utils::useragent::resolve_target(
+            self.target.as_deref().unwrap_or(""),
+            ua,
+            self.ver,
+            self.new_name,
+        )
+    }
+}
+
 /// Parse a query string into a HashMap
 pub fn parse_query_string(query: &str) -> HashMap<String, String> {
     let mut params = HashMap::new();
@@ -301,6 +325,10 @@ pub async fn sub_process(
     _req_url: Option<String>,
     query: SubconverterQuery,
 ) -> Result<SubResponse, Box<dyn std::error::Error>> {
+    let selection = match query.resolve_target() {
+        Ok(selection) => selection,
+        Err(error) => return Ok(SubResponse::error(error.error, 400)),
+    };
     let mut global = Settings::current();
 
     // not initialized, in wasm that's common for cold start.
@@ -316,43 +344,8 @@ pub async fn sub_process(
     // Start building configuration
     let mut builder = SubconverterConfigBuilder::new();
 
-    let target;
-    if let Some(_target) = &query.target {
-        match SubconverterTarget::from_str(&_target) {
-            Some(_target) => {
-                target = _target.clone();
-                if _target == SubconverterTarget::Auto {
-                    // TODO: Check user agent and set target accordingly
-                    // if let Some(user_agent) = req.headers().get("User-Agent") {
-                    //     if let Ok(user_agent) = user_agent.to_str() {
-
-                    //         // match_user_agent(
-                    //         //     user_agent,
-                    //         //     &target,
-                    //         //      query.new_name,
-                    //         //      &query.ver);
-                    //     }
-                    // }
-                    return Ok(SubResponse::error(
-                        "Auto user agent is not supported for now.".to_string(),
-                        400,
-                    ));
-                }
-                builder.target(_target);
-            }
-            None => {
-                return Ok(SubResponse::error(
-                    "Invalid target parameter".to_string(),
-                    400,
-                ));
-            }
-        }
-    } else {
-        return Ok(SubResponse::error(
-            "Missing target parameter".to_string(),
-            400,
-        ));
-    }
+    let target = selection.target.clone();
+    builder.target(target.clone());
 
     builder.update_interval(match query.interval {
         Some(interval) => interval,
@@ -413,6 +406,8 @@ pub async fn sub_process(
     template_args.global_vars = global.template_vars.clone();
 
     template_args.request_params = query.clone();
+    template_args.request_params.target = Some(target.to_str());
+    template_args.request_params.ver = Some(selection.surge_version.or(query.ver).unwrap_or(3));
 
     builder.append_proxy_type(query.append_type.unwrap_or(global.append_type));
     builder.append_info(query.append_info.unwrap_or(global.append_userinfo));
@@ -432,7 +427,11 @@ pub async fn sub_process(
     builder.sort_script(query.sort_script.unwrap_or(global.sort_script.clone()));
 
     builder.filter_deprecated(query.fdn.unwrap_or(global.filter_deprecated));
-    builder.clash_new_field_name(query.new_name.unwrap_or(global.clash_use_new_field));
+    builder.clash_new_field_name(
+        selection
+            .clash_new_name
+            .unwrap_or(global.clash_use_new_field),
+    );
     builder.clash_script(query.script.unwrap_or_default());
     builder.clash_classical_ruleset(query.classic.unwrap_or_default());
     let nodelist = query.list.unwrap_or_default();
@@ -447,6 +446,7 @@ pub async fn sub_process(
 
     let mut ruleset_configs = global.custom_rulesets.clone();
     let mut custom_group_configs = global.custom_proxy_groups.clone();
+    builder.overwrite_original_rules(global.overwrite_original_rules);
 
     // 这部分参数有优先级：query > external > global
     builder.include_remarks(global.include_remarks.clone());
@@ -459,6 +459,7 @@ pub async fn sub_process(
     let mut rule_bases = RuleBases {
         clash_rule_base: global.clash_base.clone(),
         surge_rule_base: global.surge_base.clone(),
+        shadowrocket_rule_base: global.shadowrocket_base.clone(),
         surfboard_rule_base: global.surfboard_base.clone(),
         mellow_rule_base: global.mellow_base.clone(),
         quan_rule_base: global.quan_base.clone(),
@@ -485,24 +486,17 @@ pub async fn sub_process(
             Ok(extconf) => {
                 debug!("Successfully loaded external config from {}", ext_config);
                 if !nodelist {
-                    if let Err(err) = rule_bases
-                        .check_external_bases(&extconf, &global.base_path)
-                        .await
-                    {
-                        return Ok(SubResponse::error(
-                            format!("Configuration error: {}", err),
-                            400,
-                        ));
+                    if let Some(tpl_args) = &extconf.tpl_args {
+                        template_args.local_vars = tpl_args.clone();
                     }
-                    builder.rule_bases(rule_bases);
-
-                    if let Some(tpl_args) = extconf.tpl_args {
-                        template_args.local_vars = tpl_args;
-                    }
-
                     builder.template_args(template_args);
 
                     if !target.is_simple() {
+                        // The complete formats inherit global bases, with valid
+                        // external paths overriding the corresponding format.
+                        rule_bases
+                            .apply_external_bases(&extconf, &global.base_path)
+                            .await;
                         if !extconf.custom_rulesets.is_empty() {
                             ruleset_configs = extconf.custom_rulesets;
                         }
@@ -515,7 +509,18 @@ pub async fn sub_process(
                         if let Some(overwrite_original_rules) = extconf.overwrite_original_rules {
                             builder.overwrite_original_rules(overwrite_original_rules);
                         }
+                    } else if target == SubconverterTarget::SSSub {
+                        if !extconf.sssub_rule_base.is_empty()
+                            && crate::resources::resource_exists(
+                                &extconf.sssub_rule_base,
+                                Some(&global.base_path),
+                            )
+                            .await
+                        {
+                            rule_bases.sssub_rule_base = extconf.sssub_rule_base.clone();
+                        }
                     }
+                    builder.rule_bases(rule_bases);
                 }
                 if !extconf.rename_nodes.is_empty() {
                     builder.rename_array(extconf.rename_nodes);
@@ -538,10 +543,8 @@ pub async fn sub_process(
             }
             Err(e) => {
                 error!("Failed to load external config from {}: {}", ext_config, e);
-                return Ok(SubResponse::error(
-                    format!("Failed to load external config {}: {}", ext_config, e),
-                    400,
-                ));
+                // Upstream retains global settings if an external config
+                // cannot be loaded; an invalid declared base is not another target.
             }
         }
     }
@@ -575,7 +578,7 @@ pub async fn sub_process(
         }
     }
 
-    if !target.is_simple() {
+    if ext_config.is_empty() && !target.is_simple() {
         // loading custom groups
         if !query
             .groups
@@ -629,9 +632,14 @@ pub async fn sub_process(
     //     builder =
     // builder.managed_config_prefix(global.managed_config_prefix.clone()); }
 
-    if let Some(request_headers) = &query.request_headers {
-        builder.request_headers(request_headers.clone());
+    let mut source_headers = query.request_headers.clone().unwrap_or_default();
+    if !source_headers
+        .keys()
+        .any(|key| key.eq_ignore_ascii_case("user-agent"))
+    {
+        source_headers.insert("User-Agent".into(), selection.source_user_agent.into());
     }
+    builder.request_headers(source_headers);
 
     // Build and validate configuration
     let config = match builder.build() {
@@ -662,8 +670,12 @@ pub async fn sub_process(
             };
 
             debug!("Subconverter completed successfully");
+            let mut headers = result.headers;
+            headers.insert("x-sub-target".into(), selection.target.to_str());
+            headers.insert("vary".into(), "User-Agent".into());
+            headers.insert("cache-control".into(), "private, no-store".into());
             Ok(SubResponse::ok(result.content, content_type.to_string())
-                .with_headers(result.headers)
+                .with_headers(headers)
                 .with_upload_status(result.upload_status))
         }
         Err(e) => {

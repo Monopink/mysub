@@ -1,6 +1,6 @@
 use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_surge::ruleset_to_surge;
+use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
     ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
 };
@@ -482,10 +482,10 @@ async fn proxy_to_quanx_internal(
 
     // Generate rules if enabled
     if ext.enable_rule_generator {
-        ruleset_to_surge(
+        ruleset_to_ini(
             ini,
             ruleset_content_array,
-            -1,
+            IniDialect::QuantumultX,
             ext.overwrite_original_rules,
             &ext.managed_config_prefix,
         )

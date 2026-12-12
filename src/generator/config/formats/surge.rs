@@ -1,15 +1,11 @@
-use crate::generator::config::group::group_generate;
+use super::ini_common::{parse_base, write_proxy_groups};
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_surge::ruleset_to_surge;
-use crate::models::{
-    ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
-};
-use crate::utils::ini_reader::IniReader;
+use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
+use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyType, RulesetContent};
 use crate::utils::network::{hostname_to_ip_addr, is_ipv4, is_ipv6};
-use crate::utils::string::{hash, join, to_lower};
+use crate::utils::string::{hash, join};
 use crate::utils::tribool::{BoolTriboolExt, TriboolExt};
 use crate::Settings;
-use log::error;
 
 /// Generate a WireGuard peer configuration string
 ///
@@ -63,7 +59,7 @@ fn generate_peer(node: &Proxy, client_id_as_reserved: bool) -> String {
 /// * `base_conf` - Base Surge configuration as a string
 /// * `ruleset_content_array` - Array of ruleset contents to apply
 /// * `extra_proxy_group` - Extra proxy group configurations
-/// * `surge_ver` - Surge version to target (or negative for special formats)
+/// * `dialect` - Explicit Surge version or Surfboard dialect
 /// * `ext` - Extra settings for conversion
 ///
 /// # Returns
@@ -73,47 +69,20 @@ pub async fn proxy_to_surge(
     base_conf: &str,
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
-    surge_ver: i32,
+    dialect: IniDialect,
     ext: &mut ExtraSettings,
-) -> String {
-    let mut ini = IniReader::new();
+) -> Result<String, String> {
+    let surge_ver = match dialect {
+        IniDialect::Surge(version) => version,
+        IniDialect::Surfboard => 0,
+        _ => return Err("Surge exporter requires the Surge or Surfboard dialect".into()),
+    };
+    let mut ini = parse_base(base_conf, ext.nodelist, "Surge/Surfboard")?;
     let mut output_nodelist = String::new();
     let mut nodelist = Vec::new();
     let mut local_port = 1080;
     let mut remarks_list = Vec::new();
     let global = Settings::current();
-
-    // Configure INI reader
-    ini.store_any_line = true;
-
-    // Add direct save sections
-    let direct_save_sections = vec![
-        "General",
-        "Replica",
-        "Rule",
-        "MITM",
-        "Script",
-        "Host",
-        "URL Rewrite",
-        "Header Rewrite",
-    ];
-    for section in direct_save_sections {
-        ini.add_direct_save_section(section);
-    }
-
-    // Parse base configuration
-    if ini.parse(base_conf).is_err() && !ext.nodelist {
-        error!(
-            "Surge base loader failed with error: {}",
-            ini.get_last_error()
-        );
-        return String::new();
-    }
-
-    // Prepare Proxy section
-    ini.set_current_section("Proxy");
-    ini.erase_section();
-    ini.set("{NONAME}", "DIRECT", "direct").unwrap_or(());
 
     // Process each proxy node
     for node in nodes.iter_mut() {
@@ -167,7 +136,7 @@ pub async fn proxy_to_surge(
         // Build proxy string based on type
         match node.proxy_type {
             ProxyType::Shadowsocks => {
-                if surge_ver >= 3 || surge_ver == -3 {
+                if surge_ver >= 3 || dialect == IniDialect::Surfboard {
                     _proxy = format!(
                         "ss, {}, {}, encrypt-method={}, password={}",
                         hostname, port, method, password
@@ -189,7 +158,7 @@ pub async fn proxy_to_surge(
                 }
             }
             ProxyType::VMess => {
-                if surge_ver < 4 && surge_ver != -3 {
+                if surge_ver < 4 && dialect != IniDialect::Surfboard {
                     continue;
                 }
 
@@ -214,7 +183,7 @@ pub async fn proxy_to_surge(
                 }
 
                 match transproto {
-                    "tcp" => {}
+                    "tcp" | "" => {}
                     "ws" => {
                         if host.is_empty() {
                             _proxy.push_str(&format!(
@@ -320,7 +289,7 @@ pub async fn proxy_to_surge(
                 }
             }
             ProxyType::HTTPS => {
-                if surge_ver == -3 {
+                if dialect == IniDialect::Surfboard {
                     _proxy = format!("https, {}, {}, {}, {}", hostname, port, username, password);
 
                     if scv.is_some() {
@@ -390,7 +359,7 @@ pub async fn proxy_to_surge(
                 }
             }
             ProxyType::Trojan => {
-                if surge_ver < 4 && surge_ver != -3 {
+                if surge_ver < 4 && dialect != IniDialect::Surfboard {
                     continue;
                 }
 
@@ -400,8 +369,13 @@ pub async fn proxy_to_surge(
                     _proxy.push_str(&format!(", version={}", node.snell_version));
                 }
 
-                if !host.is_empty() {
-                    _proxy.push_str(&format!(", sni={}", host));
+                if let Some(sni) = node
+                    .sni
+                    .as_deref()
+                    .or(node.server_name.as_deref())
+                    .or_else(|| if host.is_empty() { None } else { Some(host) })
+                {
+                    _proxy.push_str(&format!(", sni={}", sni));
                 }
 
                 if scv.is_some() {
@@ -431,7 +405,7 @@ pub async fn proxy_to_surge(
                 }
             }
             ProxyType::WireGuard => {
-                if surge_ver < 4 && surge_ver != -3 {
+                if surge_ver < 4 && dialect != IniDialect::Surfboard {
                     continue;
                 }
 
@@ -497,7 +471,7 @@ pub async fn proxy_to_surge(
                     continue;
                 }
 
-                _proxy = format!("hysteria, {}, {}, password={}", hostname, port, password);
+                _proxy = format!("hysteria2, {}, {}, password={}", hostname, port, password);
 
                 if node.down_speed > 0 {
                     _proxy.push_str(&format!(", download-bandwidth={}", node.down_speed));
@@ -570,108 +544,22 @@ pub async fn proxy_to_surge(
     }
 
     if ext.nodelist {
-        return output_nodelist;
+        return Ok(output_nodelist);
     }
 
-    // Process proxy groups
-    ini.set_current_section("Proxy Group");
-    ini.erase_section();
-
-    for group in extra_proxy_group {
-        let mut filtered_nodelist = Vec::new();
-        let mut _group_str = String::new();
-
-        match group.group_type {
-            ProxyGroupType::Select
-            | ProxyGroupType::Smart
-            | ProxyGroupType::URLTest
-            | ProxyGroupType::Fallback => {
-                // These types are supported
-            }
-            ProxyGroupType::LoadBalance => {
-                if surge_ver < 1 && surge_ver != -3 {
-                    continue;
-                }
-            }
-            ProxyGroupType::SSID => {
-                _group_str = format!("{},default={},", group.type_str(), group.proxies[0]);
-                _group_str.push_str(&join(&group.proxies[1..], ","));
-                ini.set("{NONAME}", &format!("{} = {}", group.name, _group_str), "")
-                    .unwrap_or(());
-                continue;
-            }
-            _ => continue,
-        }
-
-        // Generate filtered proxy list
-        for proxy_name in &group.proxies {
-            group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-        }
-
-        if filtered_nodelist.is_empty() {
-            filtered_nodelist.push("DIRECT".to_string());
-        }
-
-        if filtered_nodelist.len() == 1 {
-            let proxy_name = to_lower(&filtered_nodelist[0]);
-            match proxy_name.as_str() {
-                "direct" | "reject" | "reject-tinygif" => {
-                    ini.set(
-                        "Proxy",
-                        "{NONAME}",
-                        &format!("{} = {}", group.name, proxy_name),
-                    )
-                    .unwrap_or(());
-                    continue;
-                }
-                _ => {}
-            }
-        }
-
-        // Build group string
-        _group_str = format!("{},", group.type_str());
-        _group_str.push_str(&join(&filtered_nodelist, ","));
-
-        if group.group_type == ProxyGroupType::URLTest
-            || group.group_type == ProxyGroupType::Fallback
-            || group.group_type == ProxyGroupType::LoadBalance
-        {
-            _group_str.push_str(&format!(",url={},interval={}", group.url, group.interval));
-
-            if group.tolerance > 0 {
-                _group_str.push_str(&format!(",tolerance={}", group.tolerance));
-            }
-
-            if group.timeout > 0 {
-                _group_str.push_str(&format!(",timeout={}", group.timeout));
-            }
-
-            // Handle persistent field directly
-            if group.persistent {
-                _group_str.push_str(",persistent=true");
-            }
-
-            // Handle evaluate_before_use field directly
-            if group.evaluate_before_use {
-                _group_str.push_str(",evaluate-before-use=true");
-            }
-        }
-
-        ini.set("{NONAME}", &format!("{} = {}", group.name, _group_str), "")
-            .unwrap_or(());
-    }
+    write_proxy_groups(&mut ini, &nodelist, extra_proxy_group, ext, dialect);
 
     // Generate rules if enabled
     if ext.enable_rule_generator {
-        ruleset_to_surge(
+        ruleset_to_ini(
             &mut ini,
             ruleset_content_array,
-            surge_ver,
+            dialect,
             ext.overwrite_original_rules,
             &ext.managed_config_prefix,
         )
         .await;
     }
 
-    ini.to_string()
+    Ok(ini.to_string())
 }

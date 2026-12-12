@@ -1,24 +1,5 @@
-export const SUPPORTED_TARGETS = [
-  "auto",
-  "clash",
-  "clashr",
-  "surge",
-  "surfboard",
-  "mellow",
-  "sssub",
-  "ss",
-  "ssr",
-  "v2ray",
-  "trojan",
-  "mixed",
-  "quan",
-  "quanx",
-  "loon",
-  "ssd",
-  "singbox",
-] as const;
-
-export type TargetType = (typeof SUPPORTED_TARGETS)[number];
+// Target identifiers are supplied and validated by the Rust converter.
+export type TargetType = string;
 
 export interface ConverterOptions {
   include?: string;
@@ -92,8 +73,15 @@ export interface PullLog {
   // Request-time snapshots. Older stored logs may omit these fields.
   profileName?: string | null;
   aliasDescription?: string | null;
+  configId?: string | null;
+  configName?: string | null;
+  requestedTarget?: TargetType | null;
+  target?: TargetType | null;
+  targetSource?: "user-agent" | "fixed" | null;
   ip: string;
   ua: string;
+  clientName?: string | null;
+  clientVersion?: string | null;
   status: number;
   latencyMs: number;
   resultBytes: number;

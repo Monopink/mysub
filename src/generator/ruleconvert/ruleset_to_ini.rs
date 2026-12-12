@@ -1,6 +1,4 @@
-//! Ruleset to Surge conversion
-//!
-//! This module provides functionality to convert rulesets to Surge format.
+//! Rule generation for INI clients, with explicit client dialects.
 
 use crate::models::RulesetContent;
 use crate::resources::{is_url_reference, resource_exists};
@@ -104,43 +102,47 @@ lazy_static! {
     };
 }
 
-/// Converts rulesets to Surge format and updates the INI configuration
-///
-/// # Arguments
-///
-/// * `base_rule` - The base Surge configuration as IniReader
-/// * `ruleset_content_array` - Array of ruleset contents to process
-/// * `surge_ver` - Surge version (or negative for other clients)
-/// * `overwrite_original_rules` - Whether to overwrite original rules
-/// * `remote_path_prefix` - Prefix for remote ruleset URLs
-///
-/// # Returns
-///
-/// Status code indicating success or failure
-pub async fn ruleset_to_surge(
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IniDialect {
+    Surge(i32),
+    Shadowrocket,
+    Surfboard,
+    Quantumult,
+    QuantumultX,
+    Loon,
+    Mellow,
+}
+
+impl IniDialect {
+    fn surge_remote_rules(self) -> bool {
+        matches!(self, Self::Surge(version) if version > 2)
+    }
+}
+
+pub async fn ruleset_to_ini(
     base_rule: &mut IniReader,
     ruleset_content_array: &[RulesetContent],
-    surge_ver: i32,
+    dialect: IniDialect,
     overwrite_original_rules: bool,
     remote_path_prefix: &str,
 ) {
     // Get global settings
     let settings = Settings::current();
 
-    // Set the appropriate section based on surge_ver
-    match surge_ver {
-        0 => base_rule.set_current_section("RoutingRule"), // Mellow
-        -1 => base_rule.set_current_section("filter_local"), // Quantumult X
-        -2 => base_rule.set_current_section("TCP"),        // Quantumult
+    // Select the section for this client dialect.
+    match dialect {
+        IniDialect::Mellow => base_rule.set_current_section("RoutingRule"), // Mellow
+        IniDialect::QuantumultX => base_rule.set_current_section("filter_local"), // Quantumult X
+        IniDialect::Quantumult => base_rule.set_current_section("TCP"),     // Quantumult
         _ => base_rule.set_current_section("Rule"),
     }
 
     // Handle overwriting original rules
     if overwrite_original_rules {
         base_rule.erase_section();
-        match surge_ver {
-            -1 => base_rule.erase_section_by_name("filter_remote"),
-            -4 => base_rule.erase_section_by_name("Remote Rule"),
+        match dialect {
+            IniDialect::QuantumultX => base_rule.erase_section_by_name("filter_remote"),
+            IniDialect::Loon => base_rule.erase_section_by_name("Remote Rule"),
             _ => {}
         }
     }
@@ -167,7 +169,7 @@ pub async fn ruleset_to_surge(
                 str_line = "FINAL".to_string();
             }
 
-            if surge_ver == -1 || surge_ver == -2 {
+            if matches!(dialect, IniDialect::QuantumultX | IniDialect::Quantumult) {
                 str_line = transform_rule_to_common(&str_line, rule_group, true);
             } else {
                 if !starts_with(&str_line, "AND")
@@ -185,7 +187,7 @@ pub async fn ruleset_to_surge(
             continue;
         } else {
             // Handle file or URL paths
-            if surge_ver == -1
+            if dialect == IniDialect::QuantumultX
                 && ruleset.rule_type == crate::models::RulesetType::Quanx
                 && is_url_reference(rule_path)
             {
@@ -198,7 +200,7 @@ pub async fn ruleset_to_surge(
             }
 
             if !is_url_reference(rule_path) && resource_exists(rule_path, None).await {
-                if surge_ver > 2 && !remote_path_prefix.is_empty() {
+                if dialect.surge_remote_rules() && !remote_path_prefix.is_empty() {
                     let mut str_line = format!(
                         "RULE-SET,{}/getruleset?type=1&url={},{}",
                         remote_path_prefix,
@@ -212,7 +214,7 @@ pub async fn ruleset_to_surge(
 
                     all_rules.push(str_line);
                     continue;
-                } else if surge_ver == -1 && !remote_path_prefix.is_empty() {
+                } else if dialect == IniDialect::QuantumultX && !remote_path_prefix.is_empty() {
                     let str_line = format!(
                         "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
                         remote_path_prefix,
@@ -223,7 +225,7 @@ pub async fn ruleset_to_surge(
 
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                     continue;
-                } else if surge_ver == -4 && !remote_path_prefix.is_empty() {
+                } else if dialect == IniDialect::Loon && !remote_path_prefix.is_empty() {
                     let str_line = format!(
                         "{}/getruleset?type=1&url={},{}",
                         remote_path_prefix,
@@ -235,7 +237,7 @@ pub async fn ruleset_to_surge(
                     continue;
                 }
             } else if is_url_reference(rule_path) {
-                if surge_ver > 2 {
+                if dialect.surge_remote_rules() {
                     if ruleset.rule_type != crate::models::RulesetType::Surge {
                         if !remote_path_prefix.is_empty() {
                             let mut str_line = format!(
@@ -266,7 +268,7 @@ pub async fn ruleset_to_surge(
                         all_rules.push(str_line);
                         continue;
                     }
-                } else if surge_ver == -1 && !remote_path_prefix.is_empty() {
+                } else if dialect == IniDialect::QuantumultX && !remote_path_prefix.is_empty() {
                     let str_line = format!(
                         "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
                         remote_path_prefix,
@@ -277,7 +279,7 @@ pub async fn ruleset_to_surge(
 
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                     continue;
-                } else if surge_ver == -4 {
+                } else if dialect == IniDialect::Loon {
                     let str_line = format!("{},{}", rule_path, rule_group);
                     let _ = base_rule.set("Remote Rule", "{NONAME}", &str_line);
                     continue;
@@ -323,8 +325,8 @@ pub async fn ruleset_to_surge(
                 }
 
                 // Check if rule type is supported by the target
-                let rule_supported = match surge_ver {
-                    -2 => {
+                let rule_supported = match dialect {
+                    IniDialect::Quantumult => {
                         if starts_with(&str_line, "IP-CIDR6") {
                             false
                         } else {
@@ -333,14 +335,14 @@ pub async fn ruleset_to_surge(
                                 .any(|&rule_type| starts_with(&str_line, rule_type))
                         }
                     }
-                    -1 => QUANX_RULE_TYPES
+                    IniDialect::QuantumultX => QUANX_RULE_TYPES
                         .iter()
                         .any(|&rule_type| starts_with(&str_line, rule_type)),
-                    -3 => SURF_RULE_TYPES
+                    IniDialect::Surfboard => SURF_RULE_TYPES
                         .iter()
                         .any(|&rule_type| starts_with(&str_line, rule_type)),
                     _ => {
-                        if surge_ver > 2 {
+                        if dialect.surge_remote_rules() || dialect == IniDialect::Shadowrocket {
                             SURGE_RULE_TYPES
                                 .iter()
                                 .any(|&rule_type| starts_with(&str_line, rule_type))
@@ -363,7 +365,7 @@ pub async fn ruleset_to_surge(
                 }
 
                 // Transform the rule based on target type
-                if surge_ver == -1 || surge_ver == -2 {
+                if matches!(dialect, IniDialect::QuantumultX | IniDialect::Quantumult) {
                     if starts_with(&str_line, "IP-CIDR6") {
                         str_line = str_line.replacen("IP-CIDR6", "IP6-CIDR", 1);
                     }

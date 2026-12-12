@@ -1,8 +1,9 @@
-use subconverter::api::sub::{sub_process, SubconverterQuery};
-use subconverter::Settings;
-use subconverter::update_settings_from_content;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use subconverter::api::sub::{sub_process, SubconverterQuery};
+use subconverter::update_settings_from_content;
+use subconverter::Settings;
+use subconverter::SubconverterTarget;
 use worker::*;
 
 static PREF_READY: OnceLock<bool> = OnceLock::new();
@@ -20,12 +21,6 @@ fn build_upstream_request_headers(req: &Request) -> HashMap<String, String> {
         if !source_ua.is_empty() {
             headers.insert("User-Agent".to_string(), source_ua.to_string());
             return headers;
-        }
-    }
-    if let Ok(Some(ua)) = req.headers().get("user-agent") {
-        let ua = ua.trim();
-        if !ua.is_empty() {
-            headers.insert("User-Agent".to_string(), ua.to_string());
         }
     }
     headers
@@ -77,24 +72,50 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 
     let url = req.url()?;
-    if url.path() != "/sub" {
+    if !matches!(url.path(), "/sub" | "/targets" | "/target/resolve") {
         return error_response("not found", 404);
     }
 
-    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(url.query().unwrap_or("")) {
+    if url.path() == "/targets" {
+        let targets: Vec<String> = std::iter::once("auto".to_string())
+            .chain(
+                SubconverterTarget::all()
+                    .iter()
+                    .map(SubconverterTarget::to_str),
+            )
+            .collect();
+        return Response::from_json(&serde_json::json!({ "items": targets }));
+    }
+
+    if url.path() == "/target/resolve" {
+        let mut query: SubconverterQuery =
+            match serde_urlencoded::from_str(url.query().unwrap_or("")) {
+                Ok(query) => query,
+                Err(error) => return error_response(&format!("invalid query: {error}"), 400),
+            };
+        query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
+        return match query.resolve_target() {
+            Ok(selection) => Response::from_json(&selection),
+            Err(error) => Ok(Response::from_json(&error)?.with_status(400)),
+        };
+    }
+
+    if let Err(err) = ensure_pref_loaded(&env).await {
+        return error_response(&format!("converter settings unavailable: {err}"), 500);
+    }
+
+    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(url.query().unwrap_or(""))
+    {
         Ok(q) => q,
         Err(err) => return error_response(&format!("invalid query: {err}"), 400),
     };
 
+    query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
     if query.request_headers.is_none() {
         let upstream_headers = build_upstream_request_headers(&req);
         if !upstream_headers.is_empty() {
             query.request_headers = Some(upstream_headers);
         }
-    }
-
-    if let Err(err) = ensure_pref_loaded(&env).await {
-        return error_response(&format!("converter settings unavailable: {err}"), 500);
     }
 
     let result = match sub_process(None, query).await {
@@ -103,7 +124,9 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     };
 
     let mut response = Response::ok(result.content)?;
-    response.headers_mut().set("content-type", &result.content_type)?;
+    response
+        .headers_mut()
+        .set("content-type", &result.content_type)?;
     response = response.with_status(result.status_code);
 
     for (key, value) in result.headers {

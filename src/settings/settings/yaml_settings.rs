@@ -106,6 +106,7 @@ pub struct CommonSettings {
     pub base_path: String,
     pub clash_rule_base: String,
     pub surge_rule_base: String,
+    pub shadowrocket_rule_base: String,
     pub surfboard_rule_base: String,
     pub mellow_rule_base: String,
     pub quan_rule_base: String,

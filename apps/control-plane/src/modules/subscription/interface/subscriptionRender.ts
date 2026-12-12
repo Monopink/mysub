@@ -72,15 +72,14 @@ const RULESET_HEADER_FETCH_OK = "x-sub-ruleset-fetch-ok";
 const RULESET_HEADER_FETCH_FAIL = "x-sub-ruleset-fetch-fail";
 const RULESET_HEADER_FAIL_SAMPLE = "x-sub-ruleset-fail-sample";
 
-const SOURCE_UA_BY_TARGET: Partial<Record<TargetType, string>> = {
-  clash: "clash.meta",
-  clashr: "clash.meta",
-  mixed: "clash.meta",
-  singbox: "sing-box",
-  surge: "Surge",
-  quanx: "Quantumult X",
-  quan: "Quantumult",
-  loon: "Loon",
+type TargetResolution = {
+  target: TargetType;
+  targetSource: "user-agent" | "fixed";
+  clientName: string | null;
+  clientVersion: string | null;
+  surgeVersion: number | null;
+  clashNewName: boolean | null;
+  sourceUserAgent: string;
 };
 
 function sanitizeHeaderValue(value: string | undefined | null): string | undefined {
@@ -98,7 +97,8 @@ function envKeyForTargetUa(target: TargetType): string {
   return `SUB_SOURCE_UA_TARGET_${target.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
-function resolveSourceUserAgent(target: TargetType): string {
+function resolveSourceUserAgent(selection: TargetResolution): string {
+  const target = selection.target;
   const byTargetEnv = sanitizeHeaderValue(process.env[envKeyForTargetUa(target)]);
   if (byTargetEnv) {
     return byTargetEnv;
@@ -107,11 +107,7 @@ function resolveSourceUserAgent(target: TargetType): string {
   if (globalDefault) {
     return globalDefault;
   }
-  const byTargetDefault = sanitizeHeaderValue(SOURCE_UA_BY_TARGET[target]);
-  if (byTargetDefault) {
-    return byTargetDefault;
-  }
-  return "clash.meta";
+  return selection.sourceUserAgent;
 }
 
 function resolveTemplateRef(templateRefRaw: string): string {
@@ -138,10 +134,11 @@ function buildConverterUrl(
   alias: string,
   profile: Profile,
   template: Template,
-  sourceUrls: string[]
+  sourceUrls: string[],
+  selection: TargetResolution
 ): URL {
   const upstream = new URL("https://converter.internal/sub");
-  upstream.searchParams.set("target", profile.target);
+  upstream.searchParams.set("target", selection.target);
   upstream.searchParams.set("url", sourceUrls.join("|"));
   upstream.searchParams.set("config", resolveTemplateRef(template.ref));
 
@@ -182,14 +179,16 @@ function buildConverterUrl(
   setBooleanOption("list", options.list);
   setBooleanOption("sort", options.sort);
   setBooleanOption("fdn", options.fdn);
-  setBooleanOption("new_name", options.newName);
+  setBooleanOption("new_name", selection.clashNewName ?? undefined);
   setBooleanOption("strict", options.strict);
   setBooleanOption("script", options.script);
   setBooleanOption("classic", options.classic);
   setBooleanOption("expand", options.expand);
 
   setNumberOption("interval", options.interval);
-  setNumberOption("ver", options.ver);
+  if (selection.surgeVersion !== null) {
+    upstream.searchParams.set("ver", String(selection.surgeVersion));
+  }
   setNumberOption("append_info_n", options.appendInfoN);
 
   const filename = alias;
@@ -270,6 +269,8 @@ function createSubscriptionHeaders(
 ): Headers {
   const headers = new Headers();
   headers.set("content-type", contentType);
+  headers.set("vary", "User-Agent");
+  headers.set("cache-control", "private, no-store");
   if (subscriptionUserinfo && subscriptionUserinfo.trim()) {
     headers.set("subscription-userinfo", subscriptionUserinfo);
   }
@@ -396,7 +397,7 @@ function getCachePolicy(): {
   };
 }
 
-function buildSignature(resolved: ResolvedAlias, sourceUserAgent: string): string {
+function buildSignature(resolved: ResolvedAlias, selection: TargetResolution, sourceUserAgent: string): string {
   const options = Object.entries(resolved.profile.converterOptions ?? {})
     .filter(([, value]) => {
       if (value === undefined || value === null) {
@@ -419,7 +420,10 @@ function buildSignature(resolved: ResolvedAlias, sourceUserAgent: string): strin
     `alias=${resolved.alias.alias}`,
     `profile=${resolved.profile.id}`,
     `profileUpdatedAt=${resolved.profile.updatedAt}`,
-    `target=${resolved.profile.target}`,
+    `target=${selection.target}`,
+    `surgeVersion=${selection.surgeVersion}`,
+    `clashNewName=${selection.clashNewName}`,
+    `requestedTarget=${resolved.profile.target}`,
     `template=${resolved.template.id}`,
     `templateUpdatedAt=${resolved.template.updatedAt}`,
     `templateRef=${resolved.template.ref}`,
@@ -439,8 +443,8 @@ function shouldCacheResponse(status: number): boolean {
   return status >= 200 && status < 400;
 }
 
-async function readCache(alias: string): Promise<SubscriptionCacheRecord | null> {
-  const cached = await kvGetJson<SubscriptionCacheRecord>(KV_KEYS.subCache(alias));
+async function readCache(cacheKey: string): Promise<SubscriptionCacheRecord | null> {
+  const cached = await kvGetJson<SubscriptionCacheRecord>(cacheKey);
   if (!cached || cached.schemaVersion !== 1 || !cached.body) {
     return null;
   }
@@ -451,16 +455,16 @@ async function readCache(alias: string): Promise<SubscriptionCacheRecord | null>
 }
 
 async function writeCache(
-  alias: string,
+  cacheKey: string,
   record: SubscriptionCacheRecord,
   ttlSeconds: number
 ): Promise<void> {
-  await kvSetJson(KV_KEYS.subCache(alias), record, ttlSeconds);
+  await kvSetJson(cacheKey, record, ttlSeconds);
 }
 
 async function refreshCacheInBackground(
   request: Request,
-  alias: string,
+  cacheKey: string,
   signature: string,
   sourceUserAgent: string,
   upstreamUrl: URL,
@@ -494,15 +498,15 @@ async function refreshCacheInBackground(
       rulesetFailSample: rulesetDiag?.failSample,
       updatedAtMs: Date.now(),
     };
-    await writeCache(alias, record, ttlSeconds);
+    await writeCache(cacheKey, record, ttlSeconds);
   } catch (error) {
-    console.error("[sub-cache] background refresh failed", alias, error);
+    console.error("[sub-cache] background refresh failed", cacheKey, error);
   }
 }
 
 async function fetchAndBuildResponse(
   request: Request,
-  alias: string,
+  cacheKey: string,
   signature: string,
   sourceUserAgent: string,
   upstreamUrl: URL,
@@ -535,7 +539,7 @@ async function fetchAndBuildResponse(
       rulesetFailSample: rulesetDiag?.failSample,
       updatedAtMs: Date.now(),
     };
-    await writeCache(alias, record, ttlSeconds);
+    await writeCache(cacheKey, record, ttlSeconds);
   }
   return {
     response: new NextResponse(body, { status, headers }),
@@ -564,12 +568,20 @@ export async function renderAliasSubscription(
   const ua = request.headers.get("user-agent") ?? "";
   let logContext: Pick<
     PullLog,
-    "alias" | "profileId" | "profileName" | "aliasDescription"
+    "alias" | "profileId" | "profileName" | "aliasDescription" |
+    "configId" | "configName" | "requestedTarget" | "target" | "targetSource" | "clientName" | "clientVersion"
   > = {
     alias,
     profileId: "unknown",
     profileName: null,
     aliasDescription: null,
+    configId: null,
+    configName: null,
+    requestedTarget: null,
+    target: null,
+    targetSource: null,
+    clientName: null,
+    clientVersion: null,
   };
 
   try {
@@ -594,8 +606,43 @@ export async function renderAliasSubscription(
       profileId: resolved.profile.id,
       profileName: resolved.profile.name,
       aliasDescription: resolved.alias.description?.trim() || null,
+      configId: resolved.template.id,
+      configName: resolved.template.name,
+      requestedTarget: resolved.profile.target,
+      target: null,
+      targetSource: null,
+      clientName: null,
+      clientVersion: null,
     };
-
+    const selectionUrl = new URL("https://converter.internal/target/resolve");
+    selectionUrl.searchParams.set("target", resolved.profile.target);
+    if (resolved.profile.converterOptions.ver !== undefined) {
+      selectionUrl.searchParams.set("ver", String(resolved.profile.converterOptions.ver));
+    }
+    if (resolved.profile.converterOptions.newName !== undefined) {
+      selectionUrl.searchParams.set("new_name", String(resolved.profile.converterOptions.newName));
+    }
+    const selectionResponse = await proxyConverter(request, selectionUrl);
+    const selectionBody = await selectionResponse.json() as TargetResolution & { error?: string };
+    logContext.clientName = selectionBody.clientName ?? null;
+    logContext.clientVersion = selectionBody.clientVersion ?? null;
+    if (!selectionResponse.ok) {
+      const status = selectionResponse.status === 400 ? 400 : 502;
+      const message = selectionBody.error || "Target resolution failed";
+      await svc.appendPullLog({ ...logContext, ip, ua, status,
+        latencyMs: Date.now() - startedAt, resultBytes: 0, error: message });
+      return fail(message, status);
+    }
+    if (
+      typeof selectionBody.target !== "string" || selectionBody.target === "auto" ||
+      !["user-agent", "fixed"].includes(selectionBody.targetSource) ||
+      !sanitizeHeaderValue(selectionBody.sourceUserAgent) ||
+      !(selectionBody.surgeVersion === null || (Number.isInteger(selectionBody.surgeVersion) && selectionBody.surgeVersion >= 0)) ||
+      !(selectionBody.clashNewName === null || typeof selectionBody.clashNewName === "boolean")
+    ) throw new Error("Converter returned invalid target resolution");
+    const selected = selectionBody;
+    logContext.target = selected.target;
+    logContext.targetSource = selected.targetSource;
     if (resolved.sources.length === 0) {
       await svc.appendPullLog({
         ...logContext,
@@ -613,13 +660,15 @@ export async function renderAliasSubscription(
       resolved.alias.alias,
       resolved.profile,
       resolved.template,
-      resolved.sources.map((s) => s.url)
+      resolved.sources.map((s) => s.url),
+      selected
     );
-    const sourceUserAgent = resolveSourceUserAgent(resolved.profile.target);
-    const signature = buildSignature(resolved, sourceUserAgent);
+    const sourceUserAgent = resolveSourceUserAgent(selected);
+    const signature = buildSignature(resolved, selected, sourceUserAgent);
     const cachePolicy = getCachePolicy();
     const nowMs = Date.now();
-    const cache = await readCache(resolved.alias.alias);
+    const cacheKey = KV_KEYS.subCache(resolved.alias.alias, selected.target);
+    const cache = await readCache(cacheKey);
     let status: number;
     let resultBytes: number;
     let response: NextResponse;
@@ -660,7 +709,7 @@ export async function renderAliasSubscription(
           context.ctx.waitUntil(
             refreshCacheInBackground(
               request,
-              resolved.alias.alias,
+              cacheKey,
               signature,
               sourceUserAgent,
               upstreamUrl,
@@ -673,7 +722,7 @@ export async function renderAliasSubscription(
       } else {
         const fetched = await fetchAndBuildResponse(
           request,
-          resolved.alias.alias,
+          cacheKey,
           signature,
           sourceUserAgent,
           upstreamUrl,
@@ -687,7 +736,7 @@ export async function renderAliasSubscription(
     } else {
       const fetched = await fetchAndBuildResponse(
         request,
-        resolved.alias.alias,
+        cacheKey,
         signature,
         sourceUserAgent,
         upstreamUrl,

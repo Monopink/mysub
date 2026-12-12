@@ -34,6 +34,8 @@ Gmail 的外部图片、头像或其他未列出的资源仍然直连。
 
 复用 `base/base/beginner-clash.yaml`：Fake-IP、加密 DNS、代理节点/直连域名使用直连
 DoH，默认 DNS 上游绑定 `节点选择`，不添加明文或系统 DNS 回退。
+显式 `target=shadowrocket` 输出使用 `base/base/beginner-shadowrocket.conf`，保留同一份代理白名单、
+单一手动分组和最终直连规则；DNS 使用该客户端模板的加密上游与接管设置。
 DNS 的基础保护、客户端 VPN/TUN 接管和限制见 [dns.md](dns.md)。
 域名规则的 `DIRECT` 兜底不表示所有 DNS 查询都直连。
 
@@ -42,8 +44,12 @@ DNS 的基础保护、客户端 VPN/TUN 接管和限制见 [dns.md](dns.md)。
 1. 重新构建并部署 converter，使新增配置与规则列表成为内嵌资源。
 2. 在 **Configs** 新增并启用一项配置，名称可填“轻量办公”，Ref 填：
    `embedded://base/config/office-clash.ini`。
-3. 在 **Profiles** 选择该配置和需要的订阅源，并通过对应 alias 下载完整 Clash 配置。
-4. 使用兼容模板 DNS 字段的 Mihomo 客户端，以规则模式运行并选择实际可用的节点。
+3. 在 **Profiles** 选择该配置和需要的订阅源，从转换核心提供的列表选择 **Target**。
+   `auto` 按上游 UA 规则选择输出，未知 UA 返回 400，具体 Target 则固定输出。
+   Auto 下命中 Clash 前缀的请求收到 YAML，Shadowrocket 收到 mixed 节点订阅，
+   后者不包含办公分流和 DNS。需要 Shadowrocket 的完整办公配置时选择显式
+   `shadowrocket` 并在客户端配置入口导入。规则和错误行为见 [client-targets.md](client-targets.md)。
+4. 使用兼容模板 DNS 字段的 Mihomo 客户端或 Shadowrocket，以规则模式运行并选择实际可用的节点。
    全局代理模式会绕过这份配置的分流原则。
 
 配置与白名单均来自内嵌资源，转换时不依赖远程规则列表。
@@ -60,3 +66,7 @@ Google、字节跳动或公共 CDN 的域名。
 共享域名边界、下载域名直连、伪装域名、默认直连、单一手动分组及 DNS 出口。
 DNS 回归测试同时覆盖该配置。这些检查验证规则和导出结果，
 不代表已用真实节点验证服务可用性，也不能保证上游新增的依赖已被包含。
+
+`cargo test --test client_targets` 通过实际 API 验证 Auto Shadowrocket 节点订阅、
+原生 Shadowrocket 完整导出、Clash 字段与 Surge 版本优先级、全局模板继承与外部覆盖，
+以及仅节点列表模式不加载完整模板或规则。

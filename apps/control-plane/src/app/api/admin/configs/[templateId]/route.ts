@@ -35,8 +35,8 @@ export async function PUT(request: Request, context: RouteContext) {
     const body = (await request.json()) as Partial<Template>;
     const svc = getSubscriptionService();
     const saved = await svc.upsertTemplate({
-      id: templateId,
       ...body,
+      id: templateId,
     });
     return NextResponse.json(saved);
   } catch (error) {

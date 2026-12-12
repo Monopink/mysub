@@ -62,7 +62,7 @@ function createResolved() {
       id: "office",
       name: "轻量办公",
       enabled: true,
-      target: "clash",
+      target: "auto",
       templateId: "office-config",
       sourceIds: ["airport"],
       converterOptions: {},
@@ -86,7 +86,7 @@ function createResolved() {
   };
 }
 
-function setup({ resolved = createResolved(), resolveError, convert } = {}) {
+function setup({ resolved = createResolved(), resolveError, convert, select } = {}) {
   const stored = new Map();
   const background = [];
   let conversions = 0;
@@ -103,6 +103,7 @@ function setup({ resolved = createResolved(), resolveError, convert } = {}) {
   const repository = new KvSubscriptionRepository();
   const { renderAliasSubscription } = loadRenderer({
     "@/modules/subscription/domain/rules": rules,
+    "@/modules/subscription/domain/entities": loadEntities(),
     "@/modules/subscription/infrastructure/kvKeys": keys,
     "@/modules/subscription/infrastructure/kvClient": kv,
     "@/modules/subscription/interface/http": http,
@@ -120,6 +121,25 @@ function setup({ resolved = createResolved(), resolveError, convert } = {}) {
         env: {
           CONVERTER_SERVICE: {
             fetch: async (...args) => {
+              const url = new URL(args[0]);
+              if (url.pathname === "/target/resolve") {
+                if (select) return select(...args);
+                // Converter contract fixture; matching/version tests live in Rust.
+                const identified = new Map([
+                  ["ClashVerge/2.4.3", { target: "clash", clientName: "Clash Verge", clientVersion: "2.4.3" }],
+                  ["Shadowrocket/2.2.80", { target: "mixed", clientName: "Shadowrocket", clientVersion: "2.2.80" }],
+                ]).get(new Headers(args[1].headers).get("user-agent"));
+                const automatic = url.searchParams.get("target") === "auto";
+                const target = automatic ? identified?.target : url.searchParams.get("target");
+                const identity = { clientName: identified?.clientName ?? null, clientVersion: identified?.clientVersion ?? null };
+                if (!target) return Response.json({ ...identity, error: "Invalid target!" }, { status: 400 });
+                return Response.json({ ...identity, target,
+                  targetSource: automatic ? "user-agent" : "fixed",
+                  surgeVersion: target === "surge" ? Number(url.searchParams.get("ver") ?? "3") : null,
+                  clashNewName: target === "clash" ? true : null,
+                  sourceUserAgent: target === "surge" ? "Surge" : "clash.meta",
+                });
+              }
               conversions += 1;
               return convert
                 ? convert(...args)
@@ -137,9 +157,9 @@ function setup({ resolved = createResolved(), resolveError, convert } = {}) {
     stored,
     background,
     get conversions() { return conversions; },
-    request: () => renderAliasSubscription(new Request("https://sub.example/phone", {
+    request: (ua = "ClashVerge/2.4.3") => renderAliasSubscription(new Request("https://sub.example/phone", {
       headers: {
-        "user-agent": "ClashVerge/2.4.3",
+        "user-agent": ua,
         "cf-connecting-ip": "203.0.113.7",
       },
     }), "phone"),
@@ -155,6 +175,11 @@ function assertSnapshot(log, status) {
   assert.equal(log.aliasDescription, "我的办公手机");
   assert.equal(log.ip, "203.0.113.7");
   assert.equal(log.ua, "ClashVerge/2.4.3");
+  assert.equal(log.configId, "office-config");
+  assert.equal(log.configName, "Office config");
+  assert.equal(log.requestedTarget, "auto");
+  assert.equal(log.target, "clash");
+  assert.equal(log.targetSource, "user-agent");
 }
 
 test("persists request-time names through KV even when edited during conversion", async () => {
@@ -164,6 +189,7 @@ test("persists request-time names through KV even when edited during conversion"
     convert: async () => {
       resolved.profile.name = "Renamed while downloading";
       resolved.alias.description = "Description edited while downloading";
+      resolved.template.name = "Config renamed while downloading";
       return new Response("proxies: []\n");
     },
   });
@@ -174,6 +200,102 @@ test("persists request-time names through KV even when edited during conversion"
   // Querying after the alias is deleted must still preserve both snapshots.
   const page = queryPullLogs(logs, [], { hideUnmatched: false, limit: 50, offset: 0 });
   assertSnapshot(page.items[0], 200);
+});
+
+test("one alias dispatches by UA with separate caches and actual target snapshots", async () => {
+  const calls = [];
+  const app = setup({ convert: async (input, init) => {
+    const url = new URL(input);
+    calls.push({ target: url.searchParams.get("target"), version: url.searchParams.get("ver"),
+      sourceUa: new Headers(init.headers).get("x-source-user-agent") });
+    return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : "[General]");
+  }});
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  const rocket = await app.request("Shadowrocket/2.2.80");
+  assert.equal(rocket.headers.get("x-sub-cache"), "miss");
+  assert.equal(rocket.headers.get("vary"), "User-Agent");
+  assert.match(rocket.headers.get("cache-control"), /no-store/);
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
+  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "hit");
+  assert.deepEqual(calls, [
+    { target: "clash", version: null, sourceUa: "clash.meta" },
+    { target: "mixed", version: null, sourceUa: "clash.meta" },
+  ]);
+  const logs = await app.logs();
+  assert.equal(logs.filter((log) => log.target === "mixed").length, 2);
+  assert.ok(logs.every((log) => log.requestedTarget === "auto"));
+  assert.ok(logs.every((log) => log.configName === "Office config"));
+});
+
+test("explicit native Shadowrocket serves the fixed format regardless of UA", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "shadowrocket";
+  const app = setup({ resolved, convert: async (input) => {
+    assert.equal(new URL(input).searchParams.get("target"), "shadowrocket");
+    return new Response("[General]");
+  }});
+  assert.equal((await app.request("Mozilla/5.0")).status, 200);
+  const [log] = await app.logs();
+  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.requestedTarget, "shadowrocket");
+  assert.equal(log.targetSource, "fixed");
+});
+
+test("Config template declarations do not gate globally supported outputs", async () => {
+  const resolved = createResolved();
+  const app = setup({ resolved });
+  await app.request();
+  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+  assert.equal(app.conversions, 2);
+  const logs = await app.logs();
+  const log = logs.find((item) => item.target === "mixed");
+  assert.equal(log.configName, "Office config");
+});
+
+test("fixed Surge defaults to version 3 and is never overridden by Shadowrocket UA", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "surge";
+  const calls = [];
+  const app = setup({ resolved, convert: async (input) => {
+    const url = new URL(input);
+    calls.push([url.searchParams.get("target"), url.searchParams.get("ver")]);
+    return new Response(url.searchParams.get("target"));
+  } });
+  assert.equal(await (await app.request("Mozilla/5.0")).text(), "surge");
+  assert.equal(await (await app.request("Shadowrocket/2.2.80")).text(), "surge");
+  assert.equal((await app.request("Mozilla/5.0")).headers.get("x-sub-cache"), "hit");
+  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "hit");
+  assert.deepEqual(calls, [["surge", "3"]]);
+  const logs = await app.logs();
+  assert.ok(logs.every((log) => log.target === "surge" && log.targetSource === "fixed"));
+  assert.ok(logs.every((log) => log.requestedTarget === "surge"));
+});
+
+test("conversion errors retain the attempted target without changing formats", async () => {
+  const app = setup({ convert: async () => new Response("base failed", { status: 500 }) });
+  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 500);
+  assert.equal(app.conversions, 1);
+  assert.equal((await app.logs())[0].target, "mixed");
+});
+
+test("per-target subscriptions do not reuse the original alias-only cache", async () => {
+  const app = setup();
+  app.stored.set("cache:sub:phone", JSON.stringify({
+    schemaVersion: 1, signature: "old", body: "old alias-only output", updatedAtMs: Date.now(),
+  }));
+  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "miss");
+  assert.equal(app.conversions, 1);
+  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "mixed")));
+  assert.equal(keys.KV_KEYS.subCache("phone", "mixed"), "cache:sub:phone:mixed");
+});
+
+test("Config changes invalidate a previously cached representation", async () => {
+  const resolved = createResolved();
+  const app = setup({ resolved });
+  await app.request();
+  resolved.template.updatedAt = "2026-12-12T00:00:00.000Z";
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  assert.equal(app.conversions, 2);
 });
 
 test("cache hits record the resolved Profile name and description", async () => {
@@ -189,7 +311,7 @@ test("cache hits record the resolved Profile name and description", async () => 
 test("stale cache responses retain snapshots while refreshing in the background", async () => {
   const app = setup();
   await app.request();
-  const cacheKey = keys.KV_KEYS.subCache("phone");
+  const cacheKey = keys.KV_KEYS.subCache("phone", "clash");
   const cache = JSON.parse(app.stored.get(cacheKey));
   cache.updatedAtMs = Date.now() - 600_000;
   app.stored.set(cacheKey, JSON.stringify(cache));
@@ -267,4 +389,61 @@ test("absent descriptions are stored as null without borrowing a later value", a
   assert.equal(logs[0].aliasDescription, null);
   const page = queryPullLogs(logs, [resolved.alias], { hideUnmatched: false, limit: 50, offset: 0 });
   assert.equal(page.items[0].aliasDescription, null);
+});
+
+
+test("a fixed target ignores recognized UA while still recording client identity", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "clash";
+  const app = setup({ resolved });
+  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+  const [log] = await app.logs();
+  assert.equal(log.target, "clash");
+  assert.equal(log.requestedTarget, "clash");
+  assert.equal(log.targetSource, "fixed");
+  assert.equal(log.clientName, "Shadowrocket");
+});
+
+test("Auto rejects unknown UA before cache lookup", async () => {
+  const app = setup();
+  assert.equal((await app.request()).status, 200);
+  assert.equal((await app.request("Mozilla/5.0")).status, 400);
+  assert.equal(app.conversions, 1);
+  const log = (await app.logs()).find((log) => log.status === 400);
+  assert.equal(log.target, null);
+  assert.equal(log.targetSource, null);
+  assert.equal(log.requestedTarget, "auto");
+  assert.equal(log.configName, "Office config");
+  assert.equal(log.error, "Invalid target!");
+  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+});
+
+test("control plane honors Rust resolution and isolates detected Surge versions", async () => {
+  const resolved = createResolved();
+  const versions = [];
+  const app = setup({ resolved,
+    select: async (input, init) => {
+      const url = new URL(input);
+      assert.equal(url.searchParams.get("target"), "auto");
+      const version = new Headers(init.headers).get("user-agent") === "opaque-client-v3" ? 3 : 4;
+      return Response.json({ target: "surge", targetSource: "user-agent", clientName: "Server identified", clientVersion: "1.0", surgeVersion: version, clashNewName: null, sourceUserAgent: "Surge" });
+    },
+    convert: async (input) => { versions.push(new URL(input).searchParams.get("ver")); return new Response("surge config"); },
+  });
+  assert.equal((await app.request("opaque-client-v3")).headers.get("x-sub-cache"), "miss");
+  assert.equal((await app.request("opaque-client-v4")).headers.get("x-sub-cache"), "miss");
+  assert.equal((await app.request("opaque-client-v4")).headers.get("x-sub-cache"), "hit");
+  assert.deepEqual(versions, ["3", "4"]);
+  assert.ok((await app.logs()).every((log) => log.target === "surge" && log.clientName === "Server identified"));
+});
+
+test("explicit zero Surge version is passed through without reverting to default", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "surge";
+  resolved.profile.converterOptions.ver = 0;
+  const app = setup({ resolved, convert: async (input) => {
+    assert.equal(new URL(input).searchParams.get("ver"), "0");
+    return new Response("surge");
+  } });
+  assert.equal((await app.request()).status, 200);
 });

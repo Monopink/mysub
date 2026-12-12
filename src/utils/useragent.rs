@@ -1,385 +1,478 @@
-//! User agent matching utilities
-//!
-//! This module provides functionality for parsing and matching user agent strings
-//! to determine target formats and settings.
+//! Target selection follows tindy2013/subconverter at a0d4eab.
+//! Identity-only entries enrich logs without extending upstream's auto mappings.
+use std::sync::LazyLock;
 
-use crate::models::SubconverterTarget;
+use regex::Regex;
+use serde::Serialize;
 
-/// User agent profile structure
-pub struct UAProfile {
-    /// Beginning of user agent string to match
-    pub head: String,
-    /// Version string to look for
-    pub version_match: String,
-    /// Target version to compare with
-    pub version_target: String,
-    /// Target format to use
-    pub target: SubconverterTarget,
-    /// Whether to use new field names in Clash
-    /// None means indeterminate (equivalent to tribool indeterminate state)
-    pub clash_new_name: Option<bool>,
-    /// Surge version
-    pub surge_ver: i32,
+use crate::models::SubconverterTarget as Target;
+
+enum Matcher {
+    Prefix {
+        head: &'static str,
+        version: Option<Regex>,
+        minimum: Option<&'static str>,
+    },
+    Identity(Regex),
 }
 
-impl UAProfile {
-    /// Create a new UAProfile
-    pub fn new(
-        head: &str,
-        version_match: &str,
-        version_target: &str,
-        target: SubconverterTarget,
-        clash_new_name: Option<bool>,
-        surge_ver: i32,
-    ) -> Self {
-        UAProfile {
-            head: head.to_string(),
-            version_match: version_match.to_string(),
-            version_target: version_target.to_string(),
-            target,
-            clash_new_name,
-            surge_ver,
-        }
+struct ClientRule {
+    name: &'static str,
+    matcher: Matcher,
+    target: Option<Target>,
+    new_name: Option<bool>,
+}
+
+fn rule(
+    name: &'static str,
+    head: &'static str,
+    version: Option<&str>,
+    minimum: Option<&'static str>,
+    target: Target,
+    new_name: Option<bool>,
+) -> ClientRule {
+    ClientRule {
+        name,
+        matcher: Matcher::Prefix {
+            head,
+            version: version.map(|pattern| Regex::new(pattern).expect("invalid version regex")),
+            minimum,
+        },
+        target: Some(target),
+        new_name,
     }
 }
 
-/// Compare two version strings to check if source version is greater than or equal to target version
-///
-/// # Arguments
-///
-/// * `src_ver` - Source version string, like "1.2.3"
-/// * `target_ver` - Target version string to compare with
-///
-/// # Returns
-///
-/// `true` if the source version is greater than or equal to the target version
-pub fn ver_greater_equal(src_ver: &str, target_ver: &str) -> bool {
-    // Create iterators for both version strings, splitting by dots
-    let src_parts = src_ver.split('.').collect::<Vec<&str>>();
-    let target_parts = target_ver.split('.').collect::<Vec<&str>>();
-
-    // Compare each part of the version
-    let min_len = src_parts.len().min(target_parts.len());
-    for i in 0..min_len {
-        // Parse to integers, default to 0 if parsing fails
-        let src_part = src_parts[i].parse::<i32>().unwrap_or(0);
-        let target_part = target_parts[i].parse::<i32>().unwrap_or(0);
-
-        // If source part is greater, return true
-        if src_part > target_part {
-            return true;
-        }
-        // If source part is less, return false
-        else if src_part < target_part {
-            return false;
-        }
-        // If equal, continue to next part
+fn identity(name: &'static str, pattern: &str) -> ClientRule {
+    ClientRule {
+        name,
+        matcher: Matcher::Identity(Regex::new(pattern).expect("invalid identity regex")),
+        target: None,
+        new_name: None,
     }
-
-    // If all parts were equal, check if source has more parts than target
-    // For example, 1.2.3 is greater than 1.2
-    if src_parts.len() >= target_parts.len() {
-        return true;
-    }
-
-    false
 }
 
-/// Match user agent string to determine target format and settings
-///
-/// # Arguments
-///
-/// * `user_agent` - User agent string to match
-/// * `target` - Output parameter for target format
-/// * `clash_new_name` - Output parameter for Clash new name setting (None = indeterminate)
-/// * `surge_ver` - Output parameter for Surge version
-///
-/// # Returns
-///
-/// Updates the target, clash_new_name, and surge_ver parameters based on matching
-pub fn match_user_agent(
-    user_agent: &str,
-    target: &mut SubconverterTarget,
-    clash_new_name: &mut Option<bool>,
-    surge_ver: &mut i32,
-) {
-    // Define user agent profiles to match C++ UAMatchList
-    let ua_profiles = vec![
-        // ClashForAndroid profiles
-        UAProfile::new(
-            "clashforandroid",
-            "\\/([0-9.]+)",
-            "2.0",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
+    vec![
+        identity("Clash Verge", r"(?i)^clash[ ._-]?verge(?:/v?([0-9.]+))?"),
+        identity("Clash Meta", r"(?i)^clash[ ._-]meta(?:/v?([0-9.]+))?"),
+        identity("Mihomo", r"(?i)^mihomo(?:/v?([0-9.]+))?"),
+        identity("FlClash", r"(?i)^flclash(?:/v?([0-9.]+))?"),
+        identity("sing-box", r"(?i)^sing-box(?:/v?([0-9.]+))?"),
+        identity("Stash", r"(?i)^stash(?:/v?([0-9.]+))?"),
+        identity("Hiddify", r"(?i)^hiddify(?:/v?([0-9.]+))?"),
+        // Keep this order, capitalization and prefix matching identical to
+        // upstream's UAMatchList. Prefixes intentionally have no word boundary.
+        rule(
+            "Clash for Android",
+            "ClashForAndroid",
+            Some(r"/([0-9.]+)"),
+            Some("2.0"),
+            Target::Clash,
+            Some(true),
         ),
-        UAProfile::new(
-            "clashforandroid",
-            "\\/([0-9.]+)r",
-            "",
-            SubconverterTarget::ClashR,
-            Some(false), // False
-            -1,
+        rule(
+            "Clash for Android",
+            "ClashForAndroid",
+            Some(r"/([0-9.]+)R"),
+            None,
+            Target::ClashR,
+            Some(false),
         ),
-        UAProfile::new(
-            "clashforandroid",
-            "",
-            "",
-            SubconverterTarget::Clash,
-            Some(false), // False
-            -1,
+        rule(
+            "Clash for Android",
+            "ClashForAndroid",
+            None,
+            None,
+            Target::Clash,
+            Some(false),
         ),
-        // ClashForWindows profiles
-        UAProfile::new(
-            "clashforwindows",
-            "\\/([0-9.]+)",
-            "0.11",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+        rule(
+            "Clash for Windows",
+            "ClashforWindows",
+            Some(r"/([0-9.]+)"),
+            Some("0.11"),
+            Target::Clash,
+            Some(true),
         ),
-        UAProfile::new(
-            "clashforwindows",
-            "",
-            "",
-            SubconverterTarget::Clash,
-            Some(false), // False
-            -1,
+        rule(
+            "Clash for Windows",
+            "ClashforWindows",
+            None,
+            None,
+            Target::Clash,
+            Some(false),
         ),
-        // Clash Verge
-        UAProfile::new(
+        rule(
+            "Clash Verge",
             "clash-verge",
-            "",
-            "",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+            None,
+            None,
+            Target::Clash,
+            Some(true),
         ),
-        // ClashX Pro
-        UAProfile::new(
-            "clashx pro",
-            "",
-            "",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+        rule(
+            "ClashX Pro",
+            "ClashX Pro",
+            None,
+            None,
+            Target::Clash,
+            Some(true),
         ),
-        // ClashX
-        UAProfile::new(
-            "clashx",
-            "\\/([0-9.]+)",
-            "0.13",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+        rule(
+            "ClashX",
+            "ClashX",
+            Some(r"/([0-9.]+)"),
+            Some("0.13"),
+            Target::Clash,
+            Some(true),
         ),
-        // Generic Clash
-        UAProfile::new(
-            "clash",
-            "",
-            "",
-            SubconverterTarget::Clash,
-            Some(true), // True
-            -1,
+        rule("Clash", "Clash", None, None, Target::Clash, Some(true)),
+        rule("Kitsunebi", "Kitsunebi", None, None, Target::V2Ray, None),
+        rule("Loon", "Loon", None, None, Target::Loon, None),
+        rule("Pharos", "Pharos", None, None, Target::Mixed, None),
+        rule("Potatso", "Potatso", None, None, Target::Mixed, None),
+        rule(
+            "Quantumult X",
+            "Quantumult%20X",
+            None,
+            None,
+            Target::QuantumultX,
+            None,
         ),
-        // Kitsunebi
-        UAProfile::new(
-            "kitsunebi",
-            "",
-            "",
-            SubconverterTarget::V2Ray,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Quantumult",
+            "Quantumult",
+            None,
+            None,
+            Target::Quantumult,
+            None,
         ),
-        // Loon
-        UAProfile::new(
-            "loon",
-            "",
-            "",
-            SubconverterTarget::Loon,
-            None, // Indeterminate
-            -1,
+        rule("Qv2ray", "Qv2ray", None, None, Target::V2Ray, None),
+        rule(
+            "Shadowrocket",
+            "Shadowrocket",
+            None,
+            None,
+            Target::Mixed,
+            None,
         ),
-        // Pharos
-        UAProfile::new(
-            "pharos",
-            "",
-            "",
-            SubconverterTarget::Mixed,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Surfboard",
+            "Surfboard",
+            None,
+            None,
+            Target::Surfboard,
+            None,
         ),
-        // Potatso
-        UAProfile::new(
-            "potatso",
-            "",
-            "",
-            SubconverterTarget::Mixed,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Surge",
+            "Surge",
+            Some(r"/([0-9.]+).*x86"),
+            Some("906"),
+            Target::Surge(4),
+            Some(false),
         ),
-        // Quantumult X
-        UAProfile::new(
-            "quantumult%20x",
-            "",
-            "",
-            SubconverterTarget::QuantumultX,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Surge",
+            "Surge",
+            Some(r"/([0-9.]+).*x86"),
+            Some("368"),
+            Target::Surge(3),
+            Some(false),
         ),
-        // Quantumult
-        UAProfile::new(
-            "quantumult",
-            "",
-            "",
-            SubconverterTarget::Quantumult,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Surge",
+            "Surge",
+            Some(r"/([0-9.]+)"),
+            Some("1419"),
+            Target::Surge(4),
+            Some(false),
         ),
-        // Qv2ray
-        UAProfile::new(
-            "qv2ray",
-            "",
-            "",
-            SubconverterTarget::V2Ray,
-            None, // Indeterminate
-            -1,
+        rule(
+            "Surge",
+            "Surge",
+            Some(r"/([0-9.]+)"),
+            Some("900"),
+            Target::Surge(3),
+            Some(false),
         ),
-        // Shadowrocket
-        UAProfile::new(
-            "shadowrocket",
-            "",
-            "",
-            SubconverterTarget::Mixed, // In original C++ it's "mixed"
-            None,                      // Indeterminate
-            -1,
-        ),
-        // Surfboard
-        UAProfile::new(
-            "surfboard",
-            "",
-            "",
-            SubconverterTarget::Surfboard,
-            None, // Indeterminate
-            -1,
-        ),
-        // Surge Mac x86
-        UAProfile::new(
-            "surge",
-            "\\/([0-9.]+).*x86",
-            "906",
-            SubconverterTarget::Surge(4),
-            Some(false), // False
-            4,
-        ),
-        UAProfile::new(
-            "surge",
-            "\\/([0-9.]+).*x86",
-            "368",
-            SubconverterTarget::Surge(3),
-            Some(false), // False
-            3,
-        ),
-        // Surge iOS
-        UAProfile::new(
-            "surge",
-            "\\/([0-9.]+)",
-            "1419",
-            SubconverterTarget::Surge(4),
-            Some(false), // False
-            4,
-        ),
-        UAProfile::new(
-            "surge",
-            "\\/([0-9.]+)",
-            "900",
-            SubconverterTarget::Surge(3),
-            Some(false), // False
-            3,
-        ),
-        // Fallback for any Surge version
-        UAProfile::new(
-            "surge",
-            "",
-            "",
-            SubconverterTarget::Surge(2),
-            Some(false), // False
-            2,
-        ),
-        // Trojan-Qt5
-        UAProfile::new(
-            "trojan-qt5",
-            "",
-            "",
-            SubconverterTarget::Trojan,
-            None, // Indeterminate
-            -1,
-        ),
-        // V2rayU
-        UAProfile::new(
-            "v2rayu",
-            "",
-            "",
-            SubconverterTarget::V2Ray,
-            None, // Indeterminate
-            -1,
-        ),
-        // V2RayX
-        UAProfile::new(
-            "v2rayx",
-            "",
-            "",
-            SubconverterTarget::V2Ray,
-            None, // Indeterminate
-            -1,
-        ),
-        // SingBox (not in original C++ list but keep it)
-        UAProfile::new(
-            "sing-box",
-            "",
-            "",
-            SubconverterTarget::SingBox,
-            None, // Indeterminate
-            -1,
-        ),
-    ];
+        rule("Surge", "Surge", None, None, Target::Surge(2), Some(false)),
+        rule("Trojan-Qt5", "Trojan-Qt5", None, None, Target::Trojan, None),
+        rule("V2rayU", "V2rayU", None, None, Target::V2Ray, None),
+        rule("V2RayX", "V2RayX", None, None, Target::V2Ray, None),
+        identity("Shadowrocket", r"(?i)^shadowrocket(?:/([0-9.]+))?"),
+        identity("Edge", r"\bEdg(?:A|iOS)?/([0-9.]+)"),
+        identity("Opera", r"\bOPR/([0-9.]+)"),
+        identity("Firefox", r"\b(?:Firefox|FxiOS)/([0-9.]+)"),
+        identity("Chrome", r"\b(?:Chrome|CriOS)/([0-9.]+)"),
+        identity("Safari", r"\bVersion/([0-9.]+).*\bSafari/"),
+        identity("curl", r"^curl/([0-9.]+)"),
+    ]
+});
 
-    // Convert the user agent to lowercase for case-insensitive matching
-    let user_agent_lower = user_agent.to_lowercase();
+static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/([0-9.]+)").unwrap());
 
-    for profile in ua_profiles {
-        if user_agent_lower.contains(&profile.head) {
-            // If a version string is specified, check if it matches and is greater than or equal to target version
-            if !profile.version_match.is_empty() && !profile.version_target.is_empty() {
-                if let Some(version_pos) = user_agent_lower.find(&profile.version_match) {
-                    let version_begin = version_pos + profile.version_match.len();
-                    if let Some(version_end) = user_agent_lower[version_begin..].find(' ') {
-                        let version =
-                            &user_agent_lower[version_begin..(version_begin + version_end)];
-                        if ver_greater_equal(version, &profile.version_target) {
-                            *target = profile.target;
-                            *clash_new_name = profile.clash_new_name;
-                            *surge_ver = profile.surge_ver;
-                            return;
-                        }
-                    } else {
-                        let version = &user_agent_lower[version_begin..];
-                        if ver_greater_equal(version, &profile.version_target) {
-                            *target = profile.target;
-                            *clash_new_name = profile.clash_new_name;
-                            *surge_ver = profile.surge_ver;
-                            return;
-                        }
-                    }
+fn version_at_least(actual: &str, minimum: &str) -> bool {
+    // Like upstream's component comparison, "2" is less than "2.0".
+    actual
+        .split('.')
+        .map_while(|part| part.parse::<u32>().ok())
+        .cmp(
+            minimum
+                .split('.')
+                .map_while(|part| part.parse::<u32>().ok()),
+        )
+        != std::cmp::Ordering::Less
+}
+
+impl ClientRule {
+    fn client_version(&self, ua: &str) -> Option<String> {
+        let pattern = match &self.matcher {
+            Matcher::Identity(pattern) => pattern,
+            Matcher::Prefix { version, .. } => version.as_ref().unwrap_or(&VERSION),
+        };
+        pattern
+            .captures(ua)?
+            .get(1)
+            .map(|value| value.as_str().to_owned())
+    }
+
+    fn matches(&self, ua: &str) -> bool {
+        match &self.matcher {
+            Matcher::Identity(pattern) => pattern.is_match(ua),
+            Matcher::Prefix {
+                head,
+                version,
+                minimum,
+            } => {
+                if !ua.starts_with(head) {
+                    return false;
                 }
-            } else {
-                // If no version string specified, just match the head
-                *target = profile.target;
-                *clash_new_name = profile.clash_new_name;
-                *surge_ver = profile.surge_ver;
-                return;
+                let Some(pattern) = version else { return true };
+                let Some(captures) = pattern.captures(ua) else {
+                    return false;
+                };
+                minimum.is_none_or(|minimum| version_at_least(&captures[1], minimum))
             }
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct Client {
+    pub name: &'static str,
+    pub version: Option<String>,
+    pub target: Option<Target>,
+    pub new_name: Option<bool>,
+}
+
+pub fn identify_client(ua: &str) -> Option<Client> {
+    let identity = CLIENTS.iter().find(|rule| rule.matches(ua))?;
+    let automatic = CLIENTS
+        .iter()
+        .find(|rule| rule.target.is_some() && rule.matches(ua));
+    Some(Client {
+        name: identity.name,
+        version: identity.client_version(ua),
+        target: automatic.and_then(|rule| rule.target.clone()),
+        new_name: automatic.and_then(|rule| rule.new_name),
+    })
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetSource {
+    UserAgent,
+    Fixed,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetResolution {
+    #[serde(serialize_with = "serialize_target")]
+    pub target: Target,
+    pub target_source: TargetSource,
+    pub client_name: Option<&'static str>,
+    pub client_version: Option<String>,
+    pub surge_version: Option<u32>,
+    pub clash_new_name: Option<bool>,
+    pub source_user_agent: &'static str,
+}
+
+fn serialize_target<S: serde::Serializer>(
+    target: &Target,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&target.to_str())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetError {
+    pub error: String,
+    pub client_name: Option<&'static str>,
+    pub client_version: Option<String>,
+}
+
+pub fn resolve_target(
+    target: &str,
+    ua: &str,
+    ver: Option<u32>,
+    new_name: Option<bool>,
+) -> Result<TargetResolution, TargetError> {
+    let client = identify_client(ua);
+    let fail = |error: &str| TargetError {
+        error: error.into(),
+        client_name: client.as_ref().map(|client| client.name),
+        client_version: client.as_ref().and_then(|client| client.version.clone()),
+    };
+    let automatic = target == "auto";
+    let mut selected = if automatic {
+        client
+            .as_ref()
+            .and_then(|client| client.target.clone())
+            .ok_or_else(|| fail("Invalid target!"))?
+    } else {
+        Target::from_str(target).ok_or_else(|| fail("Invalid target!"))?
+    };
+    let surge_version = if let Target::Surge(detected) = selected {
+        // Upstream's auto mapping overrides the explicit Surge version.
+        let version = if automatic {
+            detected as u32
+        } else {
+            ver.unwrap_or(3)
+        };
+        let version_i32 = i32::try_from(version).map_err(|_| fail("Invalid Surge version"))?;
+        selected = Target::Surge(version_i32);
+        Some(version)
+    } else {
+        None
+    };
+    // UA's tribool takes the place of new_name in upstream. An undefined UA
+    // value must also clear the explicit value, leaving the global default.
+    let clash_new_name = if automatic {
+        client.as_ref().and_then(|client| client.new_name)
+    } else {
+        new_name
+    };
+    Ok(TargetResolution {
+        source_user_agent: selected.source_user_agent(),
+        target: selected,
+        target_source: if automatic {
+            TargetSource::UserAgent
+        } else {
+            TargetSource::Fixed
+        },
+        client_name: client.as_ref().map(|client| client.name),
+        client_version: client.and_then(|client| client.version),
+        surge_version,
+        clash_new_name,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_upstream_ua_and_version_cases() {
+        for (ua, target, version, new_name) in [
+            ("ClashForAndroid/1.3.0R", "clashr", None, Some(false)),
+            ("ClashForAndroid/1.3.0r", "clash", None, Some(false)),
+            ("ClashForAndroid/2", "clash", None, Some(false)),
+            ("ClashForAndroid/2.0", "clash", None, Some(true)),
+            ("ClashForAndroid/2.5.12", "clash", None, Some(true)),
+            ("ClashforWindows/0.10", "clash", None, Some(false)),
+            ("ClashforWindows/0.11", "clash", None, Some(true)),
+            ("ClashForWindows/0.10", "clash", None, Some(true)),
+            ("clash-verge/v2.0", "clash", None, Some(true)),
+            ("ClashVerge/2.4.3", "clash", None, Some(true)),
+            ("ClashX/0.12", "clash", None, Some(true)),
+            ("Surge/1000 x86", "surge", Some(4), Some(false)),
+            ("Surge/500 x86", "surge", Some(3), Some(false)),
+            ("Surge/1500", "surge", Some(4), Some(false)),
+            ("Surge/1000", "surge", Some(3), Some(false)),
+            ("Surge/800", "surge", Some(2), Some(false)),
+            ("Quantumult%20X/1.0", "quanx", None, None),
+            ("Quantumult X/1.0", "quan", None, None),
+            ("Loon/3.2", "loon", None, None),
+            ("Shadowrocket/2.2.80", "mixed", None, None),
+            ("Shadowrocketanything", "mixed", None, None),
+            ("Kitsunebi/1.0", "v2ray", None, None),
+            ("Qv2ray/2.7", "v2ray", None, None),
+            ("V2rayU/4.0", "v2ray", None, None),
+            ("V2RayX/1.5", "v2ray", None, None),
+            ("Pharos/1.0", "mixed", None, None),
+            ("Potatso/1.0", "mixed", None, None),
+            ("Surfboard/2.0", "surfboard", None, None),
+            ("Trojan-Qt5/1.0", "trojan", None, None),
+            ("ClashX Pro/1.0", "clash", None, Some(true)),
+            ("ClashX/0.13", "clash", None, Some(true)),
+            ("ClashForAndroid/2.0R", "clash", None, Some(true)),
+            ("Surge/367 x86", "surge", Some(2), Some(false)),
+            ("Surge/906 x86", "surge", Some(4), Some(false)),
+            ("Surge/368 x86", "surge", Some(3), Some(false)),
+            ("Surge/1419", "surge", Some(4), Some(false)),
+            ("Surge/900", "surge", Some(3), Some(false)),
+        ] {
+            let resolved = resolve_target("auto", ua, Some(9), Some(false)).unwrap();
+            assert_eq!(resolved.target.to_str(), target, "{ua}");
+            assert_eq!(resolved.surge_version, version, "{ua}");
+            assert_eq!(resolved.clash_new_name, new_name, "{ua}");
+            assert_eq!(resolved.target_source, TargetSource::UserAgent);
+        }
+    }
+
+    #[test]
+    fn fixed_targets_and_unknown_auto_match_upstream() {
+        for ua in [
+            "",
+            "mihomo/1.19",
+            "FlClash/0.8",
+            "sing-box/1.12",
+            "clash/1.0",
+            "shadowrocket/2.2",
+            " Shadowrocket/2.2",
+            "curl/8.0",
+            "Mozilla/5.0",
+        ] {
+            assert_eq!(
+                resolve_target("auto", ua, None, None).unwrap_err().error,
+                "Invalid target!"
+            );
+        }
+        assert_eq!(
+            resolve_target("surge", "Shadowrocket/2.2", None, None)
+                .unwrap()
+                .target,
+            Target::Surge(3)
+        );
+        let fixed = resolve_target("surge", "Surge/1500", Some(2), Some(true)).unwrap();
+        assert_eq!(fixed.target, Target::Surge(2));
+        assert_eq!(fixed.target_source, TargetSource::Fixed);
+        assert_eq!(fixed.clash_new_name, Some(true));
+        assert_eq!(
+            resolve_target("shadowrocket", "Clash/1.0", None, None)
+                .unwrap()
+                .target,
+            Target::Shadowrocket
+        );
+        assert!(resolve_target("AUTO", "Clash/1.0", None, None).is_err());
+    }
+
+    #[test]
+    fn log_identity_does_not_extend_auto_mapping_or_use_mozilla_version() {
+        let chrome = identify_client("Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36").unwrap();
+        assert_eq!(chrome.name, "Chrome");
+        assert_eq!(chrome.version.as_deref(), Some("131.0.0.0"));
+        assert_eq!(chrome.target, None);
+        let mihomo = identify_client("mihomo/1.19.34").unwrap();
+        assert_eq!(mihomo.version.as_deref(), Some("1.19.34"));
+        assert_eq!(mihomo.target, None);
+        assert_eq!(
+            identify_client("ClashVerge/2.4.3").unwrap().target,
+            Some(Target::Clash)
+        );
     }
 }

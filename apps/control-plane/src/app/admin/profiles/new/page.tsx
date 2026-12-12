@@ -11,6 +11,7 @@ import {
   listProfiles,
   listSources,
   listTemplates,
+  listTargets,
 } from "@/app/admin/_lib/api";
 import { InlineError, LinkButton, PageTitle } from "@/app/admin/_components/common";
 import {
@@ -40,6 +41,7 @@ export default function NewProfilePage() {
   const fromProfileId = searchParams.get("from")?.trim() ?? "";
   const [templates, setTemplates] = useState<Template[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [targets, setTargets] = useState<string[]>([]);
   const [initial, setInitial] = useState<Profile | undefined>(undefined);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [error, setError] = useState("");
@@ -54,11 +56,13 @@ export default function NewProfilePage() {
       listTemplates(),
       listSources(),
       listProfiles(),
+      listTargets(),
       fromProfileId ? getProfile(fromProfileId) : Promise.resolve(undefined),
     ])
-      .then(([allTemplates, allSources, allProfiles, baseProfile]) => {
+      .then(([allTemplates, allSources, allProfiles, allTargets, baseProfile]) => {
         setTemplates(allTemplates);
         setSources(allSources);
+        setTargets(allTargets);
 
         if (baseProfile) {
           const duplicateName = buildCopyName(
@@ -123,6 +127,7 @@ export default function NewProfilePage() {
               mode="create"
               initial={initial}
               templates={templates}
+              targets={targets}
               sources={sources}
               submitting={submitting}
               onSubmit={handleSubmit}
