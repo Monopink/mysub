@@ -67,7 +67,7 @@ export default function EditSourcePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Edit Source" description="Update a source entry." />
+      <PageTitle title="Edit Source" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
       <Card>

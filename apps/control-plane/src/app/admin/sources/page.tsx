@@ -61,7 +61,7 @@ export default function SourcesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Sources" description="Manage source endpoints and tags." />
+      <PageTitle title="Sources" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
 

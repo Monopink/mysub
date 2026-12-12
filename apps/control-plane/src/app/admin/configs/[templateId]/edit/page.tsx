@@ -63,7 +63,7 @@ export default function EditTemplatePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Edit Config" description="Update a config metadata entry." />
+      <PageTitle title="Edit Config" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
       <Card>

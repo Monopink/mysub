@@ -98,10 +98,7 @@ export default function PullLogsPage() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <PageTitle
-        title="Pull Logs"
-        description="Query pull logs by date range, alias, and status code, with optional filtering of unmatched aliases."
-      />
+      <PageTitle title="Pull Logs" />
 
       <InlineError message={error} />
 

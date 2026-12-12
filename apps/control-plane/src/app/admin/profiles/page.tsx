@@ -69,10 +69,7 @@ export default function ProfilesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle
-        title="Profiles"
-        description="Manage profile options, target format, configs, and sources."
-      />
+      <PageTitle title="Profiles" />
 
       <InlineError message={error} />
       <InlineSuccess message={success} />

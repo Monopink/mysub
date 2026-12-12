@@ -7,8 +7,8 @@ import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
 const NAV_ITEMS = [
   { href: "/admin/aliases", label: "Aliases" },
   { href: "/admin/profiles", label: "Profiles" },
-  { href: "/admin/sources", label: "Sources" },
   { href: "/admin/configs", label: "Configs" },
+  { href: "/admin/sources", label: "Sources" },
   { href: "/admin/logs/pulls", label: "Pull Logs" },
 ];
 

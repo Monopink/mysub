@@ -61,7 +61,7 @@ export default function TemplatesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Configs" description="Manage config metadata entries." />
+      <PageTitle title="Configs" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
 

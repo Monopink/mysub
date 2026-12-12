@@ -149,7 +149,7 @@ export default function AliasesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Aliases" description="Manage public alias mappings." />
+      <PageTitle title="Aliases" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
 

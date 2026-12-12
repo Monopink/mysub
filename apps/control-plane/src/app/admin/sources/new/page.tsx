@@ -38,7 +38,7 @@ export default function NewSourcePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="New Source" description="Create a new source entry." />
+      <PageTitle title="New Source" />
       <InlineError message={error} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

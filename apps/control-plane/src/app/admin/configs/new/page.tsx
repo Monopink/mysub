@@ -34,7 +34,7 @@ export default function NewTemplatePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="New Config" description="Create a config metadata entry." />
+      <PageTitle title="New Config" />
       <InlineError message={error} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

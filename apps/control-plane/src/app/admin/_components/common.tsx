@@ -3,19 +3,8 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 import { buttonVariantClass, type ButtonVariant } from "@/components/ui/button";
 
-export function PageTitle({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="mb-4">
-      <h1 className="text-xl font-bold">{title}</h1>
-      <p className="text-sm text-[var(--muted-foreground)]">{description}</p>
-    </div>
-  );
+export function PageTitle({ title }: { title: string }) {
+  return <h1 className="mb-4 text-xl font-bold">{title}</h1>;
 }
 
 export function InlineError({ message }: { message: string }) {

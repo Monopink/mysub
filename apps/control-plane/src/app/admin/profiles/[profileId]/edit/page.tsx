@@ -80,7 +80,7 @@ export default function EditProfilePage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle title="Edit Profile" description="Update profile configuration." />
+      <PageTitle title="Edit Profile" />
       <InlineError message={error} />
       <InlineSuccess message={success} />
       <Card>

@@ -104,11 +104,6 @@ export default function NewProfilePage() {
     <div className="space-y-4">
       <PageTitle
         title={fromProfileId ? "Duplicate Profile" : "New Profile"}
-        description={
-          fromProfileId
-            ? "Create a new profile from an existing profile."
-            : "Create a new profile configuration."
-        }
       />
       <InlineError message={error} />
       <Card>
