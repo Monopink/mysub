@@ -658,7 +658,7 @@ fn should_forward_request_header(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{should_forward_request_header, RuleBases};
-    use crate::{ExternalSettings, SubconverterTarget};
+    use crate::{ExternalSettings, SubconverterTarget, TemplateArgs};
 
     #[test]
     fn drops_hop_by_hop_and_encoding_headers() {
@@ -779,14 +779,19 @@ mod tests {
         use crate::models::{ExtraSettings, Proxy, ProxyType};
 
         for name in ["beginner", "office", "main", "apple-tv"] {
-            let external =
-                ExternalSettings::load_from_file(&format!("embedded://base/config/{}.ini", name))
-                    .await
-                    .unwrap();
+            let mut args = TemplateArgs::default();
+            args.request_params.target = Some("shadowrocket".into());
+            let external = ExternalSettings::load_from_file(
+                &format!("embedded://base/config/{}.ini", name),
+                &args,
+            )
+            .await
+            .unwrap();
+            args.local_vars = external.tpl_args.clone().unwrap_or_default();
             let mut bases = RuleBases::default();
             bases.apply_external_bases(&external, "base").await;
             let base = bases
-                .get_base_content(&SubconverterTarget::Shadowrocket, None)
+                .get_base_content(&SubconverterTarget::Shadowrocket, Some(&args))
                 .await
                 .unwrap();
             let mut extra = ExtraSettings::default();

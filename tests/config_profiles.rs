@@ -33,6 +33,7 @@ async fn export(
     let mut bases = RuleBases::default();
     bases.apply_external_bases(profile, "base").await;
     let mut args = TemplateArgs::default();
+    args.request_params.target = Some(target.to_str());
     args.local_vars = profile.tpl_args.clone().unwrap_or_default();
     let base = bases.get_base_content(target, Some(&args)).await.unwrap();
     assert!(!base.is_empty(), "missing {} template", target.to_str());
@@ -117,32 +118,6 @@ fn policy<'a>(rules: &'a [String], host: &str) -> &'a str {
 #[tokio::test]
 async fn primary_profiles_export_complete_configs_for_six_clients() {
     for name in ["beginner", "office", "main", "apple-tv"] {
-        let profile =
-            ExternalSettings::load_from_file(&format!("embedded://base/config/{name}.ini"))
-                .await
-                .unwrap();
-        // Keep real embedded rules. Replace only remote sources with local,
-        // representative payloads; this matrix must work without the network.
-        let fixtures = tempfile::tempdir().unwrap();
-        let mut configs = profile.custom_rulesets.clone();
-        for (index, source) in configs.iter_mut().enumerate() {
-            if !source.url.contains("https://") {
-                continue;
-            }
-            let path = fixtures.path().join(format!("{index}.list"));
-            std::fs::write(&path, support::source_fixture(&source.url)).unwrap();
-            let prefix = if source.url.starts_with("clash-classic:") {
-                "clash-classic:"
-            } else {
-                ""
-            };
-            source.url = format!("{prefix}{}", path.display());
-        }
-        let mut content = Vec::new();
-        let report = refresh_rulesets(&configs, &mut content).await;
-        assert_eq!(report.fetch_fail, 0, "{name}: {:?}", report.failed_urls);
-        assert_eq!(report.fetch_ok + report.inline, configs.len());
-
         for target in [
             SubconverterTarget::Clash,
             SubconverterTarget::Shadowrocket,
@@ -151,7 +126,39 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             SubconverterTarget::QuantumultX,
             SubconverterTarget::Surfboard,
         ] {
+            let mut args = TemplateArgs::default();
+            args.request_params.target = Some(target.to_str());
+            let profile = ExternalSettings::load_from_file(
+                &format!("embedded://base/config/{name}.ini"),
+                &args,
+            )
+            .await
+            .unwrap();
+            // Keep real embedded rules. Replace only remote sources with local,
+            // representative payloads; this matrix must work without the network.
+            let fixtures = tempfile::tempdir().unwrap();
+            let mut configs = profile.custom_rulesets.clone();
+            for (index, source) in configs.iter_mut().enumerate() {
+                if !source.url.contains("https://") {
+                    continue;
+                }
+                let path = fixtures.path().join(format!("{index}.list"));
+                std::fs::write(&path, support::source_fixture(&source.url)).unwrap();
+                let prefix = if source.url.starts_with("clash-classic:") {
+                    "clash-classic:"
+                } else {
+                    ""
+                };
+                source.url = format!("{prefix}{}", path.display());
+            }
+            let mut content = Vec::new();
+            let report = refresh_rulesets(&configs, &mut content).await;
+            assert_eq!(report.fetch_fail, 0, "{name}: {:?}", report.failed_urls);
+            assert_eq!(report.fetch_ok + report.inline, configs.len());
+
             let output = export(&profile, &content, &target).await;
+            let home_selection =
+                target == SubconverterTarget::Shadowrocket && matches!(name, "beginner" | "office");
             assert!(!output.is_empty(), "{name}/{}", target.to_str());
             assert!(!output.contains("{{"), "{output}");
             let rules: Vec<String>;
@@ -289,7 +296,9 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert!(dns.contains(&"no-system"));
                     assert!(dns.contains(&"no-ipv6"));
                     assert!(!dns.iter().any(|line| line.starts_with("server")));
-                    assert!(!general.iter().any(|line| line.starts_with("excluded_routes")));
+                    assert!(!general
+                        .iter()
+                        .any(|line| line.starts_with("excluded_routes")));
                     assert!(groups.iter().any(|line| {
                         line.starts_with("static=🌐 墙外,") && line.contains("img-url=https://")
                     }));
@@ -306,7 +315,11 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             }
             assert!(!rules.is_empty());
             let final_policy = if matches!(name, "beginner") {
-                "节点选择"
+                if home_selection {
+                    "PROXY"
+                } else {
+                    "节点选择"
+                }
             } else if name == "office" {
                 if target == SubconverterTarget::QuantumultX {
                     "direct"
@@ -335,6 +348,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 };
                 assert!(
                     matches!(destination, "DIRECT" | "REJECT" | "direct" | "reject")
+                        || (home_selection && destination == "PROXY")
                         || group_names.iter().any(|name| name == destination),
                     "undefined rule policy: {rule}"
                 );
@@ -347,12 +361,23 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     "api.ipify.org",
                     "chatgpt.com",
                 ] {
-                    assert_eq!(policy(&rules, host), "节点选择");
+                    assert_eq!(
+                        policy(&rules, host),
+                        if home_selection {
+                            "PROXY"
+                        } else {
+                            "节点选择"
+                        }
+                    );
                 }
                 for host in ["onedrive.live.com", "youtube.com", "ip.fm.evil.example"] {
                     assert_eq!(policy(&rules, host), final_policy);
                 }
-                assert_eq!(group_names, ["节点选择"]);
+                if home_selection {
+                    assert!(group_names.is_empty());
+                } else {
+                    assert_eq!(group_names, ["节点选择"]);
+                }
             }
             if name == "main" {
                 assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "🌩️ OneDrive");

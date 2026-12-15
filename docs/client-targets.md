@@ -49,6 +49,12 @@ rules. Native Shadowrocket and Surge have independent exporters and template
 selection even when they share INI mechanics. `mixed` remains a node-subscription
 output and is not the Shadowrocket Auto mapping.
 
+Native rules can reference built-in `PROXY` to follow the home-screen selection,
+or named groups to use configuration-owned selection. The scenario explicitly
+chooses between them through [configuration composition](configs.md).
+Selection policy and node serialization are independent. Use Configuration
+routing for these rules to apply; global proxy mode bypasses the scenario policy.
+
 The native exporter must reject unsupported node features with enough identity
 to locate the node. Keep capability details in the exporter and tests. Full
 configuration behavior requires the client's configuration import and device

@@ -14,6 +14,21 @@ Keep business groups out of shared bases so routing changes apply consistently
 across clients. Target selection and base inheritance are defined in
 [Client targets](client-targets.md).
 
+External configs are rendered before format detection, parsing, and imports.
+The template sees global variables and the effective `request.target` after
+Auto resolution. Its parsed template arguments then supply `local` variables
+to the client base. This follows the upstream
+[external-template contract](https://github.com/tindy2013/subconverter/blob/a0d4eab28cb8b6c782d4ce5c3a918de4829b4a72/README-cn.md#模板).
+
+Use explicit template branches when a scenario needs different selection
+policies across clients. Exporters preserve those policies rather than infer
+them from group count or rewrite generated rules. Keep upstream inheritance:
+an empty external ruleset or group list retains its global list. Scenarios
+that omit groups must account for any global groups; omission does not clear
+them. Rendering errors fail the external-config load rather than parsing both
+branches as settings; external-load failure behavior belongs to
+[Client targets](client-targets.md).
+
 Shared bases provide general defaults without personal scripts, rewrites,
 MITM, or scheduled tasks. Keep such additions in an explicitly selected
 scenario base. Main's Quantumult X additions live in

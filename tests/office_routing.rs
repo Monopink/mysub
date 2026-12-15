@@ -25,7 +25,9 @@ fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
 
 #[tokio::test]
 async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
-    let profile = ExternalSettings::load_from_file("embedded://base/config/office.ini")
+    let mut args = TemplateArgs::default();
+    args.request_params.target = Some("clash".into());
+    let profile = ExternalSettings::load_from_file("embedded://base/config/office.ini", &args)
         .await
         .unwrap();
     assert_eq!(profile.enable_rule_generator, Some(true));
@@ -45,7 +47,6 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         profile.custom_rulesets.len()
     );
 
-    let mut args = TemplateArgs::default();
     args.local_vars = profile.tpl_args.unwrap_or_default();
     let base = RuleBases {
         clash_rule_base: profile.clash_rule_base,

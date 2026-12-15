@@ -3,10 +3,6 @@ use super::ini_external::IniExternalSettings;
 use super::toml_external::TomlExternalSettings;
 use super::yaml_external::YamlExternalSettings;
 
-// TODO: Implement template handling and global settings like in C++
-// In C++, there is a template rendering system and global settings
-// that need to be addressed in the conversion process
-
 // Conversion from YamlExternalSettings to ExternalSettings
 impl From<YamlExternalSettings> for ExternalSettings {
     fn from(yaml_settings: YamlExternalSettings) -> Self {

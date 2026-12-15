@@ -4,8 +4,8 @@ use toml;
 
 use crate::models::{ProxyGroupConfig, RegexMatchConfig, RulesetConfig};
 use crate::settings::Settings;
+use crate::template::{render_template, TemplateArgs};
 use crate::utils::file::load_content_async;
-// TODO: Implement template rendering module similar to C++ render_template function
 
 use super::ini_external::IniExternalSettings;
 use super::toml_external::TomlExternalSettings;
@@ -54,39 +54,35 @@ impl ExternalSettings {
         Self::default()
     }
 
-    /// Load external configuration from file or URL
-    // pub fn load_from_file_sync(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
-    //     // Load content from file or URL
-    //     let _content = load_content(path)?;
-
-    //     Self::parse_content(&_content)
-    // }
-
-    /// Load external configuration from file or URL asynchronously
-    pub async fn load_from_file(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        // Load content from file or URL asynchronously
-        let _content = load_content_async(path).await?;
-
-        Self::parse_content(&_content).await
+    /// Load and render an external configuration using the resolved request.
+    pub async fn load_from_file(
+        path: &str,
+        args: &TemplateArgs,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let content = load_content_async(path).await?;
+        Self::parse_content(&content, args).await
     }
 
-    /// Parse the content and return an ExternalSettings object
-    async fn parse_content(content: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        // TODO: Implement template rendering here
-        // In C++: if(render_template(config, *ext.tpl_args, base_content, global.templatePath) != 0)
-        //           base_content = config;
+    async fn parse_content(
+        content: &str,
+        args: &TemplateArgs,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        // Render before format detection and imports so only the selected
+        // branch contributes settings or loads resources.
+        let content = render_template(content, args, &Settings::current().template_path)
+            .map_err(|error| format!("Failed to render external config: {error}"))?;
 
         // Try YAML format first
         if content.contains("custom:") {
-            let mut yaml_settings: YamlExternalSettings = serde_yaml::from_str(content)?;
+            let mut yaml_settings: YamlExternalSettings = serde_yaml::from_str(&content)?;
             yaml_settings.process_imports().await?;
             // Convert to ExternalSettings
             let config = Self::from(yaml_settings);
             return Ok(config);
         }
 
-        if toml::from_str::<toml::Value>(content).is_ok() {
-            let mut toml_settings: TomlExternalSettings = toml::from_str(content)?;
+        if toml::from_str::<toml::Value>(&content).is_ok() {
+            let mut toml_settings: TomlExternalSettings = toml::from_str(&content)?;
             toml_settings.process_imports().await?;
             // Convert to ExternalSettings
             let config = Self::from(toml_settings);
@@ -95,7 +91,7 @@ impl ExternalSettings {
 
         // Fall back to INI format
         let mut ini_settings = IniExternalSettings::new();
-        match ini_settings.load_from_ini(content) {
+        match ini_settings.load_from_ini(&content) {
             Ok(_) => {
                 // Process any imports
                 ini_settings.process_imports().await?;
@@ -116,5 +112,114 @@ impl ExternalSettings {
             return Err("Ruleset count in external config has exceeded limit.".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn target_branches_and_globals_work_in_all_external_formats() {
+        let mut args = TemplateArgs::default();
+        args.global_vars = [
+            ("group".into(), "Office".into()),
+            ("service".into(), "office.example".into()),
+        ]
+        .into();
+        for content in [
+            r#"
+[custom]
+{% if request.target == "shadowrocket" %}
+ruleset=PROXY,[]DOMAIN,{{ global.service }}
+{% else %}
+custom_proxy_group={{ global.group }}`select`.*
+ruleset={{ global.group }},[]DOMAIN,{{ global.service }}
+{% endif %}
+"#,
+            r#"
+custom:
+{% if request.target == "shadowrocket" %}
+  rulesets: ["PROXY,[]DOMAIN,{{ global.service }}"]
+{% else %}
+  proxy_groups: ["{{ global.group }}`select`.*"]
+  rulesets: ["{{ global.group }},[]DOMAIN,{{ global.service }}"]
+{% endif %}
+"#,
+            r#"
+[custom]
+{% if request.target == "shadowrocket" %}
+custom_rulesets = [{ group = "PROXY", ruleset = "[]DOMAIN,{{ global.service }}" }]
+{% else %}
+custom_proxy_groups = [{ name = "{{ global.group }}", type = "select", rule = [".*"] }]
+custom_rulesets = [{ group = "{{ global.group }}", ruleset = "[]DOMAIN,{{ global.service }}" }]
+{% endif %}
+"#,
+        ] {
+            for target in ["shadowrocket", "clash"] {
+                args.request_params.target = Some(target.into());
+                let settings = ExternalSettings::parse_content(content, &args)
+                    .await
+                    .unwrap();
+                assert_eq!(settings.custom_rulesets.len(), 1);
+                assert_eq!(settings.custom_rulesets[0].url, "[]DOMAIN,office.example");
+                if target == "shadowrocket" {
+                    assert_eq!(settings.custom_rulesets[0].group, "PROXY");
+                    assert!(settings.custom_proxy_groups.is_empty());
+                } else {
+                    assert_eq!(settings.custom_rulesets[0].group, "Office");
+                    assert_eq!(settings.custom_proxy_groups.len(), 1);
+                    assert_eq!(settings.custom_proxy_groups[0].name, "Office");
+                    assert_eq!(settings.custom_proxy_groups[0].proxies, [".*"]);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn inactive_branches_do_not_affect_format_detection_or_imports() {
+        let content = r#"
+{% if request.target == "shadowrocket" %}
+[custom]
+ruleset=PROXY,[]FINAL
+{% else %}
+custom:
+  proxy_groups: ["!!import:embedded://base/missing-template-test-groups.ini"]
+{% endif %}
+"#;
+        let mut args = TemplateArgs::default();
+        args.request_params.target = Some("shadowrocket".into());
+        let settings = ExternalSettings::parse_content(content, &args)
+            .await
+            .unwrap();
+        assert_eq!(settings.custom_rulesets[0].group, "PROXY");
+        args.request_params.target = Some("clash".into());
+        let error = ExternalSettings::parse_content(content, &args)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing-template-test-groups.ini"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_templates_are_not_parsed_as_unrendered_settings() {
+        for content in [
+            "[custom]\nruleset=PROXY,[]FINAL\n{% if true %}",
+            "[custom]\nruleset=PROXY,[]FINAL\n{{ missing_function() }}",
+        ] {
+            let error = ExternalSettings::parse_content(content, &TemplateArgs::default())
+                .await
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Failed to render external config"),
+                "{error}"
+            );
+        }
     }
 }

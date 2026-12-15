@@ -30,7 +30,9 @@ fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
 
 #[tokio::test]
 async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
-    let mut profile = ExternalSettings::load_from_file("embedded://base/config/main.ini")
+    let mut args = TemplateArgs::default();
+    args.request_params.target = Some("clash".into());
+    let mut profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
         .await
         .unwrap();
     let fixtures = tempfile::tempdir().unwrap();
@@ -55,7 +57,6 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
         profile.custom_rulesets.len()
     );
 
-    let mut args = TemplateArgs::default();
     args.local_vars = profile.tpl_args.unwrap_or_default();
     let base = RuleBases {
         clash_rule_base: profile.clash_rule_base,

@@ -89,6 +89,66 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     assert_eq!(automatic.content, native.content);
     assert_eq!(automatic.headers["x-sub-ruleset-total"], "2");
 
+    // Selection belongs to the external config. Auto must expose the effective
+    // target before rendering, while the original one-group fixture stays grouped.
+    let conditional = "[custom]\nenable_rule_generator=true\noverwrite_original_rules=true\n\
+        {% if request.target == \"shadowrocket\" %}\n\
+        ruleset=PROXY,[]DOMAIN,google.com\n\
+        {% if request.ver or request.new_name %}\n\
+        ruleset=!!import:embedded://base/must-not-import.ini\n\
+        {% endif %}\n\
+        {% else %}\ncustom_proxy_group=Office`select`.*\n\
+        ruleset=Office,[]DOMAIN,google.com\n{% endif %}\n\
+        ruleset=DIRECT,[]FINAL\nrename=office-test@{{ request.target }}\n";
+    std::fs::write(&external, conditional).unwrap();
+    for target in ["shadowrocket", "auto"] {
+        let mut selected = query.clone();
+        selected.target = Some(target.into());
+        selected.ver = Some(4);
+        selected.new_name = Some(true);
+        let home = sub_process(None, selected).await.unwrap();
+        assert_eq!(home.status_code, 200, "{}", home.content);
+        assert_eq!(home.headers["x-sub-target"], "shadowrocket");
+        assert!(home.content.contains("DOMAIN,google.com,PROXY"));
+        assert!(home.content.contains("FINAL,DIRECT"));
+        assert!(!home.content.contains("Office = select"));
+        assert!(home
+            .content
+            .contains("shadowrocket = vmess, node.example, 443"));
+    }
+    let mut fixed = query.clone();
+    fixed.target = Some("clash".into());
+    fixed.new_name = Some(true);
+    let fixed = sub_process(None, fixed).await.unwrap();
+    assert_eq!(fixed.status_code, 200, "{}", fixed.content);
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&fixed.content).unwrap();
+    assert_eq!(yaml["proxy-groups"][0]["name"], "Office");
+    assert_eq!(yaml["rules"][0], "DOMAIN,google.com,Office");
+    assert_eq!(yaml["proxies"][0]["name"], "clash");
+
+    // An absent external group list still inherits the global groups; it does
+    // not introduce a new "clear inherited settings" convention.
+    {
+        let mut global = Settings::current_mut();
+        std::sync::Arc::make_mut(&mut *global).custom_proxy_groups =
+            vec![libsubconverter::models::ProxyGroupConfig {
+                name: "Inherited".into(),
+                proxies: vec![".*".into()],
+                ..Default::default()
+            }];
+    }
+    let inherited = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(inherited.status_code, 200, "{}", inherited.content);
+    assert!(inherited.content.contains("Inherited = select,"));
+    assert!(inherited.content.contains("DOMAIN,google.com,PROXY"));
+    {
+        let mut global = Settings::current_mut();
+        std::sync::Arc::make_mut(&mut *global)
+            .custom_proxy_groups
+            .clear();
+    }
+    std::fs::write(&external, rules).unwrap();
+
     // Managed updates must keep the effective native target instead of Surge.
     {
         let mut global = Settings::current_mut();

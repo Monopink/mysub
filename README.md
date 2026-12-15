@@ -41,6 +41,8 @@ Target. Unrecognized Auto clients receive HTTP 400; use a fixed Target for them.
 Use a full configuration to import routing and DNS settings; node subscriptions
 contain nodes only. Shadowrocket receives its native full configuration with
 `auto` or `shadowrocket`; use the client's configuration import.
+With beginner or office, keep Shadowrocket's routing on Configuration and select
+the node on its home screen.
 
 Use **Pull Logs** to inspect downloads, delivered formats, and errors. Records
 retain the Profile and Config names from the time of the request.

@@ -485,7 +485,7 @@ pub async fn sub_process(
 
         // In WebAssembly environment, we can't use std::thread::spawn
         // Instead, we use the async version directly
-        let extconf_result = ExternalSettings::load_from_file(&ext_config).await;
+        let extconf_result = ExternalSettings::load_from_file(&ext_config, &template_args).await;
 
         match extconf_result {
             Ok(extconf) => {
