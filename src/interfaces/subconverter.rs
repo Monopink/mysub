@@ -1144,65 +1144,32 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &mut config.extra,
             )?
         }
-        SubconverterTarget::Surge(_) | SubconverterTarget::Shadowrocket => {
-            info!("Generate target: {}", config.target.to_str());
-            let output = match &config.target {
-                SubconverterTarget::Surge(version) => {
-                    proxy_to_surge(
-                        &mut nodes,
-                        &base,
-                        &mut ruleset_content,
-                        &config.proxy_groups,
-                        IniDialect::Surge(*version),
-                        &mut config.extra,
-                    )
-                    .await?
-                }
-                SubconverterTarget::Shadowrocket => {
-                    proxy_to_shadowrocket(
-                        &mut nodes,
-                        &base,
-                        &mut ruleset_content,
-                        &config.proxy_groups,
-                        &mut config.extra,
-                    )
-                    .await?
-                }
-                _ => unreachable!(),
-            };
-
-            // Add managed configuration header if needed
-            if !config.managed_config_prefix.is_empty() && config.extra.enable_rule_generator {
-                let target_params = match config.target {
-                    SubconverterTarget::Surge(version) => format!("target=surge&ver={version}"),
-                    _ => "target=shadowrocket".to_string(),
-                };
-                let managed_url = format!(
-                    "{}sub?{}&url={}",
-                    config.managed_config_prefix,
-                    target_params,
-                    // URL would need to be properly encoded
-                    config.urls.join("|")
-                );
-
-                format!(
-                    "#!MANAGED-CONFIG {} interval={} strict={}\n\n{}",
-                    managed_url,
-                    config.update_interval,
-                    if config.update_strict {
-                        "true"
-                    } else {
-                        "false"
-                    },
-                    output
-                )
-            } else {
-                output
-            }
+        SubconverterTarget::Surge(version) => {
+            info!("Generate target: Surge");
+            proxy_to_surge(
+                &mut nodes,
+                &base,
+                &mut ruleset_content,
+                &config.proxy_groups,
+                IniDialect::Surge(*version),
+                &mut config.extra,
+            )
+            .await?
+        }
+        SubconverterTarget::Shadowrocket => {
+            info!("Generate target: Shadowrocket");
+            proxy_to_shadowrocket(
+                &mut nodes,
+                &base,
+                &mut ruleset_content,
+                &config.proxy_groups,
+                &mut config.extra,
+            )
+            .await?
         }
         SubconverterTarget::Surfboard => {
             info!("Generate target: Surfboard");
-            let output = proxy_to_surge(
+            proxy_to_surge(
                 &mut nodes,
                 &base,
                 &mut ruleset_content,
@@ -1210,31 +1177,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 IniDialect::Surfboard,
                 &mut config.extra,
             )
-            .await?;
-
-            // Add managed configuration header if needed
-            if !config.managed_config_prefix.is_empty() && config.extra.enable_rule_generator {
-                let managed_url = format!(
-                    "{}sub?target=surfboard&url={}",
-                    config.managed_config_prefix,
-                    // URL would need to be properly encoded
-                    config.urls.join("|")
-                );
-
-                format!(
-                    "#!MANAGED-CONFIG {} interval={} strict={}\n\n{}",
-                    managed_url,
-                    config.update_interval,
-                    if config.update_strict {
-                        "true"
-                    } else {
-                        "false"
-                    },
-                    output
-                )
-            } else {
-                output
-            }
+            .await?
         }
         SubconverterTarget::Mellow => {
             info!("Generate target: Mellow");
@@ -1329,6 +1272,8 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
         }
     };
 
+    let output_content = prepend_managed_config_header(&config, output_content);
+
     // Set filename header if provided
     if let Some(filename) = &config.filename {
         response_headers.insert(
@@ -1410,6 +1355,28 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
         headers: response_headers,
         upload_status: upload_status,
     })
+}
+
+fn prepend_managed_config_header(config: &SubconverterConfig, content: String) -> String {
+    if config.managed_config_prefix.is_empty() || !config.extra.enable_rule_generator {
+        return content;
+    }
+    let target_params = match config.target {
+        SubconverterTarget::Surge(version) => format!("target=surge&ver={version}"),
+        SubconverterTarget::Shadowrocket => "target=shadowrocket".to_string(),
+        SubconverterTarget::Surfboard => "target=surfboard".to_string(),
+        _ => return content,
+    };
+    let managed_url = format!(
+        "{}sub?{}&url={}",
+        config.managed_config_prefix,
+        target_params,
+        config.urls.join("|")
+    );
+    format!(
+        "#!MANAGED-CONFIG {} interval={} strict={}\n\n{}",
+        managed_url, config.update_interval, config.update_strict, content
+    )
 }
 
 /// Preprocess nodes before conversion

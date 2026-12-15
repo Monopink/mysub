@@ -39,8 +39,8 @@ Choose `auto` to select output from the client's User-Agent, or choose a fixed
 Target. Unrecognized Auto clients receive HTTP 400; use a fixed Target for them.
 
 Use a full configuration to import routing and DNS settings; node subscriptions
-contain nodes only. Auto Shadowrocket returns a node subscription. For its full
-native configuration, select `shadowrocket` and use the client's configuration import.
+contain nodes only. Shadowrocket receives its native full configuration with
+`auto` or `shadowrocket`; use the client's configuration import.
 
 Use **Pull Logs** to inspect downloads, delivered formats, and errors. Records
 retain the Profile and Config names from the time of the request.

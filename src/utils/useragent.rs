@@ -1,5 +1,5 @@
-//! Target selection follows tindy2013/subconverter at a0d4eab.
-//! Identity-only entries enrich logs without extending upstream's auto mappings.
+//! Shared client recognition and target selection.
+//! Native Shadowrocket uses its own output; other mappings follow a0d4eab.
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -61,8 +61,16 @@ static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
         identity("sing-box", r"(?i)^sing-box(?:/v?([0-9.]+))?"),
         identity("Stash", r"(?i)^stash(?:/v?([0-9.]+))?"),
         identity("Hiddify", r"(?i)^hiddify(?:/v?([0-9.]+))?"),
-        // Keep this order, capitalization and prefix matching identical to
-        // upstream's UAMatchList. Prefixes intentionally have no word boundary.
+        rule(
+            "Shadowrocket",
+            "Shadowrocket",
+            None,
+            None,
+            Target::Shadowrocket,
+            None,
+        ),
+        // The remaining mappings preserve upstream's UAMatchList order,
+        // capitalization and literal prefix matching.
         rule(
             "Clash for Android",
             "ClashForAndroid",
@@ -149,14 +157,6 @@ static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
             None,
         ),
         rule("Qv2ray", "Qv2ray", None, None, Target::V2Ray, None),
-        rule(
-            "Shadowrocket",
-            "Shadowrocket",
-            None,
-            None,
-            Target::Mixed,
-            None,
-        ),
         rule(
             "Surfboard",
             "Surfboard",
@@ -397,8 +397,6 @@ mod tests {
             ("Quantumult%20X/1.0", "quanx", None, None),
             ("Quantumult X/1.0", "quan", None, None),
             ("Loon/3.2", "loon", None, None),
-            ("Shadowrocket/2.2.80", "mixed", None, None),
-            ("Shadowrocketanything", "mixed", None, None),
             ("Kitsunebi/1.0", "v2ray", None, None),
             ("Qv2ray/2.7", "v2ray", None, None),
             ("V2rayU/4.0", "v2ray", None, None),
@@ -421,6 +419,26 @@ mod tests {
             assert_eq!(resolved.surge_version, version, "{ua}");
             assert_eq!(resolved.clash_new_name, new_name, "{ua}");
             assert_eq!(resolved.target_source, TargetSource::UserAgent);
+        }
+    }
+
+    #[test]
+    fn shadowrocket_auto_selects_its_native_format() {
+        for (ua, version) in [
+            ("Shadowrocket/2.2.80", "2.2.80"),
+            (
+                "Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8",
+                "3378",
+            ),
+        ] {
+            let selected = resolve_target("auto", ua, Some(4), Some(true)).unwrap();
+            assert_eq!(selected.target, Target::Shadowrocket);
+            assert_eq!(selected.target_source, TargetSource::UserAgent);
+            assert_eq!(selected.client_name, Some("Shadowrocket"));
+            assert_eq!(selected.client_version.as_deref(), Some(version));
+            assert_eq!(selected.surge_version, None);
+            assert_eq!(selected.clash_new_name, None);
+            assert_eq!(selected.source_user_agent, "clash.meta");
         }
     }
 

@@ -10,10 +10,11 @@ that every source node or template can be exported to it.
 Capability discovery validates Profile choices and must not become a Config-save
 dependency.
 
-Auto resolves the original downloading client's User-Agent according to the
-pinned upstream behavior. An empty or unmapped UA returns HTTP 400. A fixed
-Target is not overridden by the UA. Client identity recognition for logging is
-separate from having an Auto mapping.
+Auto resolves the original downloading client's User-Agent through the shared
+registry. Upstream behavior is the compatibility baseline, with native
+Shadowrocket output as a deliberate extension. An empty or unmapped UA returns
+HTTP 400. A fixed Target is not overridden by the UA. Client identity recognition
+for logging is separate from having an Auto mapping.
 
 The [UA registry](../src/utils/useragent.rs) defines matching order, literal
 prefixes, case sensitivity, and version behavior. Auto controls version and
@@ -42,10 +43,11 @@ Resource packaging is described in [Configuration composition](configs.md).
 
 ## Native Shadowrocket
 
-Upstream Auto maps Shadowrocket to `mixed`, a node subscription. Explicit
-`shadowrocket` selects this project's native full configuration and its own base.
-These are intentionally different outputs. Native Shadowrocket and Surge have
-independent format semantics even when they share INI mechanics.
+Auto recognition of Shadowrocket and explicit `shadowrocket` select the same
+native full configuration pipeline, including its own base, nodes, groups, and
+rules. Native Shadowrocket and Surge have independent exporters and template
+selection even when they share INI mechanics. `mixed` remains a node-subscription
+output and is not the Shadowrocket Auto mapping.
 
 The native exporter must reject unsupported node features with enough identity
 to locate the node. Keep capability details in the exporter and tests. Full

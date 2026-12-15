@@ -407,7 +407,12 @@ pub async fn sub_process(
 
     template_args.request_params = query.clone();
     template_args.request_params.target = Some(target.to_str());
-    template_args.request_params.ver = Some(selection.surge_version.or(query.ver).unwrap_or(3));
+    template_args.request_params.ver = selection.surge_version;
+    template_args.request_params.new_name = if target.is_clash() {
+        selection.clash_new_name
+    } else {
+        None
+    };
 
     builder.append_proxy_type(query.append_type.unwrap_or(global.append_type));
     builder.append_info(query.append_info.unwrap_or(global.append_userinfo));

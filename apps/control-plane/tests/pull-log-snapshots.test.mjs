@@ -5,6 +5,8 @@ import test from "node:test";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
+const SHADOWROCKET_UA =
+  "Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8";
 
 // Execute the production request handler and KV repository with local service/KV
 // bindings, including the cache and error paths. No network or Cloudflare account.
@@ -127,7 +129,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
                 // Converter contract fixture; matching/version tests live in Rust.
                 const identified = new Map([
                   ["ClashVerge/2.4.3", { target: "clash", clientName: "Clash Verge", clientVersion: "2.4.3" }],
-                  ["Shadowrocket/2.2.80", { target: "mixed", clientName: "Shadowrocket", clientVersion: "2.2.80" }],
+                  [SHADOWROCKET_UA, { target: "shadowrocket", clientName: "Shadowrocket", clientVersion: "3378" }],
                 ]).get(new Headers(args[1].headers).get("user-agent"));
                 const automatic = url.searchParams.get("target") === "auto";
                 const target = automatic ? identified?.target : url.searchParams.get("target");
@@ -211,18 +213,23 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
     return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : "[General]");
   }});
   assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
-  const rocket = await app.request("Shadowrocket/2.2.80");
+  const rocket = await app.request(SHADOWROCKET_UA);
   assert.equal(rocket.headers.get("x-sub-cache"), "miss");
   assert.equal(rocket.headers.get("vary"), "User-Agent");
   assert.match(rocket.headers.get("cache-control"), /no-store/);
   assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
-  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "hit");
+  assert.equal(await rocket.text(), "[General]");
+  assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
   assert.deepEqual(calls, [
     { target: "clash", version: null, sourceUa: "clash.meta" },
-    { target: "mixed", version: null, sourceUa: "clash.meta" },
+    { target: "shadowrocket", version: null, sourceUa: "clash.meta" },
   ]);
   const logs = await app.logs();
-  assert.equal(logs.filter((log) => log.target === "mixed").length, 2);
+  const rocketLogs = logs.filter((log) => log.target === "shadowrocket");
+  assert.equal(rocketLogs.length, 2);
+  assert.ok(rocketLogs.every((log) => log.targetSource === "user-agent"));
+  assert.ok(rocketLogs.every((log) => log.clientName === "Shadowrocket"));
+  assert.ok(rocketLogs.every((log) => log.clientVersion === "3378"));
   assert.ok(logs.every((log) => log.requestedTarget === "auto"));
   assert.ok(logs.every((log) => log.configName === "Office config"));
 });
@@ -241,14 +248,29 @@ test("explicit native Shadowrocket serves the fixed format regardless of UA", as
   assert.equal(log.targetSource, "fixed");
 });
 
+test("explicit mixed remains a node subscription for Shadowrocket clients", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "mixed";
+  const app = setup({ resolved, convert: async (input) => {
+    assert.equal(new URL(input).searchParams.get("target"), "mixed");
+    return new Response("node subscription");
+  } });
+  assert.equal(await (await app.request(SHADOWROCKET_UA)).text(), "node subscription");
+  const [log] = await app.logs();
+  assert.equal(log.target, "mixed");
+  assert.equal(log.requestedTarget, "mixed");
+  assert.equal(log.targetSource, "fixed");
+  assert.equal(log.clientName, "Shadowrocket");
+});
+
 test("Config template declarations do not gate globally supported outputs", async () => {
   const resolved = createResolved();
   const app = setup({ resolved });
   await app.request();
-  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+  assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
   assert.equal(app.conversions, 2);
   const logs = await app.logs();
-  const log = logs.find((item) => item.target === "mixed");
+  const log = logs.find((item) => item.target === "shadowrocket");
   assert.equal(log.configName, "Office config");
 });
 
@@ -262,9 +284,9 @@ test("fixed Surge defaults to version 3 and is never overridden by Shadowrocket 
     return new Response(url.searchParams.get("target"));
   } });
   assert.equal(await (await app.request("Mozilla/5.0")).text(), "surge");
-  assert.equal(await (await app.request("Shadowrocket/2.2.80")).text(), "surge");
+  assert.equal(await (await app.request(SHADOWROCKET_UA)).text(), "surge");
   assert.equal((await app.request("Mozilla/5.0")).headers.get("x-sub-cache"), "hit");
-  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "hit");
+  assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
   assert.deepEqual(calls, [["surge", "3"]]);
   const logs = await app.logs();
   assert.ok(logs.every((log) => log.target === "surge" && log.targetSource === "fixed"));
@@ -273,20 +295,31 @@ test("fixed Surge defaults to version 3 and is never overridden by Shadowrocket 
 
 test("conversion errors retain the attempted target without changing formats", async () => {
   const app = setup({ convert: async () => new Response("base failed", { status: 500 }) });
-  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 500);
+  assert.equal((await app.request(SHADOWROCKET_UA)).status, 500);
   assert.equal(app.conversions, 1);
-  assert.equal((await app.logs())[0].target, "mixed");
+  const [log] = await app.logs();
+  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.requestedTarget, "auto");
+  assert.equal(log.targetSource, "user-agent");
+  assert.ok(!app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
 });
 
-test("per-target subscriptions do not reuse the original alias-only cache", async () => {
-  const app = setup();
-  app.stored.set("cache:sub:phone", JSON.stringify({
-    schemaVersion: 1, signature: "old", body: "old alias-only output", updatedAtMs: Date.now(),
-  }));
-  assert.equal((await app.request("Shadowrocket/2.2.80")).headers.get("x-sub-cache"), "miss");
+test("native Shadowrocket does not reuse alias-only or mixed caches", async () => {
+  const config = "[General]\n[Proxy]\n[Proxy Group]\n[Rule]\n";
+  const app = setup({ convert: async () => new Response(config) });
+  for (const cacheKey of ["cache:sub:phone", keys.KV_KEYS.subCache("phone", "mixed")]) {
+    app.stored.set(cacheKey, JSON.stringify({
+      schemaVersion: 1, signature: "old", body: "old node-only output", updatedAtMs: Date.now(),
+    }));
+  }
+  const response = await app.request(SHADOWROCKET_UA);
+  assert.equal(response.headers.get("x-sub-cache"), "miss");
+  assert.equal(await response.text(), config);
   assert.equal(app.conversions, 1);
-  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "mixed")));
-  assert.equal(keys.KV_KEYS.subCache("phone", "mixed"), "cache:sub:phone:mixed");
+  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
+  const [log] = await app.logs();
+  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.resultBytes, new TextEncoder().encode(config).length);
 });
 
 test("Config changes invalidate a previously cached representation", async () => {
@@ -396,7 +429,7 @@ test("a fixed target ignores recognized UA while still recording client identity
   const resolved = createResolved();
   resolved.profile.target = "clash";
   const app = setup({ resolved });
-  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+  assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
   const [log] = await app.logs();
   assert.equal(log.target, "clash");
   assert.equal(log.requestedTarget, "clash");
@@ -415,7 +448,7 @@ test("Auto rejects unknown UA before cache lookup", async () => {
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.configName, "Office config");
   assert.equal(log.error, "Invalid target!");
-  assert.equal((await app.request("Shadowrocket/2.2.80")).status, 200);
+  assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
 });
 
 test("control plane honors Rust resolution and isolates detected Surge versions", async () => {

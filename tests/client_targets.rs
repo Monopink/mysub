@@ -4,7 +4,7 @@ use libsubconverter::Settings;
 
 // Sequential because Settings is process-global. No remote nodes or templates.
 #[tokio::test]
-async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
+async fn client_delivery_uses_native_targets_and_template_inheritance() {
     libsubconverter::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
@@ -70,8 +70,63 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
     }
     assert!(!native.content.contains("username="));
 
-    // Auto Shadowrocket is mixed; the source UA cannot replace the request UA.
-    // Unreachable rules and invalid bases must not be loaded for simple output.
+    // Auto and fixed Shadowrocket share the full native pipeline. Source-fetch
+    // headers must not replace the original downloading client's UA.
+    query.target = Some("auto".into());
+    query.request_user_agent =
+        Some("Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8".into());
+    query.request_headers = Some([("User-Agent".into(), "Clash/1.0".into())].into());
+    let selection = serde_json::to_value(query.resolve_target().unwrap()).unwrap();
+    assert_eq!(selection["target"], "shadowrocket");
+    assert_eq!(selection["targetSource"], "user-agent");
+    assert_eq!(selection["clientName"], "Shadowrocket");
+    assert_eq!(selection["clientVersion"], "3378");
+    assert!(selection["surgeVersion"].is_null());
+    let automatic = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(automatic.status_code, 200, "{}", automatic.content);
+    assert_eq!(automatic.headers["x-sub-target"], "shadowrocket");
+    assert_eq!(automatic.content_type, "text/plain");
+    assert_eq!(automatic.content, native.content);
+    assert_eq!(automatic.headers["x-sub-ruleset-total"], "2");
+
+    // Managed updates must keep the effective native target instead of Surge.
+    {
+        let mut global = Settings::current_mut();
+        std::sync::Arc::make_mut(&mut *global).managed_config_prefix =
+            "https://converter.example/".into();
+    }
+    query.expand = Some(true);
+    let managed = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(managed.status_code, 200, "{}", managed.content);
+    assert!(managed
+        .content
+        .starts_with("#!MANAGED-CONFIG https://converter.example/sub?target=shadowrocket&url="));
+    assert!(managed.content.ends_with(&native.content));
+    for (target, expected) in [
+        ("surge", "target=surge&ver=3"),
+        ("surfboard", "target=surfboard"),
+    ] {
+        let mut other = query.clone();
+        other.target = Some(target.into());
+        let managed = sub_process(None, other).await.unwrap();
+        assert_eq!(managed.status_code, 200, "{}", managed.content);
+        assert!(
+            managed.content.starts_with(&format!(
+                "#!MANAGED-CONFIG https://converter.example/sub?{expected}&url="
+            )),
+            "{}",
+            managed.content
+        );
+    }
+    query.expand = None;
+    {
+        let mut global = Settings::current_mut();
+        std::sync::Arc::make_mut(&mut *global)
+            .managed_config_prefix
+            .clear();
+    }
+
+    // Explicit mixed output remains a node subscription, with no base/rule I/O.
     std::fs::write(
         &external,
         format!(
@@ -80,16 +135,15 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
         ),
     )
     .unwrap();
-    query.target = Some("auto".into());
-    query.request_user_agent = Some("Shadowrocket/2.2.80".into());
-    query.request_headers = Some([("User-Agent".into(), "Clash/1.0".into())].into());
-    let automatic = sub_process(None, query.clone()).await.unwrap();
-    assert_eq!(automatic.status_code, 200, "{}", automatic.content);
-    assert_eq!(automatic.headers["x-sub-target"], "mixed");
-    let links = String::from_utf8(STANDARD.decode(automatic.content.trim()).unwrap()).unwrap();
+    query.target = Some("mixed".into());
+    let mixed = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(mixed.status_code, 200, "{}", mixed.content);
+    assert_eq!(mixed.headers["x-sub-target"], "mixed");
+    let links = String::from_utf8(STANDARD.decode(mixed.content.trim()).unwrap()).unwrap();
     assert!(links.starts_with("vmess://"), "{links}");
     assert!(!links.contains("[General]"));
-    assert!(!automatic.headers.contains_key("x-sub-ruleset-total"));
+    assert!(!mixed.headers.contains_key("x-sub-ruleset-total"));
+    query.target = Some("auto".into());
     query.request_user_agent = Some("unknown-client".into());
     let unknown = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(unknown.status_code, 400);
@@ -128,19 +182,25 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
     // Upstream Surge3 may omit unsupported nodes; no added strict capability gate.
     assert!(!surge.content.contains("vmess, node.example"));
 
-    query.target = Some("shadowrocket".into());
+    query.request_user_agent = Some("Shadowrocket/3378".into());
     std::fs::write(
         &external,
         format!("{rules}\nshadowrocket_rule_base=missing.conf\n"),
     )
     .unwrap();
-    let inherited = sub_process(None, query.clone()).await.unwrap();
-    assert_eq!(inherited.status_code, 200, "{}", inherited.content);
-    assert!(inherited.content.contains("dns-direct-system"));
+    for target in ["shadowrocket", "auto"] {
+        query.target = Some(target.into());
+        let inherited = sub_process(None, query.clone()).await.unwrap();
+        assert_eq!(inherited.status_code, 200, "{}", inherited.content);
+        assert_eq!(inherited.headers["x-sub-target"], "shadowrocket");
+        assert!(inherited.content.contains("dns-direct-system"));
+    }
     let override_base = directory.path().join("custom-shadowrocket.conf");
     std::fs::write(
         &override_base,
-        "[General]\ndns-server = https://9.9.9.9/dns-query\n",
+        "[General]\nselection = {{ request.target }}\n\
+        {% if request.ver or request.new_name %}unexpected-format-options{% endif %}\n\
+        dns-server = https://9.9.9.9/dns-query\n",
     )
     .unwrap();
     std::fs::write(
@@ -152,17 +212,52 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
     )
     .unwrap();
     query.ruleset = Some("DIRECT,[]DOMAIN,ignored-query.example".into());
-    let overridden = sub_process(None, query.clone()).await.unwrap();
-    assert_eq!(overridden.status_code, 200, "{}", overridden.content);
-    assert!(overridden.content.contains("https://9.9.9.9/dns-query"));
-    assert!(!overridden.content.contains("dns-direct-system"));
-    assert!(overridden.content.contains("DOMAIN,google.com,Office"));
-    assert!(!overridden.content.contains("ignored-query.example"));
-    std::fs::write(&override_base, "{% broken-template %}").unwrap();
-    assert_eq!(
-        sub_process(None, query.clone()).await.unwrap().status_code,
-        500
+    query.ver = Some(4);
+    query.new_name = Some(true);
+    for target in ["shadowrocket", "auto"] {
+        query.target = Some(target.into());
+        let overridden = sub_process(None, query.clone()).await.unwrap();
+        assert_eq!(overridden.status_code, 200, "{}", overridden.content);
+        assert_eq!(overridden.headers["x-sub-target"], "shadowrocket");
+        assert!(overridden.content.contains("selection = shadowrocket"));
+        assert!(!overridden.content.contains("unexpected-format-options"));
+        assert!(overridden.content.contains("https://9.9.9.9/dns-query"));
+        assert!(!overridden.content.contains("dns-direct-system"));
+        assert!(overridden.content.contains("DOMAIN,google.com,Office"));
+        assert!(!overridden.content.contains("ignored-query.example"));
+    }
+    let mut unsupported = query.clone();
+    unsupported.url = Some(format!(
+        "vmess://{}",
+        STANDARD.encode(
+            serde_json::json!({
+                "v": 2, "ps": "unsupported-grpc", "add": "node.example", "port": 443,
+                "id": "11111111-1111-1111-1111-111111111111", "aid": 0,
+                "net": "grpc", "tls": "tls",
+            })
+            .to_string()
+        )
+    ));
+    let rejected = sub_process(None, unsupported).await.unwrap();
+    assert_eq!(rejected.status_code, 500, "{}", rejected.content);
+    assert!(
+        rejected.content.contains("unsupported-grpc"),
+        "{}",
+        rejected.content
     );
+    assert!(
+        rejected.content.contains("refusing to omit"),
+        "{}",
+        rejected.content
+    );
+    std::fs::write(&override_base, "{% broken-template %}").unwrap();
+    for target in ["shadowrocket", "auto"] {
+        query.target = Some(target.into());
+        assert_eq!(
+            sub_process(None, query.clone()).await.unwrap().status_code,
+            500
+        );
+    }
 
     // An unloadable external config preserves global settings and chosen target.
     query.config = Some(directory.path().join("missing.ini").display().to_string());
@@ -177,8 +272,18 @@ async fn client_delivery_uses_upstream_selection_and_template_inheritance() {
         settings.surge_base = "embedded://base/missing.conf".into();
         settings.shadowrocket_base = "embedded://base/missing.conf".into();
     }
+    for target in ["shadowrocket", "auto"] {
+        query.target = Some(target.into());
+        let failed = sub_process(None, query.clone()).await.unwrap();
+        assert_eq!(failed.status_code, 500, "{}", failed.content);
+        assert!(
+            failed.content.contains("shadowrocket rule base"),
+            "{}",
+            failed.content
+        );
+    }
     query.list = Some(true);
-    for target in ["shadowrocket", "surge", "clash"] {
+    for target in ["shadowrocket", "auto", "surge", "clash"] {
         query.target = Some(target.into());
         let list = sub_process(None, query.clone()).await.unwrap();
         assert_eq!(list.status_code, 200, "{target}: {}", list.content);
