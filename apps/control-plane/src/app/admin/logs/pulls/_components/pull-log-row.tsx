@@ -282,6 +282,10 @@ export function PullLogRow({
               <DetailField label="Requested Target" value={item.requestedTarget || "Not recorded"} monospace />
               <DetailField label="Target" value={item.target || "Not recorded"} monospace />
               <DetailField
+                label="Node list"
+                value={item.nodeList === true ? "Yes" : item.nodeList === false ? "No" : "Not recorded"}
+              />
+              <DetailField
                 label="Target selected by"
                 value={
                   item.targetSource === "user-agent"

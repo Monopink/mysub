@@ -30,12 +30,24 @@ It matches a complete normalized rule, not a domain subtree; removing a parent
 suffix does not remove explicit child-host rules. Apply exclusions to that
 consumer's rules without mutating the shared raw source cache.
 
-Remote references are valid only when they preserve effective content and
-priority. A client fetching the original source can bypass exclusions. Clients
-may also evaluate local and remote sections in a different order. Inline the
+For server-generated rules, remote references are valid only when they preserve
+effective content and priority. A client fetching the original source can bypass
+exclusions or evaluate local and remote sections in a different order. Inline the
 converted content when either behavior would change the scenario's semantics.
 The [rule conversion layer](../src/generator/ruleconvert/ruleset_to_ini.rs)
 owns client representation; policies remain scenario-owned.
+
+Quantumult X native scenarios use device-updated resources and do not mirror
+server-side merges or exclusions. `force-policy` overrides every rule in a
+resource, including direct and reject entries; use it only for uniform sources.
+Keep resources with distinct policies independently switchable. Local and
+remote precedence must be verified in the client. Native ownership is described
+in [Configuration composition](configs.md).
+
+Keep narrow exceptions ahead of broad rules and preserve explicit IP policy
+overrides before the fallback. Service lists, group names, and exact ordering
+belong in the configuration sources. Region-specific egress does not determine
+an account's service region.
 
 ## Health checks
 

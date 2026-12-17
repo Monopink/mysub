@@ -4,6 +4,7 @@ export const KV_KEYS = {
   source: (id: string) => `source:${id}`,
   template: (id: string) => `template:${id}`,
   alias: (alias: string) => `alias:${alias}`,
-  subCache: (alias: string, target: string) => `cache:sub:${alias}:${target}`,
+  subCache: (alias: string, target: string, list = false) =>
+    `cache:sub:${alias}:${target}:${list ? "nodes" : "config"}`,
   pullLog: (date: string, id: string) => `log:pull:${date}:${id}`,
 } as const;

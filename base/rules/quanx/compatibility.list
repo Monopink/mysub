@@ -1,0 +1,3 @@
+# Precise compatibility exceptions; keep ahead of advertising resources.
+host, ad.12306.cn, direct
+host, sdkapp.uve.weibo.com, direct

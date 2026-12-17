@@ -322,7 +322,7 @@ impl SubResponse {
 
 /// Handler for subscription conversion
 pub async fn sub_process(
-    _req_url: Option<String>,
+    req_url: Option<String>,
     query: SubconverterQuery,
 ) -> Result<SubResponse, Box<dyn std::error::Error>> {
     let selection = match query.resolve_target() {
@@ -404,6 +404,24 @@ pub async fn sub_process(
     // Create template args from request parameters and other settings
     let mut template_args = TemplateArgs::default();
     template_args.global_vars = global.template_vars.clone();
+    template_args.node_list_url = req_url
+        .as_deref()
+        .and_then(|value| url::Url::parse(value).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+        .map(|mut url| {
+            let params: Vec<_> = url
+                .query_pairs()
+                .filter(|(key, _)| key != "target" && key != "list")
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+            url.set_query(None);
+            url.set_fragment(None);
+            url.query_pairs_mut()
+                .extend_pairs(params)
+                .append_pair("target", &target.to_str())
+                .append_pair("list", "true");
+            url.to_string()
+        });
 
     template_args.request_params = query.clone();
     template_args.request_params.target = Some(target.to_str());

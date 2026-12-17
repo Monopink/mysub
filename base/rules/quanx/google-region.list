@@ -1,0 +1,50 @@
+# Google Search, account region, Gmail and Translate.
+# Keep shared infrastructure host-specific; other Google services use the final policy.
+
+# Search entry points
+host, google.com, proxy
+host, www.google.com, proxy
+host, google.com.hk, proxy
+host, www.google.com.hk, proxy
+host, google.com.tw, proxy
+host, www.google.com.tw, proxy
+host, google.co.jp, proxy
+host, www.google.co.jp, proxy
+host, google.com.sg, proxy
+host, www.google.com.sg, proxy
+host, google.co.uk, proxy
+host, www.google.co.uk, proxy
+host, encrypted-tbn0.gstatic.com, proxy
+host, encrypted-tbn1.gstatic.com, proxy
+host, encrypted-tbn2.gstatic.com, proxy
+host, encrypted-tbn3.gstatic.com, proxy
+
+# Account, login and consent
+host, accounts.google.com, proxy
+host, myaccount.google.com, proxy
+host, myactivity.google.com, proxy
+host, consent.google.com, proxy
+host, oauth2.googleapis.com, proxy
+host, apis.google.com, proxy
+host, ogs.google.com, proxy
+
+# Gmail, native mail protocols and attachments
+host, mail.google.com, proxy
+host-suffix, gmail.com, proxy
+host-suffix, googlemail.com, proxy
+host, gmail.googleapis.com, proxy
+host, mail-attachment.googleusercontent.com, proxy
+
+# Translate
+host, translate.google.com, proxy
+host, translate.googleapis.com, proxy
+host, translate-pa.googleapis.com, proxy
+host, translate.googleusercontent.com, proxy
+
+# Shared login, CAPTCHA and static resources
+host, accounts.gstatic.com, proxy
+host, ssl.gstatic.com, proxy
+host, www.gstatic.com, proxy
+host, fonts.gstatic.com, proxy
+host, fonts.googleapis.com, proxy
+host, www.recaptcha.net, proxy

@@ -78,6 +78,7 @@ export interface PullLog {
   requestedTarget?: TargetType | null;
   target?: TargetType | null;
   targetSource?: "user-agent" | "fixed" | null;
+  nodeList?: boolean | null;
   ip: string;
   ua: string;
   clientName?: string | null;

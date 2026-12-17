@@ -1,10 +1,11 @@
 # NAME: AI platform
 
-host-suffix, perplexity.ai
-host-suffix, cursor.sh
-host-suffix, ciciai.com
-host-suffix, byteoversea.com
-host-suffix, vmweb-va.ciciai.com
-host-suffix, mcs-va.ciciai.com
-host-suffix, lf-rc1.yhgfb-static.com
-host-suffix, itobsnssdk.com
+host-suffix, perplexity.ai, proxy
+host-suffix, cursor.sh, proxy
+host-suffix, cursor.com, proxy
+host-suffix, ciciai.com, proxy
+host-suffix, cici.com, proxy
+host-suffix, dola.com, proxy
+host-suffix, meta.ai, proxy
+host-suffix, notebooklm.google, proxy
+host-suffix, notebooklm.google.com, proxy

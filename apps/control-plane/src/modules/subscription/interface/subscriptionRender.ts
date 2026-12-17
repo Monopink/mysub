@@ -66,8 +66,9 @@ const SUB_CACHE_FRESH_SECONDS_DEFAULT = 300;
 const SUB_CACHE_STALE_SECONDS_DEFAULT = 3600;
 const SUB_CACHE_MIN_TTL_SECONDS = 60;
 // Bump when converter output changes without changing persisted inputs.
-const CONVERSION_REVISION = 2;
+const CONVERSION_REVISION = 3;
 const SOURCE_UA_HEADER = "x-source-user-agent";
+const SUBSCRIPTION_URL_HEADER = "x-subscription-url";
 const RULESET_HEADER_TOTAL = "x-sub-ruleset-total";
 const RULESET_HEADER_INLINE = "x-sub-ruleset-inline";
 const RULESET_HEADER_FETCH_OK = "x-sub-ruleset-fetch-ok";
@@ -130,6 +131,37 @@ function resolveTemplateRef(templateRefRaw: string): string {
     throw new Error("template.ref must use http, https, or embedded://base/...");
   }
   return templateRef;
+}
+
+function requestProfile(profile: Profile, params: URLSearchParams): Profile {
+  for (const key of ["target", "list"]) {
+    if (params.getAll(key).length > 1) {
+      throw new Error(`${key} must be specified once`);
+    }
+  }
+  let list = profile.converterOptions.list ?? false;
+  if (params.has("list")) {
+    const value = params.get("list")!.toLowerCase();
+    if (["true", "1", "yes", "on"].includes(value)) {
+      list = true;
+    } else if (["false", "0", "no", "off"].includes(value)) {
+      list = false;
+    } else {
+      throw new Error("list must be a boolean");
+    }
+  }
+  return {
+    ...profile,
+    target: params.get("target") ?? profile.target,
+    converterOptions: { ...profile.converterOptions, list },
+  };
+}
+
+function subscriptionUrl(request: Request): string {
+  const url = new URL(request.url);
+  url.search = "";
+  url.hash = "";
+  return url.toString();
 }
 
 function buildConverterUrl(
@@ -234,6 +266,7 @@ async function proxyConverter(request: Request, url: URL): Promise<Response> {
   if (sourceUa) {
     passthroughHeaders.set(SOURCE_UA_HEADER, sourceUa);
   }
+  passthroughHeaders.set(SUBSCRIPTION_URL_HEADER, subscriptionUrl(request));
   try {
     return await service.fetch(url.toString(), {
       method: "GET",
@@ -399,7 +432,12 @@ function getCachePolicy(): {
   };
 }
 
-function buildSignature(resolved: ResolvedAlias, selection: TargetResolution, sourceUserAgent: string): string {
+function buildSignature(
+  resolved: ResolvedAlias,
+  selection: TargetResolution,
+  sourceUserAgent: string,
+  publicUrl: string
+): string {
   const options = Object.entries(resolved.profile.converterOptions ?? {})
     .filter(([, value]) => {
       if (value === undefined || value === null) {
@@ -433,6 +471,7 @@ function buildSignature(resolved: ResolvedAlias, selection: TargetResolution, so
     `sourceRefs=${sourceRefs}`,
     `options=${options}`,
     `sourceUserAgent=${sourceUserAgent}`,
+    `subscriptionUrl=${publicUrl}`,
   ].join("\n");
 }
 
@@ -572,7 +611,7 @@ export async function renderAliasSubscription(
   let logContext: Pick<
     PullLog,
     "alias" | "profileId" | "profileName" | "aliasDescription" |
-    "configId" | "configName" | "requestedTarget" | "target" | "targetSource" | "clientName" | "clientVersion"
+    "configId" | "configName" | "requestedTarget" | "target" | "targetSource" | "clientName" | "clientVersion" | "nodeList"
   > = {
     alias,
     profileId: "unknown",
@@ -585,6 +624,7 @@ export async function renderAliasSubscription(
     targetSource: null,
     clientName: null,
     clientVersion: null,
+    nodeList: null,
   };
 
   try {
@@ -616,14 +656,27 @@ export async function renderAliasSubscription(
       targetSource: null,
       clientName: null,
       clientVersion: null,
+      nodeList: null,
     };
-    const selectionUrl = new URL("https://converter.internal/target/resolve");
-    selectionUrl.searchParams.set("target", resolved.profile.target);
-    if (resolved.profile.converterOptions.ver !== undefined) {
-      selectionUrl.searchParams.set("ver", String(resolved.profile.converterOptions.ver));
+    const params = new URL(request.url).searchParams;
+    logContext.requestedTarget = params.get("target") ?? resolved.profile.target;
+    let profile: Profile;
+    try {
+      profile = requestProfile(resolved.profile, params);
+    } catch (error) {
+      const message = (error as Error).message;
+      await svc.appendPullLog({ ...logContext, ip, ua, status: 400,
+        latencyMs: Date.now() - startedAt, resultBytes: 0, error: message });
+      return fail(message, 400);
     }
-    if (resolved.profile.converterOptions.newName !== undefined) {
-      selectionUrl.searchParams.set("new_name", String(resolved.profile.converterOptions.newName));
+    logContext.nodeList = profile.converterOptions.list!;
+    const selectionUrl = new URL("https://converter.internal/target/resolve");
+    selectionUrl.searchParams.set("target", profile.target);
+    if (profile.converterOptions.ver !== undefined) {
+      selectionUrl.searchParams.set("ver", String(profile.converterOptions.ver));
+    }
+    if (profile.converterOptions.newName !== undefined) {
+      selectionUrl.searchParams.set("new_name", String(profile.converterOptions.newName));
     }
     const selectionResponse = await proxyConverter(request, selectionUrl);
     const selectionBody = await selectionResponse.json() as TargetResolution & { error?: string };
@@ -661,16 +714,18 @@ export async function renderAliasSubscription(
 
     const upstreamUrl = buildConverterUrl(
       resolved.alias.alias,
-      resolved.profile,
+      profile,
       resolved.template,
       resolved.sources.map((s) => s.url),
       selected
     );
     const sourceUserAgent = resolveSourceUserAgent(selected);
-    const signature = buildSignature(resolved, selected, sourceUserAgent);
+    const signature = buildSignature(
+      { ...resolved, profile }, selected, sourceUserAgent, subscriptionUrl(request)
+    );
     const cachePolicy = getCachePolicy();
     const nowMs = Date.now();
-    const cacheKey = KV_KEYS.subCache(resolved.alias.alias, selected.target);
+    const cacheKey = KV_KEYS.subCache(resolved.alias.alias, selected.target, profile.converterOptions.list);
     const cache = await readCache(cacheKey);
     let status: number;
     let resultBytes: number;

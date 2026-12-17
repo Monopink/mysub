@@ -2,8 +2,13 @@
 
 ## Ownership and selection
 
-A Profile selects one Target. Rust owns the supported formats and client
-recognition; the control plane obtains choices and resolution results from the
+A Profile supplies the default Target. Public alias requests may override
+`target` and `list`: request value takes precedence over the saved Profile, then
+the converter default. Overrides are request-scoped; reject duplicate or invalid
+values and do not expose other saved Profile fields.
+
+Rust owns the supported formats and client recognition; the control plane
+obtains choices and resolution results from the
 converter. Configs supply conversion settings and template references, not
 persisted format capabilities. Selecting a supported Target does not certify
 that every source node or template can be exported to it.

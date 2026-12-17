@@ -15,6 +15,9 @@ Cache identity must distinguish alias, effective format, and every input that
 can alter conversion results. Version and field-style decisions matter even
 when the format name is unchanged. Config/source revisions, conversion options,
 and the source-fetch UA also affect whether cached output is reusable.
+Cache full configurations and node lists separately. Resolve public overrides
+before building the cache signature, and include the delivery origin because
+native configurations may embed the alias URL.
 The signature includes a conversion revision. Advance it when output semantics
 change under unchanged Targets and stored inputs, so incompatible cached
 representations require conversion instead of being served as fresh or stale.
@@ -35,6 +38,7 @@ output are separate steps; resource deployment is described in
 Capture resolved human-readable names and the delivery decision during the
 request, including cache hits. Logs distinguish the requested Target from the
 actual selected output and retain the resolved client identity.
+Record the effective node-list mode in the request-time snapshot.
 
 Record only what was known at the failure stage: a resolution failure has no
 selected Target, while a later conversion failure retains its selection.

@@ -23,6 +23,9 @@ pub struct TemplateArgs {
 
     /// Node list variables
     pub node_list: HashMap<String, String>,
+
+    /// Public delivery URL with the resolved Target and list=true.
+    pub node_list_url: Option<String>,
 }
 
 /// Render a template with the given arguments
@@ -82,7 +85,8 @@ pub fn render_template(
         global => global_vars,
         request => args.request_params,
         local => args.local_vars,
-        node_list => args.node_list
+        node_list => args.node_list,
+        node_list_url => args.node_list_url
     );
 
     debug!("Template context: {:?}", context);

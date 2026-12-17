@@ -3,13 +3,13 @@
 # 移动
 host, config.cmpassport.com, reject
 host, www.cmpassport.com, reject
-host-suffix, cmpassport.com, rejct
+host-suffix, cmpassport.com, reject
 
 # 联通
 host, opencloud.wostore.cn, reject
 host, hmrz.wo.cn, reject
 host-suffix, hmrz.wo.cn, reject
-host-suffix, wosotre.cn, reject
+host-suffix, wostore.cn, reject
 
 # 电信
 host, id6.me, reject

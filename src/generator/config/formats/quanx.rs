@@ -5,10 +5,9 @@ use crate::models::{
     ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
 };
 use crate::utils::ini_reader::IniReader;
-use crate::utils::string::{hash, join, replace_all_distinct, trim};
+use crate::utils::string::{hash, join, replace_all_distinct};
 use crate::utils::tribool::BoolTriboolExt;
 use crate::utils::url::get_url_arg;
-use log::error;
 
 /// Convert proxies to QuantumultX format (main entry point)
 ///
@@ -30,7 +29,7 @@ pub async fn proxy_to_quanx(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) -> String {
+) -> Result<String, String> {
     let mut ini = IniReader::new();
     ini.store_any_line = true;
 
@@ -42,14 +41,21 @@ pub async fn proxy_to_quanx(
     ini.add_direct_save_section("task_local");
     ini.add_direct_save_section("mitm");
     ini.add_direct_save_section("server_remote");
+    ini.add_direct_save_section("filter_local");
+    ini.add_direct_save_section("filter_remote");
 
     // Parse base configuration if not in nodelist mode
-    if !ext.nodelist && ini.parse(base_conf).is_err() {
-        error!(
-            "QuantumultX base loader failed with error: {}",
-            ini.get_last_error()
-        );
-        return String::new();
+    if !ext.nodelist {
+        ini.parse(base_conf)
+            .map_err(|error| format!("Invalid Quantumult X base: {error}"))?;
+        for resource in ini.get_all("server_remote", "{NONAME}").unwrap_or_default() {
+            let value = resource.split(',').next().unwrap_or("").trim();
+            let url = url::Url::parse(value)
+                .map_err(|_| "Quantumult X node resource requires an absolute URL")?;
+            if !matches!(url.scheme(), "https" | "http") || url.host_str().is_none() {
+                return Err("Invalid Quantumult X node resource URL".into());
+            }
+        }
     }
 
     // Process nodes and rules
@@ -70,13 +76,13 @@ pub async fn proxy_to_quanx(
         }
 
         if !all_nodes.is_empty() {
-            return join(&all_nodes, "\n");
+            return Ok(join(&all_nodes, "\n"));
         }
 
-        return String::new();
+        return Err("No supported Quantumult X nodes".into());
     }
 
-    ini.to_string()
+    Ok(ini.to_string())
 }
 
 /// Internal function for converting proxies to QuantumultX format
@@ -99,9 +105,19 @@ async fn proxy_to_quanx_internal(
     let mut nodelist = Vec::new();
     let mut remarks_list = Vec::new();
 
-    // Set up server_local section
-    ini.set_current_section("server_local");
-    ini.erase_section();
+    // A native template can explicitly use remote resources only. Including
+    // server_local opts into converted local nodes alongside remote resources.
+    let local_nodes =
+        ext.nodelist || ini.section_exist("server_local") || !ini.section_exist("server_remote");
+    if local_nodes {
+        ini.set_current_section("server_local");
+        ini.erase_section();
+    }
+    let nodes = if local_nodes {
+        nodes.as_mut_slice()
+    } else {
+        &mut []
+    };
 
     // Process each proxy node
     for node in nodes {
@@ -392,11 +408,12 @@ async fn proxy_to_quanx_internal(
 
     // Process policy section
     ini.set_current_section("policy");
-    let mut original_groups = Vec::new();
-    if let Ok(items) = ini.get_items("policy") {
-        original_groups = items;
+    let original_groups = ini.get_items("policy").unwrap_or_default();
+    // Native policies own the section when no generated groups are requested.
+    // Otherwise retain upstream replacement and icon inheritance semantics.
+    if !extra_proxy_group.is_empty() {
+        ini.erase_section();
     }
-    ini.erase_section();
 
     // Process proxy groups
     for group in extra_proxy_group {
@@ -452,19 +469,11 @@ async fn proxy_to_quanx_internal(
             }
         }
 
-        // Check for image URL in original group
-        for (_, group_data) in &original_groups {
-            let pos = group_data.find(',');
-            if let Some(pos) = pos {
-                let name = trim(&group_data[..pos]);
-                if name == group.name {
-                    let parts: Vec<&str> = group_data.split(',').collect();
-                    if !parts.is_empty() {
-                        let last_part = trim(parts[parts.len() - 1]);
-                        if last_part.starts_with("img-url") {
-                            filtered_nodelist.push(last_part.to_string());
-                        }
-                    }
+        for (_, original) in &original_groups {
+            let fields: Vec<_> = original.split(',').map(str::trim).collect();
+            if fields.first() == Some(&group.name.as_str()) {
+                if let Some(icon) = fields.last().filter(|field| field.starts_with("img-url=")) {
+                    filtered_nodelist.push(icon.to_string());
                 }
             }
         }

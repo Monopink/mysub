@@ -1239,7 +1239,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &config.proxy_groups,
                 &mut config.extra,
             )
-            .await
+            .await?
         }
         SubconverterTarget::Loon => {
             info!("Generate target: Loon");

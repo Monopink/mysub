@@ -31,8 +31,13 @@ impl SubResponse {
     }
 }
 
+fn request_url(req: &HttpRequest) -> String {
+    let connection = req.connection_info();
+    format!("{}://{}{}", connection.scheme(), connection.host(), req.uri())
+}
+
 pub async fn sub_handler(req: HttpRequest, query: web::Query<SubconverterQuery>) -> HttpResponse {
-    let req_url = req.uri().to_string();
+    let req_url = request_url(&req);
 
     let mut request_headers = HashMap::new();
     for (key, value) in req.headers() {
@@ -65,7 +70,7 @@ pub async fn simple_handler(
     query: web::Query<SubconverterQuery>,
 ) -> HttpResponse {
     let target_type = &path.0;
-    let req_url = req.uri().to_string();
+    let req_url = request_url(&req);
 
     // Set appropriate target based on path
     if target_type == "auto" || crate::models::SubconverterTarget::from_str(target_type).is_some() {
@@ -94,7 +99,7 @@ pub async fn surge_to_clash_handler(
     req: HttpRequest,
     query: web::Query<SubconverterQuery>,
 ) -> HttpResponse {
-    let req_url = req.uri().to_string();
+    let req_url = request_url(&req);
 
     // Create a modified query with the target set to Clash
     let mut modified_query = query.into_inner();

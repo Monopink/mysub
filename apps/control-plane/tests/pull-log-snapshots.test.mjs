@@ -161,10 +161,11 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
     stored,
     background,
     get conversions() { return conversions; },
-    request: (ua = "ClashVerge/2.4.3") => renderAliasSubscription(new Request("https://sub.example/phone", {
+    request: (ua = "ClashVerge/2.4.3", url = "https://sub.example/phone", headers = {}) => renderAliasSubscription(new Request(url, {
       headers: {
         "user-agent": ua,
         "cf-connecting-ip": "203.0.113.7",
+        ...headers,
       },
     }), "phone"),
     logs: () => repository.listPullLogsByDate(rules.dateOnlyIso()),
@@ -184,7 +185,109 @@ function assertSnapshot(log, status) {
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.target, "clash");
   assert.equal(log.targetSource, "user-agent");
+  assert.equal(log.nodeList, false);
 }
+
+test("request target/list overrides Profile without exposing source or Config overrides", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "clash";
+  resolved.profile.converterOptions = { list: true, rename: "HK@Hong Kong" };
+  const calls = [];
+  const app = setup({ resolved, convert: async (input, init) => {
+    const url = new URL(input);
+    calls.push({ params: url.searchParams, headers: new Headers(init.headers) });
+    return new Response(url.searchParams.get("list") === "true" ? "node list" : "full config");
+  } });
+  const url = "https://sub.example/phone?target=quanx&list=false&url=https://bad.example/sub&config=https://bad.example/config";
+  assert.equal(await (await app.request("unmapped-client", url, {
+    "x-subscription-url": "https://bad.example/spoof",
+  })).text(), "full config");
+  assert.equal(calls[0].params.get("target"), "quanx");
+  assert.equal(calls[0].params.get("list"), "false");
+  assert.equal(calls[0].params.get("url"), resolved.sources[0].url);
+  assert.equal(calls[0].params.get("config"), resolved.template.ref);
+  assert.equal(calls[0].params.get("rename"), "HK@Hong Kong");
+  assert.equal(calls[0].headers.get("x-subscription-url"), "https://sub.example/phone");
+  assert.equal(resolved.profile.target, "clash");
+  assert.deepEqual(resolved.profile.converterOptions, { list: true, rename: "HK@Hong Kong" });
+  const [log] = await app.logs();
+  assert.equal(log.requestedTarget, "quanx");
+  assert.equal(log.target, "quanx");
+  assert.equal(log.targetSource, "fixed");
+  assert.equal(log.nodeList, false);
+});
+
+test("one alias isolates node-list and full-config caches and snapshots on hits", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "quanx";
+  const app = setup({ resolved, convert: async (input) => {
+    return new Response(new URL(input).searchParams.get("list") === "true" ? "nodes" : "config");
+  } });
+  for (const [list, expected] of [[false, "miss"], [true, "miss"], [false, "hit"], [true, "hit"]]) {
+    const response = await app.request("unmapped-client", `https://sub.example/phone?target=quanx&list=${list}`);
+    assert.equal(await response.text(), list ? "nodes" : "config");
+    assert.equal(response.headers.get("x-sub-cache"), expected);
+  }
+  assert.equal(app.conversions, 2);
+  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "quanx", false)));
+  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "quanx", true)));
+  const logs = await app.logs();
+  assert.equal(logs.filter((log) => log.nodeList === true).length, 2);
+  assert.equal(logs.filter((log) => log.nodeList === false).length, 2);
+  assert.ok(logs.every((log) => log.target === "quanx" && log.configName === "Office config"));
+});
+
+test("alias query supports Auto and inherits saved node-list mode when absent", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "quanx";
+  resolved.profile.converterOptions.list = true;
+  const app = setup({ resolved, convert: async (input) => {
+    const params = new URL(input).searchParams;
+    assert.equal(params.get("target"), "shadowrocket");
+    assert.equal(params.get("list"), "true");
+    return new Response("nodes");
+  } });
+  assert.equal((await app.request(SHADOWROCKET_UA, "https://sub.example/phone?target=auto")).status, 200);
+  const [log] = await app.logs();
+  assert.equal(log.requestedTarget, "auto");
+  assert.equal(log.targetSource, "user-agent");
+  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.nodeList, true);
+  assert.equal((await app.request("unknown-client", "https://sub.example/phone?target=auto")).status, 400);
+  assert.equal(app.conversions, 1);
+});
+
+test("invalid or ambiguous public overrides fail before conversion", async () => {
+  for (const query of ["list=maybe", "list=", "list=true&list=false", "target=quanx&target=clash"]) {
+    const app = setup();
+    assert.equal((await app.request(undefined, `https://sub.example/phone?${query}`)).status, 400);
+    assert.equal(app.conversions, 0);
+    const [log] = await app.logs();
+    assert.equal(log.status, 400);
+    assert.equal(log.configName, "Office config");
+    assert.equal(log.target, null);
+  }
+  const app = setup({ select: async (input) => {
+    assert.equal(new URL(input).searchParams.get("target"), "unsupported");
+    return Response.json({ error: "Invalid target!" }, { status: 400 });
+  } });
+  assert.equal((await app.request(undefined, "https://sub.example/phone?target=unsupported")).status, 400);
+  assert.equal(app.conversions, 0);
+});
+
+test("origin-dependent output cannot reuse another host's cached node resource URL", async () => {
+  const resolved = createResolved();
+  resolved.profile.target = "quanx";
+  const app = setup({ resolved, convert: async (_input, init) => {
+    return new Response(new Headers(init.headers).get("x-subscription-url"));
+  } });
+  assert.equal(await (await app.request()).text(), "https://sub.example/phone");
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
+  const second = await app.request(undefined, "https://another.example/phone");
+  assert.equal(second.headers.get("x-sub-cache"), "miss");
+  assert.equal(await second.text(), "https://another.example/phone");
+  assert.equal(app.conversions, 2);
+});
 
 test("persists request-time names through KV even when edited during conversion", async () => {
   const resolved = createResolved();

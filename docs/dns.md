@@ -36,6 +36,10 @@ the imported file. Inspect the effective base and client settings instead of
 copying Mihomo's guarantees onto another format. Personal rewrites and MITM do
 not extend DNS interception.
 
+Client compatibility exclusions may bypass fake-IP mapping and the configured
+encrypted DNS path. Treat the active exclusions as configuration details; do
+not claim every query uses the configured resolver.
+
 Shadowrocket has its own YAML base with explicit encrypted resolvers. YAML
 configuration and Subscribe imports consume different parts of the same response;
 Subscribe alone does not apply DNS policy. Its importer has not been verified to

@@ -2,16 +2,16 @@
 
 Scenario policy lives in [base/config](../base/config), client bases in
 [base/base](../base/base), and reusable rules in [base/rules](../base/rules).
-Keep one scenario definition across output formats. A rule source's directory
-or input syntax does not restrict its eventual client format.
+Keep one scenario entry across formats when its policy is shared. Use an
+explicit native configuration when a client needs a different policy model.
 
 ## Policy and client defaults
 
-Scenario configs own node selection, policy groups, and ordered routing rules.
-Client bases own native syntax, DNS, and network defaults. Template arguments
-connect the two, such as binding DNS to a scenario's actual group name.
-Keep business groups out of shared bases so routing changes apply consistently
-across clients. Target selection and base inheritance are defined in
+Scenario configs own node selection, policy groups, and rule order. A template
+branch may select a complete native configuration for a client with a distinct
+policy model. Client bases own syntax and network defaults; template arguments
+connect settings such as DNS to scenario groups. Keep business groups in the
+scenario. Target selection and base inheritance are defined in
 [Client targets](client-targets.md).
 
 External configs are rendered before format detection, parsing, and imports.
@@ -20,39 +20,52 @@ Auto resolution. Its parsed template arguments then supply `local` variables
 to the client base. This follows the upstream
 [external-template contract](https://github.com/tindy2013/subconverter/blob/a0d4eab28cb8b6c782d4ce5c3a918de4829b4a72/README-cn.md#模板).
 
-Use explicit template branches when a scenario needs different selection
-policies across clients. Exporters preserve those policies rather than infer
-them from group count or rewrite generated rules. Keep upstream inheritance:
-an empty external ruleset or group list retains its global list. Scenarios
-that omit groups must account for any global groups; omission does not clear
-them. Rendering errors fail the external-config load rather than parsing both
-branches as settings; external-load failure behavior belongs to
+Use template branches when a scenario needs different client policies. Empty
+external rule or group lists inherit global values; omission does not clear
+them. External-config fallback and selected-base failures are defined in
 [Client targets](client-targets.md).
 
 Shared bases provide general defaults without personal scripts, rewrites,
 MITM, or scheduled tasks. Keep such additions in an explicitly selected
-scenario base. Main's Quantumult X additions live in
-[quanx-main.conf](../base/base/quanx-main.conf); other scenarios use the shared
-base. Its policy declarations supply icons for matching generated group names;
-group type, membership, timing, and routing still come from the scenario config.
+scenario base.
 
-Personal resources must use the client's native syntax unless a parser is
-explicitly required. Keep certificate material and passphrases on the device.
-Generating a remote resource reference does not validate its later availability
-or script behavior.
+Personal resources use the client's native syntax unless conversion is
+required. Keep certificate material and passphrases on the device.
+
+## Quantumult X native scenarios
+
+Main and universal select complete native bases with `quanx_rule_base` in their
+Quantumult X branches. Those branches disable server-side rule generation;
+other clients retain scenario-generated policy.
+
+The Quantumult X exporter treats `[policy]` as a whole section: generated
+groups replace it, while an empty external group list inherits global groups.
+Native scenarios must account for that inheritance.
+
+Native bases can use `[server_remote]` to load nodes. Public delivery supplies
+the alias URL with the resolved Target and `list=true`; standalone conversion
+uses its configured source. Request overrides are defined in
+[Client targets](client-targets.md).
+
+With `[server_remote]`, `[server_local]` controls whether converted local nodes
+are also included. Dynamic selectors should match resource tags so membership
+tracks device-side resource updates.
 
 ## Resources and deployment
+
+Rule sources are grouped by format under `base/rules/clash`, `common`, and
+`quanx`. Prefix a source with its format, such as `quanx:`, when the converter
+reads a non-default syntax. Keep client-specific rules separate when their
+coverage or policy differs.
 
 Workers load repository assets through `embedded://base/...`; filesystem paths
 are for native deployments within the configured resource scope. The
 [resource loader](../src/resources/mod.rs) owns path interpretation and access.
 
 Embedded configs, bases, and rules are build inputs. Rebuild and deploy the
-converter to publish changes. Renaming a file does not update persisted Config
-Refs or external configs that refer to it; coordinate resource availability and
-stored references when deploying.
+converter to publish changes. Update stored Config references when renaming
+assets.
 
-A stable resource reference can serve changed content without changing the
-control plane's cache identity. Allow for refresh or invalidation and confirm
-the delivered result during deployment verification. Cache semantics belong to
+Device-fetched resources must also be published at the URLs used by native
+bases; embedding a file does not publish it. Cache refresh behavior belongs to
 [Subscription delivery](delivery.md).

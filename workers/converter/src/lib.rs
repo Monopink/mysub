@@ -9,6 +9,7 @@ use worker::*;
 static PREF_READY: OnceLock<bool> = OnceLock::new();
 static DEFAULT_PREF_CONTENT: &str = include_str!("../../../base/config/my-sub-pref.ini");
 static SOURCE_UA_HEADER: &str = "x-source-user-agent";
+static SUBSCRIPTION_URL_HEADER: &str = "x-subscription-url";
 
 fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({ "error": message }))?.with_status(status))
@@ -118,7 +119,11 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         }
     }
 
-    let result = match sub_process(None, query).await {
+    let public_url = req
+        .headers()
+        .get(SUBSCRIPTION_URL_HEADER)?
+        .unwrap_or_else(|| url.to_string());
+    let result = match sub_process(Some(public_url), query).await {
         Ok(resp) => resp,
         Err(err) => return error_response(&format!("conversion failed: {err}"), 500),
     };
