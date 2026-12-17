@@ -14,8 +14,6 @@ pub struct SnellProxy {
     pub psk: Option<String>,
     #[serde(skip_serializing_if = "is_u32_option_zero")]
     pub version: Option<u32>,
-    #[serde(skip_serializing_if = "is_empty_option_string")]
-    pub obfs: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obfs_opts: Option<HashMap<String, String>>,
 }
@@ -27,7 +25,6 @@ impl SnellProxy {
             common,
             psk: None,
             version: None,
-            obfs: None,
             obfs_opts: None,
         }
     }
@@ -47,18 +44,22 @@ impl From<Proxy> for SnellProxy {
 
         snell.psk = proxy.password;
         snell.version = Some(proxy.snell_version as u32);
-        snell.obfs = proxy.obfs;
-
+        let mut opts = HashMap::new();
+        if let Some(mode) = proxy.obfs.filter(|mode| !mode.is_empty()) {
+            opts.insert("mode".into(), mode);
+        }
+        if let Some(host) = proxy.host.filter(|host| !host.is_empty()) {
+            opts.insert("host".into(), host);
+        }
         if let Some(obfs_opts) = proxy.obfs_param {
-            let mut opts = HashMap::new();
-
             for opt in obfs_opts.split(';') {
                 let parts: Vec<&str> = opt.split('=').collect();
                 if parts.len() == 2 {
                     opts.insert(parts[0].to_string(), parts[1].to_string());
                 }
             }
-
+        }
+        if !opts.is_empty() {
             snell.obfs_opts = Some(opts);
         }
 

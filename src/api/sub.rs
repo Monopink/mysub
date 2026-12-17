@@ -669,6 +669,7 @@ pub async fn sub_process(
             let content_type = match target {
                 SubconverterTarget::Clash
                 | SubconverterTarget::ClashR
+                | SubconverterTarget::Shadowrocket
                 | SubconverterTarget::SingBox => "application/yaml",
                 SubconverterTarget::SSSub | SubconverterTarget::SSD => "application/json",
                 _ => "text/plain",

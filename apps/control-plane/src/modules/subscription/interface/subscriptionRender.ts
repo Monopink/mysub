@@ -65,6 +65,8 @@ type RulesetDiag = {
 const SUB_CACHE_FRESH_SECONDS_DEFAULT = 300;
 const SUB_CACHE_STALE_SECONDS_DEFAULT = 3600;
 const SUB_CACHE_MIN_TTL_SECONDS = 60;
+// Bump when converter output changes without changing persisted inputs.
+const CONVERSION_REVISION = 2;
 const SOURCE_UA_HEADER = "x-source-user-agent";
 const RULESET_HEADER_TOTAL = "x-sub-ruleset-total";
 const RULESET_HEADER_INLINE = "x-sub-ruleset-inline";
@@ -417,6 +419,7 @@ function buildSignature(resolved: ResolvedAlias, selection: TargetResolution, so
     .join("||");
 
   return [
+    `conversionRevision=${CONVERSION_REVISION}`,
     `alias=${resolved.alias.alias}`,
     `profile=${resolved.profile.id}`,
     `profileUpdatedAt=${resolved.profile.updatedAt}`,

@@ -403,22 +403,8 @@ impl From<Proxy> for ClashProxyOutput {
             ProxyType::Trojan => ClashProxyOutput::Trojan(TrojanProxy::from(proxy)),
             ProxyType::HTTP | ProxyType::HTTPS => ClashProxyOutput::Http(HttpProxy::from(proxy)),
             ProxyType::Socks5 => ClashProxyOutput::Socks5(Socks5Proxy::from(proxy)),
-            ProxyType::Snell => {
-                // Skip Snell v4+ if exists - exactly matching C++ behavior
-                if proxy.snell_version >= 4 {
-                    // 为了处理这种特殊情况，我们返回一个默认的Snell代理
-                    // 调用方应该检查snell_version并据此跳过这个代理
-                    let common = CommonProxyOptions::builder(
-                        proxy.remark.clone(),
-                        proxy.hostname.clone(),
-                        proxy.port,
-                    )
-                    .build();
-                    ClashProxyOutput::Snell(SnellProxy::new(common))
-                } else {
-                    ClashProxyOutput::Snell(SnellProxy::from(proxy))
-                }
-            }
+            // Version filtering belongs to the client exporter, not serialization.
+            ProxyType::Snell => ClashProxyOutput::Snell(SnellProxy::from(proxy)),
             ProxyType::WireGuard => ClashProxyOutput::WireGuard(WireGuardProxy::from(proxy)),
             ProxyType::Hysteria => ClashProxyOutput::Hysteria(HysteriaProxy::from(proxy)),
             ProxyType::Hysteria2 => ClashProxyOutput::Hysteria2(Hysteria2Proxy::from(proxy)),

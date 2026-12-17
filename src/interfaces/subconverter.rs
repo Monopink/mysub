@@ -708,7 +708,7 @@ mod tests {
         let mut bases = RuleBases {
             clash_rule_base: "embedded://base/base/clash.yaml".into(),
             surge_rule_base: "global.conf".into(),
-            shadowrocket_rule_base: "global-shadowrocket.conf".into(),
+            shadowrocket_rule_base: "global-shadowrocket.yaml".into(),
             ..Default::default()
         };
         let external = ExternalSettings {
@@ -811,23 +811,20 @@ mod tests {
                 &external.custom_proxy_groups,
                 &mut extra,
             )
-            .await
             .unwrap();
-            for setting in [
-                "dns-server = https://",
-                "fallback-dns-server = https://",
-                "dns-direct-system = false",
-                "dns-direct-fallback-proxy = true",
-                "udp-policy-not-supported-behaviour = REJECT",
-            ] {
-                assert!(
-                    output.contains(setting),
-                    "{} missing {}: {}",
-                    name,
-                    setting,
-                    output
-                );
-            }
+            let yaml: serde_yaml::Value = serde_yaml::from_str(&output).unwrap();
+            assert_eq!(yaml["mode"], "rule", "{name}");
+            assert_eq!(yaml["ipv6"], false, "{name}");
+            assert_eq!(yaml["dns"]["enable"], true, "{name}");
+            assert_eq!(
+                yaml["dns"]["nameserver"][0], "https://1.1.1.1/dns-query",
+                "{name}"
+            );
+            assert_eq!(
+                yaml["dns"]["fallback"].as_sequence().unwrap().len(),
+                0,
+                "{name}"
+            );
         }
     }
 }
@@ -1169,8 +1166,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                 &mut ruleset_content,
                 &config.proxy_groups,
                 &mut config.extra,
-            )
-            .await?
+            )?
         }
         SubconverterTarget::Surfboard => {
             info!("Generate target: Surfboard");
@@ -1310,7 +1306,7 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
                     "shadowrocket"
                 }
                 .to_string(),
-                !config.extra.nodelist,
+                false,
             ),
             SubconverterTarget::Surfboard => ("surfboard".to_string(), !config.extra.nodelist), /* Only true for config, not list */
             SubconverterTarget::Mellow => ("mellow".to_string(), !config.extra.nodelist), /* Only true for config, not list */
@@ -1368,7 +1364,6 @@ fn prepend_managed_config_header(config: &SubconverterConfig, content: String) -
     }
     let target_params = match config.target {
         SubconverterTarget::Surge(version) => format!("target=surge&ver={version}"),
-        SubconverterTarget::Shadowrocket => "target=shadowrocket".to_string(),
         SubconverterTarget::Surfboard => "target=surfboard".to_string(),
         _ => return content,
     };

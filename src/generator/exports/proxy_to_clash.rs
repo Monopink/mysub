@@ -1,6 +1,6 @@
 use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_clash_str;
+use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 use crate::generator::yaml::clash::clash_output::ClashProxyOutput;
 use crate::generator::yaml::proxy_group_output::convert_proxy_groups;
 use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyType, RulesetContent};
@@ -146,16 +146,20 @@ pub fn proxy_to_clash(
     }
 
     // Generate rules and return combined output
-    let rules_str = ruleset_to_clash_str(
+    let field = if ext.clash_new_field_name {
+        "rules"
+    } else {
+        "Rule"
+    };
+    yaml_node[field] = serde_yaml::to_value(ruleset_to_yaml(
         &yaml_node,
         ruleset_content_array,
         ext.overwrite_original_rules,
-        ext.clash_new_field_name,
-    );
-
-    let yaml_output = serde_yaml::to_string(&yaml_node).map_err(|err| err.to_string())?;
-
-    Ok(format!("{}{}", yaml_output, rules_str))
+        field,
+        YamlRuleDialect::Clash,
+    ))
+    .map_err(|err| err.to_string())?;
+    serde_yaml::to_string(&yaml_node).map_err(|err| err.to_string())
 }
 
 /// Convert proxies to Clash format with YAML node
@@ -401,7 +405,8 @@ mod tests {
 
     static BEGINNER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let mut args = TemplateArgs::default();
-        args.local_vars.insert("dns_proxy_group".into(), "节点选择".into());
+        args.local_vars
+            .insert("dns_proxy_group".into(), "节点选择".into());
         render_template(include_str!("../../../base/base/clash.yaml"), &args, "").unwrap()
     });
 

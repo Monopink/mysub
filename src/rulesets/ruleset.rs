@@ -401,7 +401,7 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_preserves_input_order_and_does_not_filter_shared_cache() {
-        use crate::generator::ruleconvert::ruleset_to_clash_str;
+        use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 
         let source = "embedded://base/rules/clash/download.list";
         let configs = vec![
@@ -439,11 +439,18 @@ mod tests {
         assert_eq!(groups, ["Filtered", "Inline", "Unfiltered", "Default"]);
         assert!(content[0].has_exclusions);
         assert!(!content[2].has_exclusions);
-        let output = ruleset_to_clash_str(&serde_yaml::Value::Null, &content, true, true);
+        let rules = ruleset_to_yaml(
+            &serde_yaml::Value::Null,
+            &content,
+            true,
+            "rules",
+            YamlRuleDialect::Clash,
+        );
+        let output = rules.join("\n");
         assert!(!output.contains("DOMAIN,download.microsoft.com,Filtered"));
         assert!(output.contains("DOMAIN,download.microsoft.com,Unfiltered"));
         assert!(output.contains("DOMAIN,officecdn.microsoft.com,Filtered"));
-        assert!(output.ends_with("  - MATCH,Default\n"));
+        assert_eq!(rules.last().unwrap(), "MATCH,Default");
 
         let raw = fetch_ruleset(source, &create_test_proxy(), 3600, false)
             .await

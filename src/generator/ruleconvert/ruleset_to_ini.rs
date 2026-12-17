@@ -105,7 +105,6 @@ lazy_static! {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IniDialect {
     Surge(i32),
-    Shadowrocket,
     Surfboard,
     Quantumult,
     QuantumultX,
@@ -367,7 +366,7 @@ pub async fn ruleset_to_ini(
                         .iter()
                         .any(|&rule_type| starts_with(&str_line, rule_type)),
                     _ => {
-                        if dialect.surge_remote_rules() || dialect == IniDialect::Shadowrocket {
+                        if dialect.surge_remote_rules() {
                             SURGE_RULE_TYPES
                                 .iter()
                                 .any(|&rule_type| starts_with(&str_line, rule_type))

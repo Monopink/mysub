@@ -36,6 +36,15 @@ the imported file. Inspect the effective base and client settings instead of
 copying Mihomo's guarantees onto another format. Personal rewrites and MITM do
 not extend DNS interception.
 
+Shadowrocket has its own YAML base with explicit encrypted resolvers. YAML
+configuration and Subscribe imports consume different parts of the same response;
+Subscribe alone does not apply DNS policy. Its importer has not been verified to
+preserve every DNS field or native INI control. Do not infer system-DNS exclusion,
+DNS hijacking, proxy-bound queries, or encrypted-fallback enforcement from the
+YAML keys. Check the effective imported DNS settings and device behavior; the
+Mihomo guard does not run for this Target. Selection and device-test scope are
+recorded in [Client targets](client-targets.md).
+
 Desktop interception can use the [Mihomo TUN overlay](../base/snippets/mihomo-tun.yaml)
 through the client's supported merge mechanism. Keep device-specific overlays
 out of shared subscription defaults. System proxy mode alone does not establish

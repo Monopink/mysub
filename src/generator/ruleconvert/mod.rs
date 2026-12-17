@@ -8,11 +8,11 @@ pub mod convert_ruleset;
 // Keep the ruleset module for now but don't use its RulesetType
 mod ruleset;
 // mod ruleset_to_clash; // @deprecated
-pub mod ruleset_to_clash_str;
 pub mod ruleset_to_ini;
 pub mod ruleset_to_sing_box;
+pub mod ruleset_to_yaml;
 
 pub use convert_ruleset::convert_ruleset;
-pub use ruleset_to_clash_str::ruleset_to_clash_str;
 pub use ruleset_to_ini::ruleset_to_ini;
 pub use ruleset_to_sing_box::ruleset_to_sing_box;
+pub use ruleset_to_yaml::ruleset_to_yaml;

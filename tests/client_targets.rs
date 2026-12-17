@@ -4,7 +4,7 @@ use libsubconverter::Settings;
 
 // Sequential because Settings is process-global. No remote nodes or templates.
 #[tokio::test]
-async fn client_delivery_uses_native_targets_and_template_inheritance() {
+async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
     libsubconverter::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
@@ -25,7 +25,7 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         settings.base_path = directory.path().to_str().unwrap().into();
         settings.clash_base = clash_base.to_str().unwrap().into();
         settings.surge_base = surge_base.to_str().unwrap().into();
-        settings.shadowrocket_base = "embedded://base/base/shadowrocket.conf".into();
+        settings.shadowrocket_base = "embedded://base/base/shadowrocket.yaml".into();
     }
     let external = directory.path().join("external.ini");
     let rules = "[custom]\nenable_rule_generator=true\noverwrite_original_rules=true\n\
@@ -49,28 +49,27 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         config: Some(external.to_str().unwrap().into()),
         ..Default::default()
     };
-    let native = sub_process(None, query.clone()).await.unwrap();
-    assert_eq!(native.status_code, 200, "{}", native.content);
-    for expected in [
-        "[General]",
-        "[Proxy]",
-        "[Proxy Group]",
-        "[Rule]",
-        "dns-direct-system",
-        "fallback-dns-server",
-        "vmess, node.example, 443",
-        "obfs=websocket",
-        "DOMAIN,google.com,Office",
-    ] {
-        assert!(
-            native.content.contains(expected),
-            "{expected}: {}",
-            native.content
-        );
-    }
-    assert!(!native.content.contains("username="));
+    let rocket = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(rocket.status_code, 200, "{}", rocket.content);
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&rocket.content).unwrap();
+    assert_eq!(yaml["mode"], "rule");
+    assert_eq!(yaml["dns"]["nameserver"][0], "https://1.1.1.1/dns-query");
+    assert_eq!(yaml["proxies"][0]["type"], "vmess");
+    assert_eq!(yaml["proxies"][0]["server"], "node.example");
+    assert_eq!(yaml["proxies"][0]["tls"], true);
+    assert_eq!(
+        yaml["proxies"][0]["ws-opts"]["headers"]["Host"],
+        "ws.example"
+    );
+    assert_eq!(yaml["proxies"][0]["ws-opts"]["path"], "/socket");
+    assert_eq!(
+        yaml["proxy-groups"][0]["proxies"][0],
+        yaml["proxies"][0]["name"]
+    );
+    assert_eq!(yaml["rules"][0], "DOMAIN,google.com,Office");
+    assert_eq!(yaml["rules"][1], "MATCH,DIRECT");
 
-    // Auto and fixed Shadowrocket share the full native pipeline. Source-fetch
+    // Auto and fixed Shadowrocket share the full YAML pipeline. Source-fetch
     // headers must not replace the original downloading client's UA.
     query.target = Some("auto".into());
     query.request_user_agent =
@@ -85,8 +84,8 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     let automatic = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(automatic.status_code, 200, "{}", automatic.content);
     assert_eq!(automatic.headers["x-sub-target"], "shadowrocket");
-    assert_eq!(automatic.content_type, "text/plain");
-    assert_eq!(automatic.content, native.content);
+    assert_eq!(automatic.content_type, "application/yaml");
+    assert_eq!(automatic.content, rocket.content);
     assert_eq!(automatic.headers["x-sub-ruleset-total"], "2");
 
     // Selection belongs to the external config. Auto must expose the effective
@@ -109,12 +108,11 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         let home = sub_process(None, selected).await.unwrap();
         assert_eq!(home.status_code, 200, "{}", home.content);
         assert_eq!(home.headers["x-sub-target"], "shadowrocket");
-        assert!(home.content.contains("DOMAIN,google.com,PROXY"));
-        assert!(home.content.contains("FINAL,DIRECT"));
-        assert!(!home.content.contains("Office = select"));
-        assert!(home
-            .content
-            .contains("shadowrocket = vmess, node.example, 443"));
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&home.content).unwrap();
+        assert_eq!(yaml["rules"][0], "DOMAIN,google.com,PROXY");
+        assert_eq!(yaml["rules"][1], "MATCH,DIRECT");
+        assert!(yaml.get("proxy-groups").is_none());
+        assert_eq!(yaml["proxies"][0]["name"], "shadowrocket");
     }
     let mut fixed = query.clone();
     fixed.target = Some("clash".into());
@@ -139,7 +137,8 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     }
     let inherited = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(inherited.status_code, 200, "{}", inherited.content);
-    assert!(inherited.content.contains("Inherited = select,"));
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&inherited.content).unwrap();
+    assert_eq!(yaml["proxy-groups"][0]["name"], "Inherited");
     assert!(inherited.content.contains("DOMAIN,google.com,PROXY"));
     {
         let mut global = Settings::current_mut();
@@ -149,7 +148,7 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     }
     std::fs::write(&external, rules).unwrap();
 
-    // Managed updates must keep the effective native target instead of Surge.
+    // YAML output does not acquire the managed INI header used by Surge.
     {
         let mut global = Settings::current_mut();
         std::sync::Arc::make_mut(&mut *global).managed_config_prefix =
@@ -158,10 +157,7 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     query.expand = Some(true);
     let managed = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(managed.status_code, 200, "{}", managed.content);
-    assert!(managed
-        .content
-        .starts_with("#!MANAGED-CONFIG https://converter.example/sub?target=shadowrocket&url="));
-    assert!(managed.content.ends_with(&native.content));
+    assert_eq!(managed.content, rocket.content);
     for (target, expected) in [
         ("surge", "target=surge&ver=3"),
         ("surfboard", "target=surfboard"),
@@ -190,7 +186,7 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     std::fs::write(
         &external,
         format!(
-            "{rules}\nshadowrocket_rule_base=missing.conf\n\
+            "{rules}\nshadowrocket_rule_base=missing.yaml\n\
         ruleset=Office,http://127.0.0.1:9/must-not-fetch\n"
         ),
     )
@@ -245,7 +241,7 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     query.request_user_agent = Some("Shadowrocket/3378".into());
     std::fs::write(
         &external,
-        format!("{rules}\nshadowrocket_rule_base=missing.conf\n"),
+        format!("{rules}\nshadowrocket_rule_base=missing.yaml\n"),
     )
     .unwrap();
     for target in ["shadowrocket", "auto"] {
@@ -253,14 +249,15 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         let inherited = sub_process(None, query.clone()).await.unwrap();
         assert_eq!(inherited.status_code, 200, "{}", inherited.content);
         assert_eq!(inherited.headers["x-sub-target"], "shadowrocket");
-        assert!(inherited.content.contains("dns-direct-system"));
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&inherited.content).unwrap();
+        assert_eq!(yaml["dns"]["enable"], true);
     }
-    let override_base = directory.path().join("custom-shadowrocket.conf");
+    let override_base = directory.path().join("custom-shadowrocket.yaml");
     std::fs::write(
         &override_base,
-        "[General]\nselection = {{ request.target }}\n\
+        "selection: {{ request.target }}\n\
         {% if request.ver or request.new_name %}unexpected-format-options{% endif %}\n\
-        dns-server = https://9.9.9.9/dns-query\n",
+        dns:\n  enable: true\n  nameserver: [https://9.9.9.9/dns-query]\n",
     )
     .unwrap();
     std::fs::write(
@@ -279,37 +276,39 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         let overridden = sub_process(None, query.clone()).await.unwrap();
         assert_eq!(overridden.status_code, 200, "{}", overridden.content);
         assert_eq!(overridden.headers["x-sub-target"], "shadowrocket");
-        assert!(overridden.content.contains("selection = shadowrocket"));
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&overridden.content).unwrap();
+        assert_eq!(yaml["selection"], "shadowrocket");
         assert!(!overridden.content.contains("unexpected-format-options"));
         assert!(overridden.content.contains("https://9.9.9.9/dns-query"));
-        assert!(!overridden.content.contains("dns-direct-system"));
+        assert!(!overridden.content.contains("https://1.1.1.1/dns-query"));
         assert!(overridden.content.contains("DOMAIN,google.com,Office"));
         assert!(!overridden.content.contains("ignored-query.example"));
     }
-    let mut unsupported = query.clone();
-    unsupported.url = Some(format!(
+    // Modern transports are represented directly in YAML rather than rejected
+    // by the removed INI adapter's limitations.
+    let mut grpc = query.clone();
+    grpc.url = Some(format!(
         "vmess://{}",
         STANDARD.encode(
             serde_json::json!({
-                "v": 2, "ps": "unsupported-grpc", "add": "node.example", "port": 443,
+                "v": 2, "ps": "grpc-node", "add": "node.example", "port": 443,
                 "id": "11111111-1111-1111-1111-111111111111", "aid": 0,
-                "net": "grpc", "tls": "tls",
+                "net": "grpc", "tls": "tls", "path": "grpc-service",
             })
             .to_string()
         )
     ));
-    let rejected = sub_process(None, unsupported).await.unwrap();
-    assert_eq!(rejected.status_code, 500, "{}", rejected.content);
-    assert!(
-        rejected.content.contains("unsupported-grpc"),
-        "{}",
-        rejected.content
+    let grpc = sub_process(None, grpc).await.unwrap();
+    assert_eq!(grpc.status_code, 200, "{}", grpc.content);
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&grpc.content).unwrap();
+    assert_eq!(
+        yaml["proxies"][0]["grpc-opts"]["grpc-service-name"],
+        "grpc-service"
     );
-    assert!(
-        rejected.content.contains("refusing to omit"),
-        "{}",
-        rejected.content
-    );
+    std::fs::write(&override_base, "[General]\ndns-server = system").unwrap();
+    let invalid = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(invalid.status_code, 500);
+    assert!(invalid.content.contains("Shadowrocket"));
     std::fs::write(&override_base, "{% broken-template %}").unwrap();
     for target in ["shadowrocket", "auto"] {
         query.target = Some(target.into());
@@ -324,13 +323,14 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
     let global = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(global.status_code, 200, "{}", global.content);
     assert_eq!(global.headers["x-sub-target"], "shadowrocket");
-    assert!(global.content.contains("dns-direct-system"));
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&global.content).unwrap();
+    assert_eq!(yaml["dns"]["enable"], true);
     {
         let mut global = Settings::current_mut();
         let settings = std::sync::Arc::make_mut(&mut *global);
         settings.clash_base = "embedded://base/missing.yaml".into();
         settings.surge_base = "embedded://base/missing.conf".into();
-        settings.shadowrocket_base = "embedded://base/missing.conf".into();
+        settings.shadowrocket_base = "embedded://base/missing.yaml".into();
     }
     for target in ["shadowrocket", "auto"] {
         query.target = Some(target.into());
@@ -349,6 +349,11 @@ async fn client_delivery_uses_native_targets_and_template_inheritance() {
         assert_eq!(list.status_code, 200, "{target}: {}", list.content);
         assert!(!list.content.contains("[General]"));
         assert!(!list.headers.contains_key("x-sub-ruleset-total"));
+        if matches!(target, "shadowrocket" | "auto") {
+            let yaml: serde_yaml::Value = serde_yaml::from_str(&list.content).unwrap();
+            assert_eq!(yaml.as_mapping().unwrap().len(), 1);
+            assert_eq!(yaml["proxies"][0]["type"], "vmess");
+        }
     }
     // SSSub is simple but still accepts optional JSON base defaults.
     let json_base = directory.path().join("sssub.json");

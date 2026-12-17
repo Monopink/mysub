@@ -13,17 +13,6 @@ pub struct ClashOutputAnyTLS {
     password: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     alpn: Option<Vec<String>>, // Convert HashSet back to Vec for output
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sni: Option<String>,
-    #[serde(rename = "skip-cert-verify", skip_serializing_if = "Option::is_none")]
-    skip_cert_verify: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fingerprint: Option<String>,
-    #[serde(rename = "client-fingerprint", skip_serializing_if = "Option::is_none")]
-    client_fingerprint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    // Assuming false is default, don't serialize if false
-    udp: Option<bool>,
     #[serde(
         rename = "idle-session-check-interval",
         skip_serializing_if = "Option::is_none"
@@ -44,11 +33,6 @@ impl ClashOutputAnyTLS {
             common,
             password: String::new(),
             alpn: None,
-            sni: None,
-            skip_cert_verify: None,
-            fingerprint: None,
-            client_fingerprint: None,
-            udp: None,
             idle_session_check_interval: None,
             idle_session_timeout: None,
             min_idle_session: None,
@@ -72,10 +56,13 @@ impl From<Proxy> for ClashOutputAnyTLS {
                 combined
             {
                 anytls.password = anytls_proxy.password.clone();
-                anytls.sni = anytls_proxy.sni.clone();
-                anytls.skip_cert_verify = anytls_proxy.skip_cert_verify;
-                anytls.fingerprint = anytls_proxy.fingerprint.clone();
-                anytls.client_fingerprint = anytls_proxy.client_fingerprint.clone();
+                anytls.common.sni = anytls_proxy.sni.clone().or(proxy.sni.clone());
+                anytls.common.skip_cert_verify =
+                    anytls_proxy.skip_cert_verify.or(proxy.allow_insecure);
+                anytls.common.fingerprint = anytls_proxy.fingerprint.clone();
+                anytls.common.client_fingerprint = anytls_proxy.client_fingerprint.clone();
+                anytls.common.udp = anytls_proxy.udp.or(proxy.udp);
+                anytls.common.tfo = anytls_proxy.tfo.or(proxy.tcp_fast_open);
                 anytls.idle_session_check_interval = anytls_proxy.idle_session_check_interval;
                 anytls.idle_session_timeout = anytls_proxy.idle_session_timeout;
                 anytls.min_idle_session = anytls_proxy.min_idle_session;

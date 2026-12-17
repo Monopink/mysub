@@ -156,28 +156,16 @@ mod tests {
     }
 
     #[test]
-    fn test_group_generate_empty_result_with_direct() {
+    fn unmatched_patterns_do_not_invent_group_members() {
         let nodes = create_test_nodes();
-        let mut filtered = Vec::new();
         let ext = ExtraSettings::default();
-
-        // 测试没有匹配节点时添加 DIRECT
-        group_generate("!!GROUP=SG", &nodes, &mut filtered, true, &ext);
-
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0], "DIRECT");
-    }
-
-    #[test]
-    fn test_group_generate_empty_result_without_direct() {
-        let nodes = create_test_nodes();
-        let mut filtered = Vec::new();
-        let ext = ExtraSettings::default();
-
-        // 测试没有匹配节点且不添加 DIRECT
-        group_generate("!!GROUP=SG", &nodes, &mut filtered, false, &ext);
-
-        assert_eq!(filtered.len(), 0);
+        // add_direct accepts explicit [] policies; the client exporter owns
+        // empty-group behavior.
+        for add_direct in [false, true] {
+            let mut filtered = Vec::new();
+            group_generate("!!GROUP=SG", &nodes, &mut filtered, add_direct, &ext);
+            assert!(filtered.is_empty());
+        }
     }
 
     #[test]

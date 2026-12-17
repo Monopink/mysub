@@ -1,398 +1,425 @@
-//! Native Shadowrocket full configuration export.
-use super::ini_common::{parse_base, write_proxy_groups};
+//! Shadowrocket YAML supports configuration and node import from the same URL.
+use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
-use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyType, RulesetContent};
-use crate::utils::tribool::TriboolExt;
+use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
+use crate::generator::yaml::clash::clash_output::ClashProxyOutput;
+use crate::generator::yaml::proxy_group_output::convert_proxy_groups;
+use crate::models::proxy_node::combined::CombinedProxy;
+use crate::models::{
+    ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
+};
+use serde_yaml::{Mapping, Value};
+use std::collections::HashMap;
 
-pub async fn proxy_to_shadowrocket(
-    nodes: &mut Vec<Proxy>,
+pub fn proxy_to_shadowrocket(
+    nodes: &[Proxy],
     base_conf: &str,
-    rulesets: &mut Vec<RulesetContent>,
+    rulesets: &[RulesetContent],
     groups: &ProxyGroupConfigs,
-    ext: &mut ExtraSettings,
+    ext: &ExtraSettings,
 ) -> Result<String, String> {
-    let mut ini = parse_base(base_conf, ext.nodelist, "Shadowrocket")?;
-    let mut names = Vec::new();
-    let mut exported = Vec::new();
-    let mut output = String::new();
-    for node in nodes {
+    let mut base = if ext.nodelist || base_conf.trim().is_empty() {
+        Value::Mapping(Mapping::new())
+    } else {
+        serde_yaml::from_str::<Value>(base_conf)
+            .map_err(|error| format!("Cannot parse Shadowrocket YAML base: {error}"))?
+    };
+    if !base.is_mapping() {
+        return Err("Shadowrocket base must be a YAML mapping".into());
+    }
+
+    let mut names = vec!["PROXY".into(), "DIRECT".into(), "REJECT".into()];
+    if !ext.nodelist {
+        names.extend(groups.iter().map(|group| group.name.clone()));
+    }
+    let mut exported = Vec::with_capacity(nodes.len());
+    let mut proxies = Vec::with_capacity(nodes.len());
+    for node in nodes.iter() {
+        validate_node(node)?;
+        let mut saved = node
+            .clone()
+            .apply_default_values(ext.udp, ext.tfo, ext.skip_cert_verify);
         if ext.append_proxy_type {
-            node.remark = format!("[{}] {}", node.proxy_type.to_string(), node.remark);
+            saved.remark = format!("[{}] {}", saved.proxy_type.to_string(), saved.remark);
         }
-        let mut remark = node.remark.clone();
-        process_remark(&mut remark, &names, false);
-        let value = shadowrocket_node(node, ext)?;
-        if ext.nodelist {
-            output.push_str(&format!("{remark} = {value}\n"));
-        } else {
-            ini.set_current("{NONAME}", &format!("{remark} = {value}"))
-                .map_err(|error| format!("Cannot write Shadowrocket node: {error:?}"))?;
-            let mut saved = node.clone();
-            saved.remark = remark.clone();
-            exported.push(saved);
-        }
-        names.push(remark);
+        process_remark(&mut saved.remark, &names, false);
+        names.push(saved.remark.clone());
+        proxies.push(ClashProxyOutput::from(saved.clone()));
+        exported.push(saved);
     }
+    base["proxies"] = serde_yaml::to_value(proxies).map_err(|error| error.to_string())?;
     if ext.nodelist {
-        return Ok(output);
+        return serde_yaml::to_string(&base).map_err(|error| error.to_string());
     }
-    write_proxy_groups(&mut ini, &exported, groups, ext, IniDialect::Shadowrocket);
+
+    let mut original_groups = match base.get("proxy-groups") {
+        None => Vec::new(),
+        Some(Value::Sequence(groups)) => groups.clone(),
+        _ => return Err("Shadowrocket proxy-groups must be a YAML sequence".into()),
+    };
+    let mut members = HashMap::new();
+    for group in groups {
+        if group.group_type == ProxyGroupType::SSID {
+            return Err(format!(
+                "Shadowrocket YAML cannot represent SSID group '{}'",
+                group.name
+            ));
+        }
+        let mut filtered = Vec::new();
+        for pattern in &group.proxies {
+            group_generate(pattern, &exported, &mut filtered, true, ext);
+        }
+        // An unavailable regional group must not silently allow direct traffic.
+        if filtered.is_empty() && group.using_provider.is_empty() {
+            filtered.push("REJECT".into());
+        }
+        members.insert(group.name.clone(), filtered);
+    }
+    for group in convert_proxy_groups(groups, Some(&members)) {
+        let value = serde_yaml::to_value(&group).map_err(|error| error.to_string())?;
+        if let Some(existing) = original_groups
+            .iter_mut()
+            .find(|value| value["name"] == group.name)
+        {
+            *existing = value;
+        } else {
+            original_groups.push(value);
+        }
+    }
+    if !original_groups.is_empty() {
+        base["proxy-groups"] = Value::Sequence(original_groups);
+    }
     if ext.enable_rule_generator {
-        ruleset_to_ini(
-            &mut ini,
+        base["rules"] = serde_yaml::to_value(ruleset_to_yaml(
+            &base,
             rulesets,
-            IniDialect::Shadowrocket,
             ext.overwrite_original_rules,
-            "",
-        )
-        .await;
+            "rules",
+            YamlRuleDialect::Shadowrocket,
+        ))
+        .map_err(|error| error.to_string())?;
     }
-    Ok(ini.to_string())
+    serde_yaml::to_string(&base).map_err(|error| error.to_string())
 }
 
-/// Shadowrocket's native [Proxy] fields differ from Surge's even though both
-/// use INI sections. See LOWERTOP/Shadowrocket lazy.conf's maintained examples.
-fn shadowrocket_node(node: &Proxy, ext: &ExtraSettings) -> Result<String, String> {
-    use crate::models::proxy_node::combined::CombinedProxy;
-    let fail = || {
-        format!("Shadowrocket export cannot represent node '{}' ({}) with its protocol/transport; refusing to omit it",
-        node.remark, node.proxy_type.to_string())
+fn validate_node(node: &Proxy) -> Result<(), String> {
+    let reason = match node.proxy_type {
+        ProxyType::Unknown => Some("unknown protocol"),
+        ProxyType::Vless if !matches!(node.combined_proxy, Some(CombinedProxy::Vless(_))) => {
+            Some("missing VLESS settings")
+        }
+        ProxyType::AnyTls if !matches!(node.combined_proxy, Some(CombinedProxy::AnyTls(_))) => {
+            Some("missing AnyTLS settings")
+        }
+        ProxyType::VMess
+            if !matches!(
+                node.transfer_protocol.as_deref().unwrap_or("tcp"),
+                "" | "tcp" | "ws" | "http" | "h2" | "grpc"
+            ) =>
+        {
+            Some("unsupported VMess transport")
+        }
+        ProxyType::Trojan
+            if !matches!(
+                node.transfer_protocol.as_deref().unwrap_or("tcp"),
+                "" | "tcp" | "ws" | "grpc"
+            ) =>
+        {
+            Some("unsupported Trojan transport")
+        }
+        ProxyType::WireGuard
+            if node
+                .client_id
+                .as_deref()
+                .is_some_and(|value| !value.is_empty()) =>
+        {
+            Some("WireGuard client-id is not represented")
+        }
+        _ => None,
     };
-    // These security/transport options have no verified native mapping yet.
-    if node.ca.as_deref().is_some_and(|value| !value.is_empty())
-        || node
-            .ca_str
-            .as_deref()
-            .is_some_and(|value| !value.is_empty())
-        || node
-            .fingerprint
-            .as_deref()
-            .is_some_and(|value| !value.is_empty())
-        || node
+    let reason = reason.or_else(|| {
+        if node
             .underlying_proxy
             .as_deref()
             .is_some_and(|value| !value.is_empty())
-    {
-        return Err(fail());
+        {
+            Some("underlying-proxy is not represented")
+        } else if !matches!(node.proxy_type, ProxyType::Hysteria | ProxyType::Hysteria2)
+            && [&node.ca, &node.ca_str, &node.fingerprint]
+                .iter()
+                .any(|value| value.as_deref().is_some_and(|value| !value.is_empty()))
+        {
+            Some("certificate options are not represented for this protocol")
+        } else if let Some(CombinedProxy::Vless(vless)) = &node.combined_proxy {
+            (!matches!(
+                vless.network.as_deref().unwrap_or("tcp"),
+                "" | "tcp" | "ws" | "http" | "h2" | "grpc"
+            ))
+            .then_some("unsupported VLESS transport")
+        } else {
+            None
+        }
+    });
+    match reason {
+        Some(reason) => Err(format!(
+            "Shadowrocket YAML cannot represent node '{}' ({}): {reason}; refusing to omit it",
+            node.remark,
+            node.proxy_type.to_string()
+        )),
+        None => Ok(()),
     }
-    let mut insecure = node.allow_insecure.define(ext.skip_cert_verify);
-    let mut udp = node.udp.define(ext.udp);
-    let mut alpn = &node.alpn;
-    let password = node.password.as_deref().unwrap_or("");
-    let mut value = match node.proxy_type {
-        ProxyType::Shadowsocks => {
-            if node.plugin.as_deref().is_some_and(|plugin| {
-                !plugin.is_empty() && !matches!(plugin, "simple-obfs" | "obfs-local")
-            }) {
-                return Err(fail());
-            }
-            let mut output = format!(
-                "ss, {}, {}, password={}, method={}",
-                node.hostname,
-                node.port,
-                password,
-                node.encrypt_method.as_deref().unwrap_or("")
-            );
-            if let Some(options) = &node.plugin_option {
-                output.push_str(&format!(", {}", options.replace(';', ", ")));
-            }
-            output
-        }
-        ProxyType::VMess => {
-            if !matches!(
-                node.transfer_protocol.as_deref().unwrap_or("tcp"),
-                "" | "tcp" | "ws"
-            ) {
-                return Err(fail());
-            }
-            let mut output = format!(
-                "vmess, {}, {}, password={}, alterId={}, method=auto, tls={}",
-                node.hostname,
-                node.port,
-                node.user_id.as_deref().unwrap_or(""),
-                node.alter_id,
-                node.tls_secure
-            );
-            if node.transfer_protocol.as_deref() == Some("ws") {
-                output.push_str(&format!(
-                    ", obfs=websocket, obfs-uri={}",
-                    node.path.as_deref().unwrap_or("/")
-                ));
-                if let Some(host) = &node.host {
-                    output.push_str(&format!(", obfs-host={host}"));
-                }
-            }
-            output
-        }
-        ProxyType::Vless => {
-            let Some(CombinedProxy::Vless(vless)) = &node.combined_proxy else {
-                return Err(fail());
-            };
-            // Reality and other transports require additional client-specific
-            // fields; reject them until their mapping is verified.
-            if vless.reality_public_key.is_some()
-                || !matches!(vless.network.as_deref().unwrap_or("tcp"), "" | "tcp" | "ws")
-                || vless.flow.as_deref().is_some_and(|flow| !flow.is_empty())
-                || vless.fingerprint.is_some()
-                || vless.client_fingerprint.is_some()
-                || vless.packet_addr == Some(true)
-                || vless.xudp == Some(true)
-                || vless.packet_encoding.is_some()
-                || vless.ws_headers.as_ref().is_some_and(|headers| {
-                    headers
-                        .keys()
-                        .any(|name| !name.eq_ignore_ascii_case("host"))
-                })
-            {
-                return Err(fail());
-            }
-            insecure = vless.skip_cert_verify.define(ext.skip_cert_verify);
-            udp = Some(vless.udp);
-            alpn = &vless.alpn;
-            let mut output = format!(
-                "vless, {}, {}, password={}, tls={}",
-                node.hostname, node.port, vless.uuid, vless.tls
-            );
-            if let Some(peer) = &vless.servername {
-                output.push_str(&format!(", peer={peer}"));
-            }
-            if vless.network.as_deref() == Some("ws") {
-                output.push_str(&format!(
-                    ", obfs=websocket, obfs-uri={}",
-                    vless.ws_path.as_deref().unwrap_or("/")
-                ));
-                if let Some(host) = vless.ws_headers.as_ref().and_then(|headers| {
-                    headers
-                        .iter()
-                        .find(|(name, _)| name.eq_ignore_ascii_case("host"))
-                        .map(|(_, value)| value)
-                }) {
-                    output.push_str(&format!(", obfs-host={host}"));
-                }
-            }
-            output
-        }
-        ProxyType::Trojan => {
-            if !matches!(
-                node.transfer_protocol.as_deref().unwrap_or("tcp"),
-                "" | "tcp"
-            ) {
-                return Err(fail());
-            }
-            format!(
-                "trojan, {}, {}, password={}",
-                node.hostname, node.port, password
-            )
-        }
-        ProxyType::Hysteria2 => {
-            if node.ports.is_some()
-                || node.hop_interval > 0
-                || node
-                    .obfs
-                    .as_deref()
-                    .is_some_and(|kind| kind != "salamander" && !kind.is_empty())
-            {
-                return Err(fail());
-            }
-            let auth = if password.is_empty() {
-                node.auth.as_deref().unwrap_or("")
-            } else {
-                password
-            };
-            let mut output = format!("hysteria2, {}, {}, auth={auth}", node.hostname, node.port);
-            if let Some(obfs) = &node.obfs_param {
-                output.push_str(&format!(", obfsParam={obfs}"));
-            }
-            output
-        }
-        ProxyType::HTTP | ProxyType::HTTPS | ProxyType::Socks5 => {
-            let kind = match node.proxy_type {
-                ProxyType::HTTPS => "https",
-                ProxyType::Socks5 => "socks5",
-                _ => "http",
-            };
-            format!(
-                "{kind}, {}, {}, {}, {}",
-                node.hostname,
-                node.port,
-                node.username.as_deref().unwrap_or(""),
-                password
-            )
-        }
-        ProxyType::Snell => {
-            let mut output = format!(
-                "snell, {}, {}, password={password}",
-                node.hostname, node.port
-            );
-            if node.snell_version > 0 {
-                output.push_str(&format!(", version={}", node.snell_version));
-            }
-            if let Some(obfs) = &node.obfs {
-                output.push_str(&format!(", obfs={obfs}"));
-            }
-            if let Some(host) = &node.host {
-                output.push_str(&format!(", obfs-host={host}"));
-            }
-            output
-        }
-        ProxyType::WireGuard => {
-            if node.pre_shared_key.is_some()
-                || node.self_ipv6.is_some()
-                || node.client_id.is_some()
-                || !node.dns_servers.is_empty()
-                || node.allowed_ips != "0.0.0.0/0, ::/0"
-            {
-                return Err(fail());
-            }
-            let mut output = format!(
-                "wireguard, {}, {}, privateKey={}, publicKey={}, ip={}",
-                node.hostname,
-                node.port,
-                node.private_key.as_deref().ok_or_else(fail)?,
-                node.public_key.as_deref().ok_or_else(fail)?,
-                node.self_ip.as_deref().ok_or_else(fail)?
-            );
-            if node.mtu > 0 {
-                output.push_str(&format!(", mtu={}", node.mtu));
-            }
-            if node.keep_alive > 0 {
-                output.push_str(&format!(", keepalive={}", node.keep_alive));
-            }
-            output
-        }
-        _ => return Err(fail()),
-    };
-    if let Some(peer) = node
-        .sni
-        .as_deref()
-        .or(node.server_name.as_deref())
-        .or(node.host.as_deref())
-    {
-        if !peer.is_empty() {
-            value.push_str(&format!(", peer={peer}"));
-        }
-    }
-    if let Some(insecure) = insecure {
-        value.push_str(&format!(", allowInsecure={}", u8::from(insecure)));
-    }
-    if let Some(udp) = udp {
-        value.push_str(&format!(", udp={}", u8::from(udp)));
-    }
-    if !alpn.is_empty() {
-        let mut alpn: Vec<&str> = alpn.iter().map(String::as_str).collect();
-        alpn.sort_unstable();
-        value.push_str(&format!(", alpn={}", alpn.join("|")));
-    }
-    if let Some(tfo) = node.tcp_fast_open.define(ext.tfo) {
-        value.push_str(&format!(", tfo={}", u8::from(tfo)));
-    }
-    Ok(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::proxy_node::{combined::CombinedProxy, vless::VlessProxy};
+    use crate::models::proxy_node::anytls::AnyTlsProxy;
+    use crate::models::proxy_node::vless::VlessProxy;
+    use crate::models::ProxyGroupConfig;
 
-    #[tokio::test]
-    async fn intentional_fragments_and_node_lists_work_without_a_base() {
-        let node = Proxy {
+    fn node() -> Proxy {
+        Proxy {
             proxy_type: ProxyType::Shadowsocks,
-            remark: "test".into(),
+            remark: "node".into(),
             hostname: "node.example".into(),
             port: 443,
             encrypt_method: Some("aes-128-gcm".into()),
             password: Some("test-password".into()),
             ..Default::default()
-        };
-        let mut rule = RulesetContent::new("", "DIRECT");
-        rule.set_rule_content("[]FINAL");
-        let mut extra = ExtraSettings {
+        }
+    }
+
+    fn export(
+        nodes: Vec<Proxy>,
+        base: &str,
+        groups: ProxyGroupConfigs,
+        ext: ExtraSettings,
+    ) -> Value {
+        let mut rule = RulesetContent::new("", "PROXY");
+        rule.set_rule_content("[]DOMAIN,google.com");
+        let mut final_rule = RulesetContent::new("", "DIRECT");
+        final_rule.set_rule_content("[]FINAL");
+        let output =
+            proxy_to_shadowrocket(&nodes, base, &[rule, final_rule], &groups, &ext).unwrap();
+        serde_yaml::from_str(&output).unwrap()
+    }
+
+    fn settings() -> ExtraSettings {
+        ExtraSettings {
             enable_rule_generator: true,
             overwrite_original_rules: true,
+            // Clash-only options must not alter Shadowrocket YAML.
+            clash_new_field_name: false,
+            clash_script: true,
             ..Default::default()
-        };
-        let output = proxy_to_shadowrocket(
-            &mut vec![node.clone()],
-            "",
-            &mut vec![rule],
-            &Vec::new(),
-            &mut extra,
-        )
-        .await
-        .unwrap();
-        assert!(
-            output.contains("[Proxy]") && output.contains("FINAL,DIRECT"),
-            "{output}"
+        }
+    }
+
+    #[test]
+    fn home_selection_is_explicit_and_node_list_skips_the_base_and_rules() {
+        let output = export(vec![node()], "mode: rule\n", vec![], settings());
+        assert_eq!(output["proxies"][0]["type"], "ss");
+        assert_eq!(output["rules"][0], "DOMAIN,google.com,PROXY");
+        assert_eq!(output["rules"][1], "MATCH,DIRECT");
+        assert!(output.get("proxy-groups").is_none());
+        let output = export(
+            vec![node()],
+            "[invalid INI base]",
+            vec![],
+            ExtraSettings {
+                nodelist: true,
+                ..settings()
+            },
         );
-        assert!(!output.contains("[General]"));
-        extra.nodelist = true;
-        let list = proxy_to_shadowrocket(
-            &mut vec![node],
+        assert_eq!(output.as_mapping().unwrap().len(), 1);
+        assert_eq!(output["proxies"][0]["name"], "node");
+    }
+
+    #[test]
+    fn groups_use_exported_names_and_empty_groups_reject() {
+        let mut group = ProxyGroupConfig::new("Office".into(), ProxyGroupType::Select);
+        group.proxies = vec![".*".into()];
+        let mut empty = ProxyGroupConfig::new("Empty".into(), ProxyGroupType::URLTest);
+        empty.proxies = vec!["missing".into()];
+        let output = export(
+            vec![node(), node()],
             "",
-            &mut Vec::new(),
-            &Vec::new(),
-            &mut extra,
-        )
-        .await
-        .unwrap();
-        assert!(list.contains("test = ss, node.example"));
-        assert!(!list.contains("[Proxy]"));
+            vec![group, empty],
+            ExtraSettings {
+                append_proxy_type: true,
+                ..settings()
+            },
+        );
+        assert_eq!(output["proxies"][0]["name"], "[SS] node");
+        assert_eq!(output["proxies"][1]["name"], "[SS] node 2");
+        assert_eq!(output["proxy-groups"][0]["proxies"][0], "[SS] node");
+        assert_eq!(output["proxy-groups"][0]["proxies"][1], "[SS] node 2");
+        assert_eq!(output["proxy-groups"][1]["proxies"][0], "REJECT");
     }
 
     #[test]
-    fn native_vless_preserves_tls_settings_and_rejects_unmapped_security() {
-        let vless = VlessProxy {
-            uuid: "11111111-1111-1111-1111-111111111111".into(),
-            tls: true,
-            skip_cert_verify: Some(true),
-            servername: Some("tls.example".into()),
-            alpn: ["h2".into()].into_iter().collect(),
-            ..Default::default()
+    fn base_groups_and_rules_are_merged_once_and_yaml_scalars_are_escaped() {
+        let output = export(vec![node()], "proxy-groups:\n  - name: Custom\n    type: select\n    proxies: [DIRECT]\nrules:\n  - 'DOMAIN,base.example,DIRECT'\n", vec![], ExtraSettings {
+            overwrite_original_rules: false, ..settings()
+        });
+        assert_eq!(output["proxy-groups"][0]["name"], "Custom");
+        assert_eq!(output["rules"].as_sequence().unwrap().len(), 3);
+        assert_eq!(output["rules"][0], "DOMAIN,base.example,DIRECT");
+        let unusual = Proxy {
+            remark: "a: b # quoted".into(),
+            ..node()
         };
-        let mut node = Proxy {
+        let output = export(vec![unusual], "", vec![], settings());
+        assert_eq!(output["proxies"][0]["name"], "a: b # quoted");
+    }
+
+    #[test]
+    fn yaml_preserves_tls_transports_auth_and_snell_versions() {
+        let vmess = Proxy {
+            proxy_type: ProxyType::VMess,
+            user_id: Some("test-uuid".into()),
+            tls_secure: true,
+            server_name: Some("tls.example".into()),
+            transfer_protocol: Some("grpc".into()),
+            path: Some("grpc-service".into()),
+            ..node()
+        };
+        let vless = Proxy {
             proxy_type: ProxyType::Vless,
-            combined_proxy: Some(CombinedProxy::Vless(vless.clone())),
-            hostname: "node.example".into(),
-            port: 443,
-            ..Default::default()
+            combined_proxy: Some(CombinedProxy::Vless(VlessProxy {
+                uuid: "test-uuid".into(),
+                tls: true,
+                skip_cert_verify: Some(false),
+                servername: Some("tls.example".into()),
+                network: Some("grpc".into()),
+                grpc_service_name: Some("vless-service".into()),
+                flow: Some("xtls-rprx-vision".into()),
+                reality_public_key: Some("public-key".into()),
+                // Empty short IDs are valid; retain Reality even without one.
+                ..Default::default()
+            })),
+            ..node()
         };
-        let output = shadowrocket_node(&node, &ExtraSettings::default()).unwrap();
-        for expected in ["tls=true", "peer=tls.example", "allowInsecure=1", "alpn=h2"] {
-            assert!(output.contains(expected), "{output}");
-        }
-        node.combined_proxy = Some(CombinedProxy::Vless(VlessProxy {
-            reality_public_key: Some("unsupported-reality-key".into()),
-            ..vless
-        }));
-        assert!(shadowrocket_node(&node, &ExtraSettings::default())
-            .unwrap_err()
-            .contains("refusing to omit"));
+        let hy2 = Proxy {
+            proxy_type: ProxyType::Hysteria2,
+            obfs: Some("salamander".into()),
+            obfs_param: Some("obfs-password".into()),
+            ports: Some("443,8443".into()),
+            hop_interval: 30,
+            ..node()
+        };
+        let snell = Proxy {
+            proxy_type: ProxyType::Snell,
+            snell_version: 4,
+            obfs: Some("http".into()),
+            host: Some("obfs.example".into()),
+            ..node()
+        };
+        let https = Proxy {
+            proxy_type: ProxyType::HTTPS,
+            ..node()
+        };
+        let output = export(
+            vec![vmess, vless, hy2, snell, https],
+            "",
+            vec![],
+            settings(),
+        );
+        let nodes = &output["proxies"];
+        assert_eq!(nodes[0]["tls"], true);
+        assert_eq!(nodes[0]["sni"], "tls.example");
+        assert_eq!(nodes[0]["grpc-opts"]["grpc-service-name"], "grpc-service");
+        assert_eq!(nodes[1]["tls"], true);
+        assert_eq!(nodes[1]["skip-cert-verify"], false);
+        assert_eq!(nodes[1]["flow"], "xtls-rprx-vision");
+        assert_eq!(nodes[1]["reality-opts"]["public-key"], "public-key");
+        assert_eq!(nodes[1]["grpc-opts"]["grpc-service-name"], "vless-service");
+        assert_eq!(nodes[2]["password"], "test-password");
+        assert_eq!(nodes[2]["obfs-password"], "obfs-password");
+        assert_eq!(nodes[2]["ports"], "443,8443");
+        assert_eq!(nodes[2]["hop-interval"], 30);
+        assert_eq!(nodes[3]["version"], 4);
+        assert_eq!(nodes[3]["psk"], "test-password");
+        assert_eq!(nodes[3]["obfs-opts"]["mode"], "http");
+        assert_eq!(nodes[3]["obfs-opts"]["host"], "obfs.example");
+        assert_eq!(nodes[4]["type"], "http");
+        assert_eq!(nodes[4]["tls"], true);
     }
 
     #[test]
-    fn native_hysteria_preserves_auth_and_obfuscation_but_rejects_port_hopping() {
-        let mut node = Proxy {
-            proxy_type: ProxyType::Hysteria2,
-            hostname: "node.example".into(),
-            port: 443,
-            password: Some("test-auth".into()),
-            obfs: Some("salamander".into()),
-            obfs_param: Some("test-obfs".into()),
-            sni: Some("tls.example".into()),
-            ..Default::default()
-        };
-        let output = shadowrocket_node(&node, &ExtraSettings::default()).unwrap();
-        for expected in [
-            "hysteria2, node.example",
-            "auth=test-auth",
-            "obfsParam=test-obfs",
-            "peer=tls.example",
-        ] {
-            assert!(output.contains(expected), "{output}");
+    fn invalid_bases_and_unrepresentable_nodes_fail_with_identity() {
+        for base in ["[General]\ndns-server = system", "[]", "null"] {
+            assert!(
+                proxy_to_shadowrocket(&mut vec![node()], base, &[], &vec![], &settings()).is_err()
+            );
         }
-        node.ports = Some("443,8443".into());
-        assert!(shadowrocket_node(&node, &ExtraSettings::default()).is_err());
+        for kind in [ProxyType::Unknown, ProxyType::Vless, ProxyType::AnyTls] {
+            let error = proxy_to_shadowrocket(
+                &mut vec![Proxy {
+                    proxy_type: kind,
+                    ..node()
+                }],
+                "",
+                &[],
+                &vec![],
+                &settings(),
+            )
+            .unwrap_err();
+            assert!(error.contains("node"), "{error}");
+            assert!(error.contains("refusing to omit"), "{error}");
+        }
+        for unsupported in [
+            Proxy {
+                proxy_type: ProxyType::VMess,
+                transfer_protocol: Some("quic".into()),
+                ..node()
+            },
+            Proxy {
+                underlying_proxy: Some("Chained".into()),
+                ..node()
+            },
+            Proxy {
+                ca_str: Some("custom-ca".into()),
+                ..node()
+            },
+        ] {
+            let error =
+                proxy_to_shadowrocket(&[unsupported], "", &[], &vec![], &settings()).unwrap_err();
+            assert!(error.contains("node"), "{error}");
+            assert!(error.contains("refusing to omit"), "{error}");
+        }
+    }
+
+    #[test]
+    fn anytls_emits_one_value_per_common_option_with_node_settings_taking_precedence() {
+        let output = export(
+            vec![Proxy {
+                proxy_type: ProxyType::AnyTls,
+                combined_proxy: Some(CombinedProxy::AnyTls(AnyTlsProxy {
+                    password: "anytls-auth".into(),
+                    sni: Some("tls.example".into()),
+                    skip_cert_verify: Some(false),
+                    udp: Some(false),
+                    tfo: Some(false),
+                    ..Default::default()
+                })),
+                ..node()
+            }],
+            "",
+            vec![],
+            ExtraSettings {
+                skip_cert_verify: Some(true),
+                udp: Some(true),
+                tfo: Some(true),
+                ..settings()
+            },
+        );
+        let proxy = &output["proxies"][0];
+        assert_eq!(proxy["type"], "anytls");
+        assert_eq!(proxy["password"], "anytls-auth");
+        assert_eq!(proxy["sni"], "tls.example");
+        assert_eq!(proxy["skip-cert-verify"], false);
+        assert_eq!(proxy["udp"], false);
+        assert_eq!(proxy["tfo"], false);
     }
 }

@@ -7,6 +7,8 @@ import ts from "typescript";
 const require = createRequire(import.meta.url);
 const SHADOWROCKET_UA =
   "Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8";
+const SHADOWROCKET_CONFIG =
+  "mode: rule\nproxies:\n  - {name: test, type: ss, server: node.example, port: 443}\nrules:\n  - MATCH,PROXY\n";
 
 // Execute the production request handler and KV repository with local service/KV
 // bindings, including the cache and error paths. No network or Cloudflare account.
@@ -210,7 +212,7 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
     const url = new URL(input);
     calls.push({ target: url.searchParams.get("target"), version: url.searchParams.get("ver"),
       sourceUa: new Headers(init.headers).get("x-source-user-agent") });
-    return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : "[General]");
+    return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : SHADOWROCKET_CONFIG);
   }});
   assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
   const rocket = await app.request(SHADOWROCKET_UA);
@@ -218,7 +220,7 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
   assert.equal(rocket.headers.get("vary"), "User-Agent");
   assert.match(rocket.headers.get("cache-control"), /no-store/);
   assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
-  assert.equal(await rocket.text(), "[General]");
+  assert.equal(await rocket.text(), SHADOWROCKET_CONFIG);
   assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
   assert.deepEqual(calls, [
     { target: "clash", version: null, sourceUa: "clash.meta" },
@@ -234,12 +236,12 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
   assert.ok(logs.every((log) => log.configName === "Office config"));
 });
 
-test("explicit native Shadowrocket serves the fixed format regardless of UA", async () => {
+test("explicit Shadowrocket serves YAML regardless of UA", async () => {
   const resolved = createResolved();
   resolved.profile.target = "shadowrocket";
   const app = setup({ resolved, convert: async (input) => {
     assert.equal(new URL(input).searchParams.get("target"), "shadowrocket");
-    return new Response("[General]");
+    return new Response(SHADOWROCKET_CONFIG);
   }});
   assert.equal((await app.request("Mozilla/5.0")).status, 200);
   const [log] = await app.logs();
@@ -304,8 +306,8 @@ test("conversion errors retain the attempted target without changing formats", a
   assert.ok(!app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
 });
 
-test("native Shadowrocket does not reuse alias-only or mixed caches", async () => {
-  const config = "[General]\n[Proxy]\n[Proxy Group]\n[Rule]\n";
+test("Shadowrocket does not reuse alias-only or mixed caches", async () => {
+  const config = SHADOWROCKET_CONFIG;
   const app = setup({ convert: async () => new Response(config) });
   for (const cacheKey of ["cache:sub:phone", keys.KV_KEYS.subCache("phone", "mixed")]) {
     app.stored.set(cacheKey, JSON.stringify({
@@ -320,6 +322,29 @@ test("native Shadowrocket does not reuse alias-only or mixed caches", async () =
   const [log] = await app.logs();
   assert.equal(log.target, "shadowrocket");
   assert.equal(log.resultBytes, new TextEncoder().encode(config).length);
+});
+
+test("fixed and Auto Shadowrocket invalidate cached INI after the output contract changes", async () => {
+  for (const target of ["auto", "shadowrocket"]) {
+    const resolved = createResolved();
+    resolved.profile.target = target;
+    const app = setup({ resolved, convert: async () => new Response(SHADOWROCKET_CONFIG) });
+    await app.request(SHADOWROCKET_UA);
+    const key = keys.KV_KEYS.subCache("phone", "shadowrocket");
+    const cache = JSON.parse(app.stored.get(key));
+    // Reconstruct the previous signature, with all persisted inputs unchanged.
+    cache.signature = cache.signature.split("\n")
+      .filter((line) => !line.startsWith("conversionRevision=")).join("\n");
+    cache.body = "[General]\n[Proxy]\n[Rule]\n";
+    app.stored.set(key, JSON.stringify(cache));
+    const refreshed = await app.request(SHADOWROCKET_UA);
+    assert.equal(refreshed.headers.get("x-sub-cache"), "miss");
+    assert.equal(await refreshed.text(), SHADOWROCKET_CONFIG);
+    assert.equal(app.conversions, 2);
+    assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
+    const logs = await app.logs();
+    assert.ok(logs.every((log) => log.target === "shadowrocket" && log.requestedTarget === target));
+  }
 });
 
 test("Config changes invalidate a previously cached representation", async () => {

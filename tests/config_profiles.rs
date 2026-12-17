@@ -51,9 +51,7 @@ async fn export(
             proxy_to_clash(&mut nodes, &base, &mut content, groups, false, &mut extra).unwrap()
         }
         SubconverterTarget::Shadowrocket => {
-            proxy_to_shadowrocket(&mut nodes, &base, &mut content, groups, &mut extra)
-                .await
-                .unwrap()
+            proxy_to_shadowrocket(&mut nodes, &base, &mut content, groups, &mut extra).unwrap()
         }
         SubconverterTarget::Surge(version) => proxy_to_surge(
             &mut nodes,
@@ -163,7 +161,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             assert!(!output.contains("{{"), "{output}");
             let rules: Vec<String>;
             let group_names: Vec<String>;
-            if target.is_clash() {
+            if target.is_clash() || target == SubconverterTarget::Shadowrocket {
                 let yaml: Value = serde_yaml::from_str(&output).unwrap();
                 rules = yaml["rules"]
                     .as_sequence()
@@ -171,25 +169,35 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     .iter()
                     .map(|rule| rule.as_str().unwrap().to_string())
                     .collect();
-                let groups = yaml["proxy-groups"].as_sequence().unwrap();
+                let empty_groups = Vec::new();
+                let groups = yaml["proxy-groups"].as_sequence().unwrap_or(&empty_groups);
                 group_names = groups
                     .iter()
                     .map(|group| group["name"].as_str().unwrap().to_string())
                     .collect();
                 assert_eq!(yaml["proxies"][0]["name"], node().remark);
-                assert_eq!(yaml["dns"]["respect-rules"], true);
-                assert_eq!(yaml["allow-lan"], name == "main");
-                assert_eq!(yaml.get("external-controller").is_some(), name == "main");
+                assert_eq!(group_names.len(), profile.custom_proxy_groups.len());
                 assert!(yaml.get("x-subconverter").is_none());
-                let dns_group = if matches!(name, "beginner" | "office") {
-                    "节点选择"
+                if target == SubconverterTarget::Shadowrocket {
+                    assert_eq!(yaml["dns"]["enable"], true);
+                    assert_eq!(yaml["dns"]["nameserver"][0], "https://1.1.1.1/dns-query");
+                    assert_eq!(yaml["dns"]["fallback"].as_sequence().unwrap().len(), 0);
+                    assert_eq!(yaml["ipv6"], false);
+                    assert_eq!(groups.is_empty(), home_selection);
                 } else {
-                    "🌐 墙外"
-                };
-                assert_eq!(
-                    yaml["dns"]["nameserver"][0],
-                    format!("https://1.1.1.1/dns-query#{dns_group}")
-                );
+                    assert_eq!(yaml["dns"]["respect-rules"], true);
+                    assert_eq!(yaml["allow-lan"], name == "main");
+                    assert_eq!(yaml.get("external-controller").is_some(), name == "main");
+                    let dns_group = if matches!(name, "beginner" | "office") {
+                        "节点选择"
+                    } else {
+                        "🌐 墙外"
+                    };
+                    assert_eq!(
+                        yaml["dns"]["nameserver"][0],
+                        format!("https://1.1.1.1/dns-query#{dns_group}")
+                    );
+                }
                 if name == "apple-tv" {
                     for group in groups {
                         match group["type"].as_str().unwrap() {

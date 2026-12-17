@@ -1,5 +1,5 @@
 //! Shared client recognition and target selection.
-//! Native Shadowrocket uses its own output; other mappings follow a0d4eab.
+//! Shadowrocket uses its own YAML output; other mappings follow a0d4eab.
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn shadowrocket_auto_selects_its_native_format() {
+    fn shadowrocket_auto_selects_its_dedicated_format() {
         for (ua, version) in [
             ("Shadowrocket/2.2.80", "2.2.80"),
             (

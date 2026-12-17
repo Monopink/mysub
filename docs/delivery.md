@@ -15,6 +15,9 @@ Cache identity must distinguish alias, effective format, and every input that
 can alter conversion results. Version and field-style decisions matter even
 when the format name is unchanged. Config/source revisions, conversion options,
 and the source-fetch UA also affect whether cached output is reusable.
+The signature includes a conversion revision. Advance it when output semantics
+change under unchanged Targets and stored inputs, so incompatible cached
+representations require conversion instead of being served as fresh or stale.
 
 Fresh responses can be reused; stale responses can be served within policy while
 refreshing in the background. A failed refresh must not replace usable content

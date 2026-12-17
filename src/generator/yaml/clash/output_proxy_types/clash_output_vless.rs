@@ -164,6 +164,8 @@ impl From<Proxy> for VLessProxy {
                 vless.uuid = vless_proxy.uuid.clone();
                 vless.flow = vless_proxy.flow.clone();
                 vless.tls = Some(vless_proxy.tls);
+                vless.common.skip_cert_verify =
+                    vless_proxy.skip_cert_verify.or(proxy.allow_insecure);
                 vless.network = vless_proxy.network.clone();
                 vless.packet_addr = vless_proxy.packet_addr;
                 // vless should force udp to true
@@ -179,13 +181,10 @@ impl From<Proxy> for VLessProxy {
                 }
 
                 // 处理 Reality 配置
-                if let (Some(public_key), Some(short_id)) = (
-                    &vless_proxy.reality_public_key,
-                    &vless_proxy.reality_short_id,
-                ) {
+                if let Some(public_key) = &vless_proxy.reality_public_key {
                     vless.reality_opts = Some(RealityOptions {
                         public_key: public_key.clone(),
-                        short_id: short_id.clone(),
+                        short_id: vless_proxy.reality_short_id.clone().unwrap_or_default(),
                     });
                 }
 

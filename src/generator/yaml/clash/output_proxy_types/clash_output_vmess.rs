@@ -20,6 +20,8 @@ pub struct VmessProxy {
     #[serde(skip_serializing_if = "is_empty_option_string")]
     pub network: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpn: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ws_opts: Option<VmessWsOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_opts: Option<VmessHttpOptions>,
@@ -59,7 +61,10 @@ pub struct VmessH2Options {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct VmessGrpcOptions {
-    #[serde(skip_serializing_if = "is_empty_option_string")]
+    #[serde(
+        rename = "grpc-service-name",
+        skip_serializing_if = "is_empty_option_string"
+    )]
     pub service_name: Option<String>,
 }
 
@@ -72,6 +77,7 @@ impl VmessProxy {
             alter_id: 0,
             cipher: None,
             network: None,
+            alpn: None,
             ws_opts: None,
             http_opts: None,
             h2_opts: None,
@@ -87,7 +93,8 @@ impl From<Proxy> for VmessProxy {
                 .udp(proxy.udp)
                 .tfo(proxy.tcp_fast_open)
                 .skip_cert_verify(proxy.allow_insecure)
-                .sni(proxy.sni.clone())
+                .tls(Some(proxy.tls_secure))
+                .sni(proxy.sni.clone().or(proxy.server_name.clone()))
                 .build();
 
         let mut vmess = VmessProxy::new(common);
@@ -96,6 +103,11 @@ impl From<Proxy> for VmessProxy {
         vmess.alter_id = proxy.alter_id as u32;
         vmess.cipher = proxy.encrypt_method.clone();
         vmess.network = proxy.transfer_protocol.clone();
+        if !proxy.alpn.is_empty() {
+            let mut alpn: Vec<_> = proxy.alpn.iter().cloned().collect();
+            alpn.sort();
+            vmess.alpn = Some(alpn);
+        }
 
         if let Some(network) = &proxy.transfer_protocol {
             match network.as_str() {
