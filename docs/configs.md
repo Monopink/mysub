@@ -53,10 +53,13 @@ tracks device-side resource updates.
 
 ## Resources and deployment
 
-Rule sources are grouped by format under `base/rules/clash`, `common`, and
-`quanx`. Prefix a source with its format, such as `quanx:`, when the converter
-reads a non-default syntax. Keep client-specific rules separate when their
-coverage or policy differs.
+Reusable rules use policy-free Surge-style lines under `base/rules/common`.
+Scenario configs assign policies and order. The configured Quantumult X
+resource parser can consume these shared domain rules with a resource policy
+parameter. Keep a format-specific source under `base/rules/clash` or
+`base/rules/quanx` when its rules need client-specific syntax or matching
+behavior. Prefix a source with its format, such as `quanx:`, when the converter
+reads a non-default syntax.
 
 Workers load repository assets through `embedded://base/...`; filesystem paths
 are for native deployments within the configured resource scope. The

@@ -261,6 +261,17 @@ fn assert_native_quanx(output: &str, personal: bool) {
     }
     let filters = section(output, "filter_remote");
     assert!(!filters.is_empty());
+    let zalo = filters
+        .iter()
+        .find(|line| line.contains("tag=Zalo,"))
+        .unwrap_or_else(|| panic!("missing Zalo resource"));
+    assert!(
+        zalo.contains("/rule/Clash/Zalo/Zalo.list#policy=Zalo"),
+        "{zalo}"
+    );
+    assert!(zalo.contains("opt-parser=true"));
+    assert_eq!(zalo.ends_with("enabled=true"), !personal);
+    assert!(!filters.iter().any(|line| line.contains("tw_website.list")));
     // Check repository-owned domain resources offline. External resources and
     // client-specific local/remote priority still need device verification.
     let mut project_rules = Vec::new();
@@ -282,23 +293,51 @@ fn assert_native_quanx(output: &str, personal: bool) {
         if let Some(path) =
             line.strip_prefix("https://raw.githubusercontent.com/Monopink/my-sub/main/")
         {
-            let content = std::fs::read_to_string(path.split(',').next().unwrap()).unwrap();
+            let source_url = path.split_once(", tag=").unwrap().0;
+            let source_path = source_url
+                .split('#')
+                .next()
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap();
+            let content = std::fs::read_to_string(source_path).unwrap();
+            let resource_policy = source_url.split_once("#policy=").map(|(_, policy)| policy);
             for rule in content
                 .lines()
                 .map(str::trim)
                 .filter(|rule| !rule.is_empty() && !rule.starts_with('#'))
             {
                 let fields: Vec<_> = rule.split(',').map(str::trim).collect();
-                assert_eq!(fields.len(), 3, "malformed native rule: {rule}");
-                assert!(matches!(fields[0], "host" | "host-suffix" | "host-keyword"));
-                assert!(matches!(fields[2], "proxy" | "direct" | "reject"));
                 if line.ends_with("enabled=true") {
-                    project_rules.push(format!(
-                        "{}, {}, {}",
-                        fields[0],
-                        fields[1],
-                        forced.unwrap_or(fields[2])
-                    ));
+                    match fields.as_slice() {
+                        [kind @ ("DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD"), pattern] => {
+                            assert!(line.contains("opt-parser=true"), "{line}");
+                            let policy = resource_policy
+                                .unwrap_or_else(|| panic!("missing parser policy: {line}"));
+                            let qx_kind = match *kind {
+                                "DOMAIN" => "host",
+                                "DOMAIN-SUFFIX" => "host-suffix",
+                                _ => "host-keyword",
+                            };
+                            project_rules.push(format!("{qx_kind}, {pattern}, {policy}"));
+                        }
+                        [kind @ ("host" | "host-suffix" | "host-keyword"), pattern, policy] => {
+                            assert!(line.contains("opt-parser=false"), "{line}");
+                            assert!(
+                                matches!(*policy, "proxy" | "direct" | "reject"),
+                                "invalid native rule policy: {rule}"
+                            );
+                            let destination = forced.unwrap_or(policy);
+                            assert!(
+                                matches!(destination, "proxy" | "direct" | "reject")
+                                    || names.contains(&destination),
+                                "invalid native rule policy: {rule}"
+                            );
+                            project_rules.push(format!("{kind}, {pattern}, {destination}"));
+                        }
+                        _ => panic!("malformed project rule: {rule}"),
+                    }
                 }
             }
         }
@@ -344,18 +383,29 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(domestic_ip.contains("inserted-resource=false"));
     assert!(domestic_ip.contains(&format!("force-policy={domestic},")));
     assert!(resource_position("/BlockHttpDNS/") < resource_position("FILTER_REGION,"));
-    assert_eq!(
-        filters.iter().any(|line| line.contains("/tw_website.list")),
-        personal
-    );
     if personal {
-        assert!(resource_position("/google-region.list") < resource_position("/tw_website.list"));
-        assert!(resource_position("/tw_website.list") < resource_position("/Direct/"));
+        let one_click = filters[resource_position("/base/rules/common/one_click_login.list")];
+        assert!(one_click.contains("#policy=reject"));
+        assert!(one_click.contains("opt-parser=true"));
+        assert!(one_click.ends_with("enabled=false"));
+        let ai_platform = filters[resource_position("/base/rules/common/ai_platform.list")];
+        assert!(ai_platform.contains("#policy=Overseas"));
+        assert!(ai_platform.contains("opt-parser=true"));
+        assert!(ai_platform.ends_with("enabled=true"));
+        let provider_block =
+            filters[resource_position("/base/rules/common/proxy_provider_block.list")];
+        assert!(provider_block.contains("#policy=Audits"));
+        assert!(provider_block.contains("opt-parser=true"));
+        assert!(!provider_block.contains("force-policy="));
     }
     let rules: Vec<_> = section(output, "filter_local")
         .into_iter()
         .map(str::to_string)
         .collect();
+    assert_eq!(
+        rules.iter().any(|line| line == "host-suffix, tw, Taiwan"),
+        personal
+    );
     assert_eq!(policy(&rules, "unlisted.example"), global);
     assert_eq!(policy(&rules, "printer.lan"), "direct");
     assert!(!rules.iter().any(|line| line.starts_with("geoip,")));
@@ -373,6 +423,11 @@ fn assert_native_quanx(output: &str, personal: bool) {
         "translate.googleapis.com",
         "oauth2.googleapis.com",
         "ssl.gstatic.com",
+        "perplexity.ai",
+        "cursor.sh",
+        "cursor.com",
+        "muse.ai",
+        "metaaivm.com",
     ] {
         assert_eq!(policy(&project_rules, host), overseas, "{host}");
     }
@@ -739,6 +794,20 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 }
             }
             if name == "main" {
+                if target != SubconverterTarget::QuantumultX {
+                    for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
+                        assert_eq!(policy(&rules, host), "🛫 海外", "{host}");
+                    }
+                    for host in [
+                        "config.cmpassport.com",
+                        "opencloud.wostore.cn",
+                        "wosotre.cn",
+                        "wostore.cn",
+                        "dypnsapi.aliyuncs.com",
+                    ] {
+                        assert_eq!(policy(&rules, host), "📵 手机号一键登录", "{host}");
+                    }
+                }
                 assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "🌩️ OneDrive");
                 assert_eq!(policy(&rules, "download.microsoft.com"), "🌊 下载");
                 assert_eq!(policy(&rules, "unrelated.edgesuite.net"), "🌐 墙外");

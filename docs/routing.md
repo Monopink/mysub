@@ -38,11 +38,13 @@ The [rule conversion layer](../src/generator/ruleconvert/ruleset_to_ini.rs)
 owns client representation; policies remain scenario-owned.
 
 Quantumult X native scenarios use device-updated resources and do not mirror
-server-side merges or exclusions. `force-policy` overrides every rule in a
-resource, including direct and reject entries; use it only for uniform sources.
-Keep resources with distinct policies independently switchable. Local and
-remote precedence must be verified in the client. Native ownership is described
-in [Configuration composition](configs.md).
+server-side merges or exclusions. The configured resource parser can convert
+shared policy-free Surge-style domain rules; a resource policy parameter assigns
+their policy. `force-policy` overrides every rule in a resource, including
+direct and reject entries; use it only for uniform sources. Keep resources with
+distinct policies independently switchable. Local and remote precedence must
+be verified in the client. Native ownership is described in
+[Configuration composition](configs.md).
 
 Keep narrow exceptions ahead of broad rules and preserve explicit IP policy
 overrides before the fallback. Service lists, group names, and exact ordering
