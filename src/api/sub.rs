@@ -520,6 +520,9 @@ pub async fn sub_process(
                         rule_bases
                             .apply_external_bases(&extconf, &global.base_path)
                             .await;
+                        if target == SubconverterTarget::QuantumultX {
+                            builder.quanx_node_delivery(extconf.quanx_node_delivery);
+                        }
                         if !extconf.custom_rulesets.is_empty() {
                             ruleset_configs = extconf.custom_rulesets;
                         }

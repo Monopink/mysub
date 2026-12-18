@@ -44,6 +44,7 @@ async fn export(
         enable_rule_generator: profile.enable_rule_generator.unwrap_or(true),
         overwrite_original_rules: true,
         clash_new_field_name: true,
+        quanx_node_delivery: profile.quanx_node_delivery,
         quanx_excluded_proxy_groups: if *target == SubconverterTarget::QuantumultX {
             profile.excluded_proxy_groups.clone()
         } else {
@@ -83,12 +84,50 @@ async fn export(
             proxy_to_loon(&mut nodes, &base, &mut content, groups, &mut extra).await
         }
         SubconverterTarget::QuantumultX => {
-            proxy_to_quanx(&mut nodes, &base, &mut content, groups, &mut extra)
+            let output = proxy_to_quanx(&mut nodes, &base, &mut content, groups, &mut extra)
                 .await
-                .unwrap()
+                .unwrap();
+            assert_quanx_structure(&output);
+            output
         }
         _ => unreachable!(),
     }
+}
+
+fn assert_quanx_structure(output: &str) {
+    for name in [
+        "general",
+        "dns",
+        "policy",
+        "server_remote",
+        "filter_remote",
+        "rewrite_remote",
+        "server_local",
+        "filter_local",
+        "rewrite_local",
+        "task_local",
+        "http_backend",
+        "mitm",
+    ] {
+        let header = format!("[{name}]");
+        assert_eq!(
+            output.lines().filter(|line| *line == header).count(),
+            1,
+            "{header} must appear exactly once"
+        );
+    }
+    assert!(!output.contains("{{"));
+    let general = section(output, "general");
+    let mut check_urls = general.iter().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "server_check_url").then_some(value.trim())
+    });
+    let value = check_urls.next().expect("missing server_check_url");
+    assert!(!value.contains(char::is_whitespace), "{value}");
+    let url = url::Url::parse(value).expect("invalid server_check_url");
+    assert!(matches!(url.scheme(), "http" | "https"));
+    assert!(url.host_str().is_some());
+    assert!(check_urls.next().is_none());
 }
 
 fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
@@ -123,6 +162,7 @@ fn policy<'a>(rules: &'a [String], host: &str) -> &'a str {
 
 fn assert_native_quanx(output: &str, personal: bool) {
     let (global, overseas, domestic) = ("Global", "Overseas", "Domestic");
+    assert!(output.contains("[server_local]"));
     assert!(section(output, "server_local").is_empty());
     let resources = section(output, "server_remote");
     assert_eq!(resources.len(), 1);

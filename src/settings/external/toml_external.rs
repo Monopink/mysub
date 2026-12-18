@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 
-use crate::models::{ProxyGroupConfigs, RegexMatchConfig, RulesetConfig};
+use crate::models::{ProxyGroupConfigs, QuanxNodeDelivery, RegexMatchConfig, RulesetConfig};
 use crate::settings::import_toml::import_toml_items;
 use crate::settings::toml_deserializer::*;
 use crate::settings::Settings;
@@ -58,6 +58,7 @@ pub struct FilteringSettings {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct CustomSettings {
+    pub quanx_node_delivery: QuanxNodeDelivery,
     // Include the custom settings from RuleBasesSettings
     #[serde(flatten)]
     pub rule_bases: RuleBasesSettings,

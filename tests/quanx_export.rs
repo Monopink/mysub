@@ -1,5 +1,5 @@
 use libsubconverter::generator::config::formats::quanx::proxy_to_quanx;
-use libsubconverter::models::{ExtraSettings, ProxyGroupConfig, ProxyGroupType};
+use libsubconverter::models::{ExtraSettings, ProxyGroupConfig, ProxyGroupType, QuanxNodeDelivery};
 use libsubconverter::{Proxy, ProxyType};
 
 fn nodes() -> Vec<Proxy> {
@@ -20,6 +20,7 @@ const NATIVE: &str = "[general]\nserver_check_timeout = 5000\n\
     static=Native Only, Select\n\
     [filter_remote]\nhttps://rules.example/list?format=quanx, force-policy=Select, enabled=true\n\
     FILTER_REGION, force-policy=direct, inserted-resource=false, enabled=true\n\
+    [server_local]\n\
     [filter_local]\nhost, local.example, direct\nfinal, Select\n";
 
 #[tokio::test]
@@ -29,7 +30,10 @@ async fn native_resources_and_policies_survive_without_static_node_duplication()
         NATIVE,
         &mut vec![],
         &vec![],
-        &mut ExtraSettings::default(),
+        &mut ExtraSettings {
+            quanx_node_delivery: QuanxNodeDelivery::Remote,
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -40,11 +44,12 @@ async fn native_resources_and_policies_survive_without_static_node_duplication()
     assert!(output
         .contains("FILTER_REGION, force-policy=direct, inserted-resource=false, enabled=true"));
     assert!(output.contains("final, Select"));
-    assert!(!output.contains("[server_local]"));
+    assert!(output.contains("[server_local]\n\n[filter_local]"));
+    assert!(!output.contains("[rewrite_local]"));
     assert!(!output.contains("node.example"));
     let inline = proxy_to_quanx(
         &mut nodes(),
-        &format!("{NATIVE}\n[server_local]\n"),
+        NATIVE,
         &mut vec![],
         &vec![],
         &mut ExtraSettings::default(),
@@ -120,7 +125,7 @@ async fn generated_groups_replace_native_policies_and_inherit_only_icons() {
     }];
     let output = proxy_to_quanx(
         &mut nodes(),
-        &format!("{NATIVE}\n[server_local]\n"),
+        NATIVE,
         &mut vec![],
         &groups,
         &mut ExtraSettings::default(),
@@ -136,6 +141,7 @@ async fn generated_groups_replace_native_policies_and_inherit_only_icons() {
 async fn node_list_skips_full_template_and_reports_empty_unsupported_output() {
     let mut extra = ExtraSettings {
         nodelist: true,
+        quanx_node_delivery: QuanxNodeDelivery::Remote,
         ..Default::default()
     };
     let output = proxy_to_quanx(
@@ -180,5 +186,29 @@ async fn invalid_bases_and_node_resource_urls_fail_conversion() {
             .is_err(),
             "{base}"
         );
+    }
+
+    let mut remote = ExtraSettings {
+        quanx_node_delivery: QuanxNodeDelivery::Remote,
+        ..Default::default()
+    };
+    for (base, expected) in [
+        (
+            "[server_remote]\n[server_local]\n",
+            "requires a [server_remote] URL",
+        ),
+        (
+            "[server_remote]\nNone, tag=Nodes\n[server_local]\n",
+            "requires an absolute HTTP(S) URL",
+        ),
+        (
+            "[server_remote]\nhttps://sub.example/nodes\n",
+            "requires a [server_local] section",
+        ),
+    ] {
+        let error = proxy_to_quanx(&mut nodes(), base, &mut vec![], &vec![], &mut remote)
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
     }
 }

@@ -60,14 +60,23 @@ groups replace it, while an empty external group list inherits global groups.
 A native profile using `exclude_proxy_group` derives its groups from the
 selected base instead of inheriting global groups.
 
-Native bases can use `[server_remote]` to load nodes. Public delivery supplies
-the alias URL with the resolved Target and `list=true`; standalone conversion
-uses its configured source. Request overrides are defined in
-[Client targets](client-targets.md).
+The external `[custom]` setting `quanx_node_delivery` controls where the
+client gets converted nodes. `inline` is the default and writes nodes to
+`[server_local]`. `main` selects `remote`, and `universal` inherits it. Remote
+bases declare `[server_local]` and provide an absolute HTTP(S) resource in
+`[server_remote]`. The exporter leaves the local section empty.
 
-With `[server_remote]`, `[server_local]` controls whether converted local nodes
-are also included. Dynamic selectors should match resource tags so membership
-tracks device-side resource updates.
+The built-in remote templates use `node_list_url`. Public delivery derives
+it from the alias URL with the resolved target and `list=true`. Standalone
+conversion derives it from the conversion request URL. The node list response
+contains only node entries. Dynamic selectors can match resource tags so
+membership tracks resource updates on the device. See
+[Client targets](client-targets.md) for request overrides.
+
+Built-in bases declare the 12 sections shown in the
+[official Quantumult X sample](https://raw.githubusercontent.com/crossutility/Quantumult-X/107f2fe25357cb7728544e0ade12b19bb657236e/sample.conf).
+The template controls section structure. Optional features change section
+contents.
 
 ## Resources and deployment
 

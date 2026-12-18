@@ -4,7 +4,8 @@ use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
-    ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
+    ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, QuanxNodeDelivery,
+    RulesetContent,
 };
 use crate::utils::ini_reader::IniReader;
 use crate::utils::string::{hash, join, replace_all_distinct};
@@ -41,6 +42,7 @@ pub async fn proxy_to_quanx(
     ini.add_direct_save_section("rewrite_remote");
     ini.add_direct_save_section("rewrite_local");
     ini.add_direct_save_section("task_local");
+    ini.add_direct_save_section("http_backend");
     ini.add_direct_save_section("mitm");
     ini.add_direct_save_section("server_remote");
     ini.add_direct_save_section("filter_local");
@@ -53,12 +55,26 @@ pub async fn proxy_to_quanx(
         if !ext.quanx_excluded_proxy_groups.is_empty() {
             prune_native_policies(&mut ini, &ext.quanx_excluded_proxy_groups)?;
         }
-        for resource in ini.get_all("server_remote", "{NONAME}").unwrap_or_default() {
+        let resources = ini.get_all("server_remote", "{NONAME}").unwrap_or_default();
+        if ext.quanx_node_delivery == QuanxNodeDelivery::Remote {
+            if resources.is_empty() {
+                return Err(
+                    "Quantumult X remote node delivery requires a [server_remote] URL".into(),
+                );
+            }
+            if !ini.section_exist("server_local") {
+                return Err(
+                    "Quantumult X remote node delivery requires a [server_local] section".into(),
+                );
+            }
+            ini.erase_section_by_name("server_local");
+        }
+        for resource in resources {
             let value = resource.split(',').next().unwrap_or("").trim();
             let url = url::Url::parse(value)
-                .map_err(|_| "Quantumult X node resource requires an absolute URL")?;
+                .map_err(|_| "Quantumult X [server_remote] requires an absolute HTTP(S) URL")?;
             if !matches!(url.scheme(), "https" | "http") || url.host_str().is_none() {
-                return Err("Invalid Quantumult X node resource URL".into());
+                return Err("Quantumult X [server_remote] requires an absolute HTTP(S) URL".into());
             }
         }
     }
@@ -251,10 +267,7 @@ async fn proxy_to_quanx_internal(
     let mut nodelist = Vec::new();
     let mut remarks_list = Vec::new();
 
-    // A native template can explicitly use remote resources only. Including
-    // server_local opts into converted local nodes alongside remote resources.
-    let local_nodes =
-        ext.nodelist || ini.section_exist("server_local") || !ini.section_exist("server_remote");
+    let local_nodes = ext.nodelist || ext.quanx_node_delivery == QuanxNodeDelivery::Inline;
     if local_nodes {
         ini.set_current_section("server_local");
         ini.erase_section();

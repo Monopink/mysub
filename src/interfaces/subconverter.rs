@@ -365,6 +365,11 @@ impl SubconverterConfigBuilder {
         self
     }
 
+    pub fn quanx_node_delivery(&mut self, mode: crate::models::QuanxNodeDelivery) -> &mut Self {
+        self.config.extra.quanx_node_delivery = mode;
+        self
+    }
+
     pub(crate) fn quanx_excluded_proxy_groups(
         &mut self,
         groups: std::collections::HashSet<String>,

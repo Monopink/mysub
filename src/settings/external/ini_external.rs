@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::ini_bindings::{FromIni, FromIniWithDelimiter};
 use crate::models::ruleset::RulesetConfigs;
+use crate::models::QuanxNodeDelivery;
 use crate::models::{ProxyGroupConfigs, RegexMatchConfig, RegexMatchConfigs, RulesetConfig};
 use crate::settings::{import_items, Settings};
 use crate::utils::http::parse_proxy;
@@ -19,6 +20,7 @@ pub struct IniExternalSettings {
     pub mellow_rule_base: String,
     pub quan_rule_base: String,
     pub quanx_rule_base: String,
+    pub quanx_node_delivery: QuanxNodeDelivery,
     pub loon_rule_base: String,
     pub sssub_rule_base: String,
     pub singbox_rule_base: String,
@@ -90,6 +92,13 @@ impl IniExternalSettings {
                 let value = trimmed[pos + 1..].trim();
 
                 match current_section.as_str() {
+                    "custom" if key == "quanx_node_delivery" => {
+                        self.quanx_node_delivery = match value {
+                            "inline" => QuanxNodeDelivery::Inline,
+                            "remote" => QuanxNodeDelivery::Remote,
+                            _ => return Err("quanx_node_delivery must be inline or remote".into()),
+                        };
+                    }
                     "custom" => self.process_custom_section(key, value),
                     "template" => self.process_template_section(key, value),
                     _ => {} // Ignore unknown sections

@@ -2,7 +2,7 @@ use serde_yaml;
 use std::collections::{HashMap, HashSet};
 use toml;
 
-use crate::models::{ProxyGroupConfig, RegexMatchConfig, RulesetConfig};
+use crate::models::{ProxyGroupConfig, QuanxNodeDelivery, RegexMatchConfig, RulesetConfig};
 use crate::settings::Settings;
 use crate::template::{render_template, TemplateArgs};
 use crate::utils::file::load_content_async;
@@ -22,6 +22,7 @@ pub struct ExternalSettings {
     pub mellow_rule_base: String,
     pub quan_rule_base: String,
     pub quanx_rule_base: String,
+    pub quanx_node_delivery: QuanxNodeDelivery,
     pub loon_rule_base: String,
     pub sssub_rule_base: String,
     pub singbox_rule_base: String,

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use super::super::ini_bindings::{FromIni, FromIniWithDelimiter};
 use crate::models::ruleset::RulesetConfigs;
-use crate::models::{ProxyGroupConfigs, RegexMatchConfig, RegexMatchConfigs};
+use crate::models::{ProxyGroupConfigs, QuanxNodeDelivery, RegexMatchConfig, RegexMatchConfigs};
 use crate::settings::yaml_deserializer::deserialize_template_args_as_hash_map;
 use crate::{settings::import_items, utils::http::parse_proxy, Settings};
 
@@ -58,6 +58,7 @@ pub struct FilteringSettings {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct CustomSettings {
+    pub quanx_node_delivery: QuanxNodeDelivery,
     // Include the custom settings from RuleBasesSettings
     #[serde(flatten)]
     pub rule_bases: RuleBasesSettings,

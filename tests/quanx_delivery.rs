@@ -19,7 +19,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     );
     let query = SubconverterQuery {
         target: Some("auto".into()),
-        request_user_agent: Some("Quantumult%20X/1.5.0".into()),
+        request_user_agent: Some("Quantumult%20X/1.8.1".into()),
         url: Some(source.clone()),
         config: Some("embedded://base/config/main.ini".into()),
         include: Some("HK".into()),
@@ -39,6 +39,30 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
+    let resource = full
+        .content
+        .lines()
+        .find_map(|line| {
+            let (resource, _) = line.split_once(", tag=MySub Nodes")?;
+            Some(resource)
+        })
+        .unwrap();
+    let resource_url = url::Url::parse(resource).unwrap();
+    let params: std::collections::HashMap<_, _> = resource_url.query_pairs().collect();
+    let list = SubconverterQuery {
+        target: params.get("target").map(ToString::to_string),
+        list: params.get("list").map(|value| value.parse().unwrap()),
+        request_user_agent: None,
+        ..query.clone()
+    };
+    let nodes = sub_process(Some(resource_url.to_string()), list)
+        .await
+        .unwrap();
+    assert_eq!(nodes.status_code, 200, "{}", nodes.content);
+    assert!(nodes.content.contains("shadowsocks = hk.example:443"));
+    assert!(nodes.content.contains("tag=Converted-test"));
+    assert!(!nodes.content.contains("["));
+    assert!(!nodes.headers.contains_key("x-sub-ruleset-total"));
 
     let mut universal = query.clone();
     universal.config = Some("embedded://base/config/universal.ini".into());
@@ -57,27 +81,13 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         "host-suffix, tw, Taiwan",
         "proxy_provider_block.list",
         "tag=IP Attribution",
-        "[http_backend]",
+        "tag=BoxJS, path=^/",
     ] {
         assert!(full.content.contains(personal), "{personal}");
         assert!(!universal.content.contains(personal), "{personal}");
     }
 
-    let mut list = query.clone();
-    list.target = Some("quanx".into());
-    list.request_user_agent = None; // The generated link does not depend on Auto.
-    list.list = Some(true);
-    let nodes = sub_process(
-        Some("https://sub.example/phone?target=quanx&list=true".into()),
-        list,
-    )
-    .await
-    .unwrap();
-    assert_eq!(nodes.status_code, 200, "{}", nodes.content);
-    assert!(nodes.content.contains("shadowsocks = hk.example:443"));
-    assert!(nodes.content.contains("tag=Converted-test"));
-    assert!(!nodes.content.contains("["));
-    assert!(!nodes.headers.contains_key("x-sub-ruleset-total"));
+    assert!(universal.content.contains("[http_backend]"));
 
     // A standalone /sub URL must retain its source, Config and transformations.
     let mut standalone = url::Url::parse("https://converter.example/sub#discard").unwrap();

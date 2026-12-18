@@ -10,6 +10,14 @@ use super::{Proxy, RegexMatchConfigs};
 #[cfg(feature = "js-runtime")]
 use super::ProxyType;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuanxNodeDelivery {
+    #[default]
+    Inline,
+    Remote,
+}
+
 /// Settings for subscription export operations
 pub struct ExtraSettings {
     /// Whether to enable the rule generator
@@ -42,6 +50,7 @@ pub struct ExtraSettings {
     pub managed_config_prefix: String,
     /// QuantumultX device ID
     pub quanx_dev_id: String,
+    pub quanx_node_delivery: QuanxNodeDelivery,
     /// Policies to remove from the selected native Quantumult X base.
     pub quanx_excluded_proxy_groups: HashSet<String>,
     /// UDP support flag
@@ -121,6 +130,7 @@ impl Default for ExtraSettings {
             surge_ssr_path: global.surge_ssr_path.clone(),
             managed_config_prefix: String::new(),
             quanx_dev_id: String::new(),
+            quanx_node_delivery: QuanxNodeDelivery::default(),
             quanx_excluded_proxy_groups: HashSet::new(),
             udp: None,
             tfo: None,

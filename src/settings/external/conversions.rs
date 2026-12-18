@@ -16,6 +16,7 @@ impl From<YamlExternalSettings> for ExternalSettings {
         settings.mellow_rule_base = yaml_settings.custom.rule_bases.mellow_rule_base;
         settings.quan_rule_base = yaml_settings.custom.rule_bases.quan_rule_base;
         settings.quanx_rule_base = yaml_settings.custom.rule_bases.quanx_rule_base;
+        settings.quanx_node_delivery = yaml_settings.custom.quanx_node_delivery;
         settings.loon_rule_base = yaml_settings.custom.rule_bases.loon_rule_base;
         settings.sssub_rule_base = yaml_settings.custom.rule_bases.sssub_rule_base;
         settings.singbox_rule_base = yaml_settings.custom.rule_bases.singbox_rule_base;
@@ -64,6 +65,7 @@ impl From<TomlExternalSettings> for ExternalSettings {
         settings.mellow_rule_base = toml_settings.custom.rule_bases.mellow_rule_base;
         settings.quan_rule_base = toml_settings.custom.rule_bases.quan_rule_base;
         settings.quanx_rule_base = toml_settings.custom.rule_bases.quanx_rule_base;
+        settings.quanx_node_delivery = toml_settings.custom.quanx_node_delivery;
         settings.loon_rule_base = toml_settings.custom.rule_bases.loon_rule_base;
         settings.sssub_rule_base = toml_settings.custom.rule_bases.sssub_rule_base;
         settings.singbox_rule_base = toml_settings.custom.rule_bases.singbox_rule_base;
@@ -112,6 +114,7 @@ impl From<IniExternalSettings> for ExternalSettings {
         settings.mellow_rule_base = ini_settings.mellow_rule_base;
         settings.quan_rule_base = ini_settings.quan_rule_base;
         settings.quanx_rule_base = ini_settings.quanx_rule_base;
+        settings.quanx_node_delivery = ini_settings.quanx_node_delivery;
         settings.loon_rule_base = ini_settings.loon_rule_base;
         settings.sssub_rule_base = ini_settings.sssub_rule_base;
         settings.singbox_rule_base = ini_settings.singbox_rule_base;

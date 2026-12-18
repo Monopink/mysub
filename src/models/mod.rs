@@ -61,7 +61,7 @@ pub mod regex_match_config;
 pub mod ruleset;
 pub mod subconverter_target;
 
-pub use extra_settings::ExtraSettings;
+pub use extra_settings::{ExtraSettings, QuanxNodeDelivery};
 pub use proxy_group_config::{
     BalanceStrategy, ProxyGroupConfig, ProxyGroupConfigs, ProxyGroupType,
 };
