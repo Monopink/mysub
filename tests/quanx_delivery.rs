@@ -35,7 +35,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert_eq!(full.headers["x-sub-target"], "quanx");
     assert!(full
         .content
-        .contains("https://sub.example/phone?target=quanx&list=true, tag=MySub Nodes"));
+        .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
@@ -43,7 +43,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         .content
         .lines()
         .find_map(|line| {
-            let (resource, _) = line.split_once(", tag=MySub Nodes")?;
+            let (resource, _) = line.split_once(", tag=Nodes,")?;
             Some(resource)
         })
         .unwrap();
@@ -73,7 +73,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert_eq!(universal.headers["x-sub-target"], "quanx");
     assert!(universal
         .content
-        .contains("https://sub.example/phone?target=quanx&list=true, tag=MySub Nodes"));
+        .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
     assert!(universal.content.contains("final, Global"));
     for personal in [
         "static=Audits,",

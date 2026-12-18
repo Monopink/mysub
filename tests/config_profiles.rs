@@ -167,7 +167,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
     let resources = section(output, "server_remote");
     assert_eq!(resources.len(), 1);
     assert!(resources[0].starts_with("https://sub.example/phone?target=quanx&list=true,"));
-    assert!(resources[0].contains("tag=MySub Nodes"));
+    assert!(resources[0].contains("tag=Nodes,"));
     assert!(resources[0].contains("opt-parser=false"));
     let groups = section(output, "policy");
     let names: Vec<_> = groups
@@ -277,6 +277,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
         "Select 2",
         "社交平台",
         "TikTokShop",
+        "DouYin",
     ] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
@@ -291,12 +292,12 @@ fn assert_native_quanx(output: &str, personal: bool) {
         "Cheap Auto",
         "BiliBili",
         "TVB",
-        "DouYin",
     ] {
         assert_eq!(names.contains(&special), personal, "{special}");
     }
     let filters = section(output, "filter_remote");
     assert!(!filters.is_empty());
+    assert!(!filters.iter().any(|line| line.contains("tag=DouYin,")));
     let zalo = filters
         .iter()
         .find(|line| line.contains("tag=Zalo,"))
