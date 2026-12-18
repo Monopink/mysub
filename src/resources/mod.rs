@@ -75,6 +75,19 @@ pub fn parse_location(reference: &str) -> Result<ResourceLocation, ResourceError
     Ok(ResourceLocation::LocalPath(reference.to_string()))
 }
 
+/// Resolve a template include from embedded repository assets.
+pub(crate) fn load_embedded_template(reference: &str) -> Result<Option<String>, ResourceError> {
+    let ResourceLocation::Embedded(rel_path) = parse_location(reference)? else {
+        return Ok(None);
+    };
+    let Some(file) = EMBEDDED_BASE.get_file(&rel_path) else {
+        return Ok(None);
+    };
+    file.contents_utf8()
+        .map(|content| Some(content.to_owned()))
+        .ok_or_else(|| ResourceError::EmbeddedNotUtf8(reference.to_string()))
+}
+
 pub async fn load_text(
     reference: &str,
     options: &ResourceLoadOptions<'_>,

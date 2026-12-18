@@ -1,5 +1,5 @@
 use serde_yaml;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use toml;
 
 use crate::models::{ProxyGroupConfig, RegexMatchConfig, RulesetConfig};
@@ -41,6 +41,7 @@ pub struct ExternalSettings {
     // #[serde(default, deserialize_with = "deserialize_rulesets")]
     pub custom_rulesets: Vec<RulesetConfig>,
     pub custom_proxy_groups: Vec<ProxyGroupConfig>,
+    pub excluded_proxy_groups: HashSet<String>,
 
     // Node operations
     pub rename_nodes: Vec<RegexMatchConfig>,

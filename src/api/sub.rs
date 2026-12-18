@@ -526,6 +526,15 @@ pub async fn sub_process(
                         if !extconf.custom_proxy_groups.is_empty() {
                             custom_group_configs = extconf.custom_proxy_groups;
                         }
+                        if target == SubconverterTarget::QuantumultX
+                            && extconf.enable_rule_generator == Some(false)
+                            && !extconf.quanx_rule_base.is_empty()
+                            && !extconf.excluded_proxy_groups.is_empty()
+                        {
+                            // This profile derives its policies from the native base.
+                            custom_group_configs.clear();
+                            builder.quanx_excluded_proxy_groups(extconf.excluded_proxy_groups);
+                        }
                         if let Some(enable_rule_gen) = extconf.enable_rule_generator {
                             builder.enable_rule_generator(enable_rule_gen);
                         }

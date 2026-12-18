@@ -56,6 +56,10 @@ pub fn render_template(
     // Copy settings from global environment
     env.set_formatter(escape_formatter);
     env.set_undefined_behavior(UndefinedBehavior::Chainable);
+    env.set_loader(|name| {
+        crate::resources::load_embedded_template(name)
+            .map_err(|error| JinjaError::new(ErrorKind::InvalidOperation, error.to_string()))
+    });
 
     // Add the same filters and functions
     env.add_filter("trim", filter_trim);

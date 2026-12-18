@@ -2,6 +2,7 @@
 use std::cmp::Ordering;
 
 use crate::Settings;
+use std::collections::HashSet;
 #[cfg(feature = "js-runtime")]
 use crate::utils::file_get_async;
 
@@ -41,6 +42,8 @@ pub struct ExtraSettings {
     pub managed_config_prefix: String,
     /// QuantumultX device ID
     pub quanx_dev_id: String,
+    /// Policies to remove from the selected native Quantumult X base.
+    pub quanx_excluded_proxy_groups: HashSet<String>,
     /// UDP support flag
     pub udp: Option<bool>,
     /// TCP Fast Open support flag
@@ -118,6 +121,7 @@ impl Default for ExtraSettings {
             surge_ssr_path: global.surge_ssr_path.clone(),
             managed_config_prefix: String::new(),
             quanx_dev_id: String::new(),
+            quanx_excluded_proxy_groups: HashSet::new(),
             udp: None,
             tfo: None,
             skip_cert_verify: None,

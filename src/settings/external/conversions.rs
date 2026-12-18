@@ -131,6 +131,7 @@ impl From<IniExternalSettings> for ExternalSettings {
         // Copy processed fields
         settings.custom_rulesets = ini_settings.parsed_rulesets;
         settings.custom_proxy_groups = ini_settings.parsed_custom_proxy_groups;
+        settings.excluded_proxy_groups = ini_settings.excluded_proxy_groups;
         settings.rename_nodes = ini_settings.parsed_rename;
         settings.emojis = ini_settings.parsed_emojis;
 

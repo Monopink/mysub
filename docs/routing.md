@@ -37,8 +37,9 @@ converted content when either behavior would change the scenario's semantics.
 The [rule conversion layer](../src/generator/ruleconvert/ruleset_to_ini.rs)
 owns client representation; policies remain scenario-owned.
 
-Quantumult X native scenarios use device-updated resources and do not mirror
-server-side merges or exclusions. The configured resource parser can convert
+Quantumult X native scenarios use device-updated resources. Native policy
+exclusions can omit a resource reference, while the device still fetches and
+parses the retained resources. The configured resource parser can convert
 shared policy-free Surge-style domain rules; a resource policy parameter assigns
 their policy. `force-policy` overrides every rule in a resource, including
 direct and reject entries; use it only for uniform sources. Keep resources with

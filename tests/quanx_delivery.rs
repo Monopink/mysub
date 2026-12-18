@@ -39,6 +39,30 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
+
+    let mut universal = query.clone();
+    universal.config = Some("embedded://base/config/universal.ini".into());
+    let universal = sub_process(Some("https://sub.example/phone".into()), universal)
+        .await
+        .unwrap();
+    assert_eq!(universal.status_code, 200, "{}", universal.content);
+    assert_eq!(universal.headers["x-sub-target"], "quanx");
+    assert!(universal
+        .content
+        .contains("https://sub.example/phone?target=quanx&list=true, tag=MySub Nodes"));
+    assert!(universal.content.contains("final, Global"));
+    for personal in [
+        "static=Audits,",
+        "static=Taiwan,",
+        "host-suffix, tw, Taiwan",
+        "proxy_provider_block.list",
+        "tag=IP Attribution",
+        "[http_backend]",
+    ] {
+        assert!(full.content.contains(personal), "{personal}");
+        assert!(!universal.content.contains(personal), "{personal}");
+    }
+
     let mut list = query.clone();
     list.target = Some("quanx".into());
     list.request_user_agent = None; // The generated link does not depend on Auto.

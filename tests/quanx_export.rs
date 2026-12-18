@@ -57,6 +57,60 @@ async fn native_resources_and_policies_survive_without_static_node_duplication()
 }
 
 #[tokio::test]
+async fn native_policy_exclusions_remove_only_explicit_references() {
+    let base = "\
+[policy]\n\
+static=Keep, direct, Drop Me, Other, img-url=https://example.com/Icon.png\n\
+static=Drop Me, direct\n\
+static=Other, proxy\n\
+[filter_local]\n\
+host, remove.example, Drop Me\n\
+host, keep.example, Other\n\
+final, Keep\n\
+[filter_remote]\n\
+https://rules.example/forced, force-policy=Drop Me, opt-parser=false, enabled=true\n\
+https://rules.example/parser#policy=Drop%20Me, opt-parser=true, enabled=false\n\
+https://rules.example/mapped#pset=^IP$@Drop%20Me, opt-parser=true, enabled=false\n\
+https://rules.example/retained#policy=Other, opt-parser=true, enabled=false\n\
+";
+    let mut extra = ExtraSettings {
+        quanx_excluded_proxy_groups: ["Drop Me".to_string()].into(),
+        ..Default::default()
+    };
+    let output = proxy_to_quanx(&mut nodes(), base, &mut vec![], &vec![], &mut extra)
+        .await
+        .unwrap();
+    assert!(output.contains("static=Keep, direct, Other, img-url=https://example.com/Icon.png"));
+    assert!(output.contains("host, keep.example, Other\nfinal, Keep"));
+    assert!(output
+        .contains("https://rules.example/retained#policy=Other, opt-parser=true, enabled=false"));
+    for removed in ["Drop Me", "remove.example", "/forced", "/parser", "/mapped"] {
+        assert!(!output.contains(removed), "{removed}");
+    }
+
+    let mixed = format!(
+        "{base}https://rules.example/mixed#pset=^IP$@Drop%20Me+^Other$@Other, opt-parser=true\n"
+    );
+    assert!(
+        proxy_to_quanx(&mut nodes(), &mixed, &mut vec![], &vec![], &mut extra)
+            .await
+            .unwrap_err()
+            .contains("both excluded and retained")
+    );
+    let invalid_final = base.replace("final, Keep", "final, Drop Me");
+    assert!(proxy_to_quanx(
+        &mut nodes(),
+        &invalid_final,
+        &mut vec![],
+        &vec![],
+        &mut extra
+    )
+    .await
+    .unwrap_err()
+    .contains("Cannot exclude the Quantumult X final policy"));
+}
+
+#[tokio::test]
 async fn generated_groups_replace_native_policies_and_inherit_only_icons() {
     let groups = vec![ProxyGroupConfig {
         name: "Select".into(),

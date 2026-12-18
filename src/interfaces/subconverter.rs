@@ -365,6 +365,14 @@ impl SubconverterConfigBuilder {
         self
     }
 
+    pub(crate) fn quanx_excluded_proxy_groups(
+        &mut self,
+        groups: std::collections::HashSet<String>,
+    ) -> &mut Self {
+        self.config.extra.quanx_excluded_proxy_groups = groups;
+        self
+    }
+
     /// Set device ID
     pub fn device_id(&mut self, device_id: Option<String>) -> &mut Self {
         self.config.device_id = device_id;

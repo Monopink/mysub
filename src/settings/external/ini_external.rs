@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::super::ini_bindings::{FromIni, FromIniWithDelimiter};
 use crate::models::ruleset::RulesetConfigs;
@@ -40,6 +40,7 @@ pub struct IniExternalSettings {
     pub rulesets: Vec<String>,
     pub ruleset_exclusions: Vec<String>,
     pub custom_proxy_groups: Vec<String>,
+    pub excluded_proxy_groups: HashSet<String>,
     pub proxy_group_lazy: Option<bool>,
 
     // fields
@@ -130,6 +131,9 @@ impl IniExternalSettings {
             "custom_proxy_group" => {
                 self.custom_proxy_groups.push(value.to_string());
             }
+            "exclude_proxy_group" if !value.is_empty() => {
+                self.excluded_proxy_groups.insert(value.to_string());
+            }
             "emoji" => {
                 self.emojis.push(value.to_string());
             }
@@ -189,6 +193,27 @@ impl IniExternalSettings {
         )
         .await?;
         self.parsed_custom_proxy_groups = ProxyGroupConfigs::from_ini(&custom_proxy_groups);
+        if !self.parsed_custom_proxy_groups.is_empty() && !self.excluded_proxy_groups.is_empty() {
+            let excluded = &self.excluded_proxy_groups;
+            self.parsed_custom_proxy_groups
+                .retain(|group| !excluded.contains(&group.name));
+            if self.parsed_custom_proxy_groups.is_empty() {
+                return Err("exclude_proxy_group removed all configured proxy groups".into());
+            }
+            for group in &mut self.parsed_custom_proxy_groups {
+                group.proxies.retain(|member| {
+                    !member
+                        .strip_prefix("[]")
+                        .is_some_and(|name| excluded.contains(name))
+                });
+            }
+            let had_rulesets = !self.parsed_rulesets.is_empty();
+            self.parsed_rulesets
+                .retain(|ruleset| !excluded.contains(&ruleset.group));
+            if had_rulesets && self.parsed_rulesets.is_empty() {
+                return Err("exclude_proxy_group removed all configured rulesets".into());
+            }
+        }
         if let Some(lazy) = self.proxy_group_lazy {
             for group in &mut self.parsed_custom_proxy_groups {
                 group.lazy = lazy;

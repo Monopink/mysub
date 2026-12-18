@@ -39,7 +39,7 @@ serde_ini = "0.2.0"
 serde_yaml = "0.9.34"
 md-5 = "0.10.6"
 clap = { version = "4.5.35", features = ["derive"] }
-minijinja = "2.9.0"
+minijinja = { version = "2.9.0", features = ["loader"] }
 bitflags = "2.9.0"
 futures = "0.3.31"
 thiserror = "2.0.12"

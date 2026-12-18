@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::generator::config::group::group_generate;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
@@ -48,6 +50,9 @@ pub async fn proxy_to_quanx(
     if !ext.nodelist {
         ini.parse(base_conf)
             .map_err(|error| format!("Invalid Quantumult X base: {error}"))?;
+        if !ext.quanx_excluded_proxy_groups.is_empty() {
+            prune_native_policies(&mut ini, &ext.quanx_excluded_proxy_groups)?;
+        }
         for resource in ini.get_all("server_remote", "{NONAME}").unwrap_or_default() {
             let value = resource.split(',').next().unwrap_or("").trim();
             let url = url::Url::parse(value)
@@ -83,6 +88,147 @@ pub async fn proxy_to_quanx(
     }
 
     Ok(ini.to_string())
+}
+
+fn prune_native_policies(ini: &mut IniReader, excluded: &HashSet<String>) -> Result<(), String> {
+    let policies = ini
+        .section_items_mut("policy")
+        .ok_or("Quantumult X policy exclusions require a native [policy] section")?;
+    for name in excluded {
+        if !policies
+            .iter()
+            .any(|(_, value)| value.split(',').next().is_some_and(|p| p.trim() == name))
+        {
+            return Err(format!("Unknown Quantumult X policy to exclude: {name}"));
+        }
+    }
+    policies.retain(|(_, value)| {
+        !value
+            .split(',')
+            .next()
+            .is_some_and(|name| excluded.contains(name.trim()))
+    });
+    for (_, value) in policies {
+        if !value
+            .split(',')
+            .skip(1)
+            .any(|member| excluded.contains(member.trim()))
+        {
+            continue;
+        }
+        let retained: Vec<_> = value
+            .split(',')
+            .enumerate()
+            .filter_map(|(index, member)| {
+                (index == 0 || !excluded.contains(member.trim())).then_some(member)
+            })
+            .collect();
+        if retained.len() == 1 {
+            return Err(format!(
+                "Quantumult X policy lost all members: {}",
+                retained[0]
+            ));
+        }
+        *value = retained.join(",");
+    }
+    if let Some(filters) = ini.section_items_mut("filter_local") {
+        for (_, line) in filters.iter() {
+            let (is_final, policy) = local_filter_policy(line);
+            if is_final && policy.is_some_and(|name| excluded.contains(name)) {
+                return Err("Cannot exclude the Quantumult X final policy".into());
+            }
+        }
+        filters.retain(|(_, line)| {
+            !local_filter_policy(line)
+                .1
+                .is_some_and(|name| excluded.contains(name))
+        });
+    }
+    if let Some(resources) = ini.section_items_mut("filter_remote") {
+        let keep: Vec<_> = resources
+            .iter()
+            .map(|(_, line)| retain_remote_filter(line, excluded))
+            .collect::<Result<_, _>>()?;
+        let mut keep = keep.into_iter();
+        resources.retain(|_| keep.next().unwrap_or(true));
+    }
+    Ok(())
+}
+
+fn local_filter_policy(line: &str) -> (bool, Option<&str>) {
+    let mut fields = line.split(',').map(str::trim);
+    let final_rule = fields
+        .next()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("final"));
+    let policy = fields.nth(usize::from(!final_rule));
+    (final_rule, policy)
+}
+
+fn retain_remote_filter(line: &str, excluded: &HashSet<String>) -> Result<bool, String> {
+    let mut fields = line.split(',').map(str::trim);
+    let source = fields.next().unwrap_or_default();
+    let options: Vec<_> = fields.filter_map(|field| field.split_once('=')).collect();
+    let option = |key| {
+        options
+            .iter()
+            .find(|(name, _)| name.trim() == key)
+            .map(|(_, value)| value.trim())
+    };
+    if let Some(policy) = option("force-policy") {
+        return Ok(!excluded.contains(policy));
+    }
+    if option("opt-parser") != Some("true") {
+        return Ok(true);
+    }
+
+    let mut removed = false;
+    let mut retained = false;
+    let mut check_policy = |encoded: &str| {
+        let policy = urlencoding::decode(encoded).unwrap_or(std::borrow::Cow::Borrowed(encoded));
+        if excluded.contains(policy.trim()) {
+            removed = true;
+        } else {
+            retained = true;
+        }
+    };
+    if let Some((_, fragment)) = source.split_once('#') {
+        for (key, value) in fragment.split('&').filter_map(|arg| arg.split_once('=')) {
+            match key {
+                "policy" => check_policy(value),
+                "pset" => visit_mapped_policies(value, &mut check_policy),
+                _ => {}
+            }
+        }
+    }
+    if removed && retained {
+        return Err(format!(
+            "Quantumult X filter resource {:?} maps to both excluded and retained policies",
+            option("tag").unwrap_or("untagged")
+        ));
+    }
+    Ok(!removed)
+}
+
+fn visit_mapped_policies(value: &str, mut visit: impl FnMut(&str)) {
+    let mut target = None;
+    let mut chars = value.char_indices();
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '@' if target.is_none() => target = Some(index + 1),
+            '+' if target.is_some() => {
+                if let Some(start) = target.take() {
+                    visit(&value[start..index]);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = target {
+        visit(&value[start..]);
+    }
 }
 
 /// Internal function for converting proxies to QuantumultX format

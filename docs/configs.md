@@ -25,6 +25,13 @@ external rule or group lists inherit global values; omission does not clear
 them. External-config fallback and selected-base failures are defined in
 [Client targets](client-targets.md).
 
+The [universal INI](../base/config/universal.ini) includes the
+[main INI](../base/config/main.ini). Each `exclude_proxy_group` in `[custom]`
+names an exact policy to omit. For generated configurations, the converter
+applies the exclusions after list imports and ruleset exclusion validation.
+It removes the group, its rulesets, and `[]` references in other groups.
+Surviving rules, groups, and members keep their order.
+
 Shared bases provide general defaults without personal scripts, rewrites,
 MITM, or scheduled tasks. Keep such additions in an explicitly selected
 scenario base.
@@ -38,9 +45,20 @@ Main and universal select complete native bases with `quanx_rule_base` in their
 Quantumult X branches. Those branches disable server-side rule generation;
 other clients retain scenario-generated policy.
 
+The [universal base](../base/base/quanx-universal.conf) includes the
+[main base](../base/base/quanx-main.conf) with personal add-ons disabled.
+The Quantumult X branch in `universal.ini` lists the native policy names to
+exclude. The exporter removes their definitions, member references, and
+associated local rules and remote resources from the parsed native base.
+Explicit remote assignments use `force-policy` or the parser's `policy` and
+`pset` options. A resource mapping to both excluded and retained policies
+must be split into independently selectable resources before it can be
+pruned.
+
 The Quantumult X exporter treats `[policy]` as a whole section: generated
 groups replace it, while an empty external group list inherits global groups.
-Native scenarios must account for that inheritance.
+A native profile using `exclude_proxy_group` derives its groups from the
+selected base instead of inheriting global groups.
 
 Native bases can use `[server_remote]` to load nodes. Public delivery supplies
 the alias URL with the resolved Target and `list=true`; standalone conversion

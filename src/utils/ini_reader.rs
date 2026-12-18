@@ -464,6 +464,10 @@ impl IniReader {
         Ok(self.content.get(section).cloned().unwrap_or_default())
     }
 
+    pub(crate) fn section_items_mut(&mut self, section: &str) -> Option<&mut Vec<(String, String)>> {
+        self.content.get_mut(section)
+    }
+
     /// Get all items with the same name prefix in a section
     pub fn get_all(&self, section: &str, item_name: &str) -> Result<Vec<String>, IniReaderError> {
         if !self.parsed {

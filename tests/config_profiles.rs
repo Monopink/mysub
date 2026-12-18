@@ -44,6 +44,11 @@ async fn export(
         enable_rule_generator: profile.enable_rule_generator.unwrap_or(true),
         overwrite_original_rules: true,
         clash_new_field_name: true,
+        quanx_excluded_proxy_groups: if *target == SubconverterTarget::QuantumultX {
+            profile.excluded_proxy_groups.clone()
+        } else {
+            Default::default()
+        },
         ..Default::default()
     };
     let groups = &profile.custom_proxy_groups;
@@ -117,11 +122,7 @@ fn policy<'a>(rules: &'a [String], host: &str) -> &'a str {
 }
 
 fn assert_native_quanx(output: &str, personal: bool) {
-    let (global, overseas, domestic) = if personal {
-        ("Global", "Overseas", "Domestic")
-    } else {
-        ("墙外", "海外", "墙内")
-    };
+    let (global, overseas, domestic) = ("Global", "Overseas", "Domestic");
     assert!(section(output, "server_local").is_empty());
     let resources = section(output, "server_remote");
     assert_eq!(resources.len(), 1);
@@ -239,12 +240,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
     ] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
-    let other_language = if personal {
-        ["墙外", "海外", "墙内"]
-    } else {
-        ["Global", "Overseas", "Domestic"]
-    };
-    for removed in other_language {
+    for removed in ["墙外", "海外", "墙内"] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
     for special in [
@@ -266,11 +262,11 @@ fn assert_native_quanx(output: &str, personal: bool) {
         .find(|line| line.contains("tag=Zalo,"))
         .unwrap_or_else(|| panic!("missing Zalo resource"));
     assert!(
-        zalo.contains("/rule/Clash/Zalo/Zalo.list#policy=Zalo"),
+        zalo.contains("/rule/QuantumultX/Zalo/Zalo.list"),
         "{zalo}"
     );
     assert!(zalo.contains("opt-parser=true"));
-    assert_eq!(zalo.ends_with("enabled=true"), !personal);
+    assert!(zalo.ends_with("enabled=false"));
     assert!(!filters.iter().any(|line| line.contains("tw_website.list")));
     // Check repository-owned domain resources offline. External resources and
     // client-specific local/remote priority still need device verification.
@@ -525,6 +521,66 @@ fn assert_native_quanx(output: &str, personal: bool) {
 }
 
 #[tokio::test]
+async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
+    for target in ["clash", "shadowrocket", "surge", "loon", "surfboard"] {
+        let mut args = TemplateArgs::default();
+        args.request_params.target = Some(target.into());
+        let main = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+            .await
+            .unwrap();
+        let universal =
+            ExternalSettings::load_from_file("embedded://base/config/universal.ini", &args)
+                .await
+                .unwrap();
+
+        let excluded = &universal.excluded_proxy_groups;
+        assert!(!excluded.is_empty());
+        assert_eq!(universal.tpl_args, main.tpl_args);
+        assert_eq!(universal.enable_rule_generator, main.enable_rule_generator);
+        for name in excluded {
+            assert!(main.custom_proxy_groups.iter().any(|group| group.name == *name));
+        }
+        assert_eq!(
+            universal.custom_rulesets,
+            main.custom_rulesets
+                .into_iter()
+                .filter(|rule| !excluded.contains(&rule.group))
+                .collect::<Vec<_>>()
+        );
+        assert!(universal
+            .custom_rulesets
+            .iter()
+            .any(|rule| rule.group == "🛫 海外" && rule.url.ends_with("/ai_platform.list")));
+
+        let retained: Vec<_> = main
+            .custom_proxy_groups
+            .into_iter()
+            .filter(|group| !excluded.contains(&group.name))
+            .collect();
+        assert_eq!(universal.custom_proxy_groups.len(), retained.len());
+        for (actual, expected) in universal.custom_proxy_groups.iter().zip(retained) {
+            assert_eq!(actual.name, expected.name);
+            assert_eq!(actual.group_type, expected.group_type);
+            assert_eq!(actual.url, expected.url);
+            assert_eq!(actual.interval, expected.interval);
+            assert_eq!(actual.timeout, expected.timeout);
+            assert_eq!(actual.tolerance, expected.tolerance);
+            assert_eq!(actual.lazy, expected.lazy);
+            let members: Vec<_> = expected
+                .proxies
+                .into_iter()
+                .filter(|member| {
+                    !member
+                        .strip_prefix("[]")
+                        .is_some_and(|name| excluded.contains(name))
+                })
+                .collect();
+            assert_eq!(actual.proxies, members, "{}", actual.name);
+        }
+    }
+}
+
+#[tokio::test]
 async fn universal_quanx_uses_its_own_native_template() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("quanx".into());
@@ -534,6 +590,10 @@ async fn universal_quanx_uses_its_own_native_template() {
     assert!(profile.custom_proxy_groups.is_empty());
     assert!(profile.custom_rulesets.is_empty());
     assert_eq!(profile.enable_rule_generator, Some(false));
+    assert_eq!(
+        profile.quanx_rule_base,
+        "embedded://base/base/quanx-universal.conf"
+    );
     let output = export(&profile, &[], &SubconverterTarget::QuantumultX).await;
     assert_native_quanx(&output, false);
 }
