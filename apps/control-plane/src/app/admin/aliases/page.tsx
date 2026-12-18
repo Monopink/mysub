@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { AliasMapping, Profile } from "@/modules/subscription/domain/entities";
+import type { AliasMapping, Profile, Template } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -17,12 +17,15 @@ import {
   formatApiError,
   listAliases,
   listProfiles,
+  listTemplates,
   removeAlias,
   updateAlias,
 } from "@/app/admin/_lib/api";
 import { Modal } from "@/app/admin/_components/modal";
+import { formatAlias } from "@/app/admin/_lib/format-alias";
 import {
   InlineError,
+  LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
 
@@ -43,6 +46,7 @@ const EMPTY_FORM: FormValue = {
 export default function AliasesPage() {
   const [items, setItems] = useState<AliasMapping[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingAlias, setDeletingAlias] = useState("");
@@ -58,18 +62,27 @@ export default function AliasesPage() {
     () => profiles.map((item) => ({ id: item.id, label: item.name })),
     [profiles]
   );
-  const profileNameById = useMemo(
-    () => new Map(profiles.map((item) => [item.id, item.name])),
+  const profilesById = useMemo(
+    () => new Map(profiles.map((item) => [item.id, item])),
     [profiles]
+  );
+  const configNamesById = useMemo(
+    () => new Map(templates.map((item) => [item.id, item.name])),
+    [templates]
   );
 
   async function refresh() {
     try {
       setLoading(true);
       setError("");
-      const [aliases, allProfiles] = await Promise.all([listAliases(), listProfiles()]);
+      const [aliases, allProfiles, allTemplates] = await Promise.all([
+        listAliases(),
+        listProfiles(),
+        listTemplates(),
+      ]);
       setItems(aliases);
       setProfiles(allProfiles);
+      setTemplates(allTemplates);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -100,6 +113,16 @@ export default function AliasesPage() {
     setEditingAlias(item.alias);
     setOpen(true);
     setError("");
+  }
+
+  async function copySubscriptionLink(alias: string) {
+    const url = new URL(`/${encodeURIComponent(alias)}`, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      toast.success("Subscription link copied");
+    } catch {
+      toast.error("Failed to copy subscription link");
+    }
   }
 
   async function onSubmit(value: FormValue) {
@@ -177,34 +200,76 @@ export default function AliasesPage() {
                 <TR>
                   <TH>Alias</TH>
                   <TH>Profile</TH>
-                  <TH>Description</TH>
                   <TH>Updated At</TH>
-                  <TH>Actions</TH>
+                  <TH className="w-px">Actions</TH>
                 </TR>
               </THead>
               <TBody>
-                {items.map((item) => (
-                  <TR key={item.alias}>
-                    <TD>{item.alias}</TD>
-                    <TD>{profileNameById.get(item.profileId) ?? item.profileId}</TD>
-                    <TD>{item.description ?? ""}</TD>
-                    <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
-                    <TD>
-                      <div className="flex gap-2">
-                        <Button variant="outline" onClick={() => openEdit(item)}>
-                          Edit
-                        </Button>
-                        <Button
-                          variant="destructive"
-                          onClick={() => onDelete(item.alias)}
-                          disabled={deletingAlias === item.alias}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </TD>
-                  </TR>
-                ))}
+                {items.map((item) => {
+                  const profile = profilesById.get(item.profileId);
+
+                  return (
+                    <TR key={item.alias}>
+                      <TD className="max-w-xs [overflow-wrap:anywhere]">
+                        {formatAlias(item.alias, item.description)}
+                      </TD>
+                      <TD>
+                        <div className="font-medium">{profile?.name ?? item.profileId}</div>
+                        {profile ? (
+                          <div className="text-xs text-[var(--muted-foreground)]">
+                            {configNamesById.get(profile.templateId) ?? profile.templateId}
+                            {" · "}
+                            {profile.target === "auto" ? "Auto" : profile.target}
+                          </div>
+                        ) : null}
+                      </TD>
+                      <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
+                      <TD>
+                        <div className="flex justify-end gap-2 whitespace-nowrap">
+                          <Button
+                            variant="outline"
+                            className="w-9 px-0"
+                            aria-label="Copy subscription link"
+                            title="Copy subscription link"
+                            onClick={() => void copySubscriptionLink(item.alias)}
+                          >
+                            <svg
+                              aria-hidden="true"
+                              className="size-4"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                            </svg>
+                          </Button>
+                          <Button variant="outline" onClick={() => openEdit(item)}>
+                            Edit
+                          </Button>
+                          {profile ? (
+                            <LinkButton
+                              href={`/admin/profiles/${encodeURIComponent(profile.id)}/edit`}
+                              variant="outline"
+                            >
+                              Edit Profile
+                            </LinkButton>
+                          ) : null}
+                          <Button
+                            variant="destructive"
+                            onClick={() => onDelete(item.alias)}
+                            disabled={deletingAlias === item.alias}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      </TD>
+                    </TR>
+                  );
+                })}
               </TBody>
             </Table>
           </div>

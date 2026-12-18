@@ -83,7 +83,7 @@ export default function SourcesPage() {
                   <TH>Tags</TH>
                   <TH>Enabled</TH>
                   <TH>Updated At</TH>
-                  <TH>Actions</TH>
+                  <TH className="w-px">Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -98,7 +98,7 @@ export default function SourcesPage() {
                     <TD>{item.enabled ? "yes" : "no"}</TD>
                     <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                     <TD>
-                      <div className="flex gap-2">
+                      <div className="flex justify-end gap-2 whitespace-nowrap">
                         <LinkButton
                           href={`/admin/sources/${encodeURIComponent(item.id)}/edit`}
                           variant="outline"

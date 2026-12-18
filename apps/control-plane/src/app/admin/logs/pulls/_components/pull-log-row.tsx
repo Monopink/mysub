@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import type { PullLogEntry } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { TD, TR } from "@/components/ui/table";
+import { formatAlias } from "@/app/admin/_lib/format-alias";
 import { cn } from "@/lib/utils";
 
 function formatBytes(bytes: number): string {
@@ -150,9 +151,11 @@ export function PullLogRow({
 }) {
   const detailsId = useId();
   const date = new Date(item.ts);
-  const recordedDescription = item.aliasDescription?.trim();
-  const description =
-    recordedDescription || item.currentAliasDescription?.trim();
+  const aliasAtDownload = formatAlias(item.alias, item.aliasDescription);
+  const aliasLabel = formatAlias(
+    item.alias,
+    item.aliasDescription?.trim() || item.currentAliasDescription
+  );
   const profileName = item.profileName?.trim();
   const statusColor =
     item.status >= 500
@@ -185,18 +188,10 @@ export function PullLogRow({
         <TD>
           <div
             className="line-clamp-2 whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
-            title={description || item.alias}
+            title={aliasLabel}
           >
-            {description || item.alias}
+            {aliasLabel}
           </div>
-          {description && (
-            <div
-              className="mt-1 truncate font-mono text-xs leading-5 text-[var(--muted-foreground)]"
-              title={item.alias}
-            >
-              {item.alias}
-            </div>
-          )}
         </TD>
         <TD>
           <div
@@ -217,7 +212,7 @@ export function PullLogRow({
           </span>
           {item.error && (
             <div
-              className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--danger)] [overflow-wrap:anywhere]"
+              className="mt-1 truncate text-xs leading-5 text-[var(--danger)]"
               title={item.error}
             >
               {item.error}
@@ -246,7 +241,7 @@ export function PullLogRow({
             )}
           </div>
         </TD>
-        <TD>
+        <TD className="text-right">
           <Button
             variant="outline"
             className="h-7 px-2 text-xs"
@@ -295,18 +290,7 @@ export function PullLogRow({
                       : "Not recorded"
                 }
               />
-              <DetailField
-                label="Description at download"
-                value={item.aliasDescription || "Description not recorded"}
-              />
-              <DetailField label="Alias" value={item.alias} monospace />
-              {!recordedDescription && description && (
-                <DetailField
-                  label="Current description"
-                  value={description}
-                  wide
-                />
-              )}
+              <DetailField label="Alias at download" value={aliasAtDownload} />
               <DetailField label="IP" value={item.ip} copy monospace />
               <DetailField label="Timestamp" value={item.ts} monospace />
               <DetailField

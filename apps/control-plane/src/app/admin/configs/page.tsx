@@ -82,7 +82,7 @@ export default function TemplatesPage() {
                   <TH>Ref</TH>
                   <TH>Enabled</TH>
                   <TH>Updated At</TH>
-                  <TH>Actions</TH>
+                  <TH className="w-px">Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -96,7 +96,7 @@ export default function TemplatesPage() {
                     <TD>{item.enabled ? "yes" : "no"}</TD>
                     <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                     <TD>
-                      <div className="flex gap-2">
+                      <div className="flex justify-end gap-2 whitespace-nowrap">
                         <LinkButton
                           href={`/admin/configs/${encodeURIComponent(item.id)}/edit`}
                           variant="outline"

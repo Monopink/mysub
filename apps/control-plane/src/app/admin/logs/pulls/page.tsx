@@ -223,7 +223,7 @@ export default function PullLogsPage() {
               <colgroup>
                 <col className="w-[120px]" />
                 <col className="w-[190px]" />
-                <col className="w-[220px]" />
+                <col />
                 <col className="w-[116px]" />
                 <col className="w-[112px]" />
                 <col className="w-[184px]" />
