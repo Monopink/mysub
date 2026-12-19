@@ -70,7 +70,9 @@ pub fn ruleset_to_yaml(
             );
             continue;
         }
-        let inline = content.strip_prefix("[]");
+        let inline = content
+            .strip_prefix("[]")
+            .filter(|_| ruleset.rule_path.is_empty());
         let converted = match inline {
             Some(rule) => rule.to_owned(),
             None => convert_ruleset(&content, ruleset.rule_type),
@@ -81,7 +83,7 @@ pub fn ruleset_to_yaml(
             }
             let line = line.split_once(" //").map_or(line, |(rule, _)| rule).trim();
             let kind = line.split(',').next().unwrap_or("");
-            if !dialect.supports(kind) {
+            if line.is_empty() || (inline.is_none() && !dialect.supports(kind)) {
                 continue;
             }
             let line = if kind == "FINAL" {
@@ -140,5 +142,28 @@ mod tests {
         );
         assert_eq!(clash.len(), 3);
         assert_eq!(clash[2], "MATCH,Office");
+    }
+
+    #[test]
+    fn yaml_passes_through_inline_rules_and_filters_external_rulesets() {
+        let mut inline = RulesetContent::new("", "Domestic");
+        inline.set_rule_content("[]GEOSITE,geolocation-cn");
+        let mut external = RulesetContent::new("external.list", "Default");
+        external.set_rule_content("DOMAIN,example.com\nGEOSITE,geolocation-cn");
+        let sources = [inline, external];
+
+        for (dialect, field) in [
+            (YamlRuleDialect::Clash, "rules"),
+            (YamlRuleDialect::Clash, "Rule"),
+            (YamlRuleDialect::Shadowrocket, "rules"),
+        ] {
+            assert_eq!(
+                ruleset_to_yaml(&Value::Null, &sources, true, field, dialect),
+                [
+                    "GEOSITE,geolocation-cn,Domestic",
+                    "DOMAIN,example.com,Default",
+                ]
+            );
+        }
     }
 }

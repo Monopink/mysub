@@ -145,6 +145,7 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
         ("notebooklm.google.com", "🛫 海外"),
         ("lens.l.google.com", "🔍 Google"),
         ("www.google.co.jp", "🔍 Google"),
+        ("t.me", "✈️ Telegram"),
         ("www.reddit.com", "🌐 墙外"),
         ("unrelated.akamaized.net", "🌐 墙外"),
         ("unrelated.edgesuite.net", "🌐 墙外"),
@@ -152,8 +153,23 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
     ] {
         assert_eq!(domain_group(rules, host), expected, "{host}");
     }
-    assert_eq!(rules[rules.len() - 2], "GEOIP,CN,🧱 墙内,no-resolve");
-    assert_eq!(rules.last().unwrap(), "MATCH,🌐 墙外");
+    let domestic_fallback = rules.len() - 3;
+    for rule in [
+        "IP-CIDR,91.108.0.0/16,✈️ Telegram,no-resolve",
+        "IP-CIDR6,2001:67c:4e8::/48,✈️ Telegram,no-resolve",
+    ] {
+        assert!(rules[..domestic_fallback]
+            .iter()
+            .any(|entry| entry.as_str() == Some(rule)));
+    }
+    assert_eq!(
+        rules[domestic_fallback..],
+        [
+            "GEOSITE,geolocation-cn,🧱 墙内",
+            "GEOIP,CN,🧱 墙内,no-resolve",
+            "MATCH,🌐 墙外",
+        ]
+    );
     for root in ["akamaized.net", "edgesuite.net", "akamaihd.net"] {
         assert!(!rules.iter().any(|rule| rule
             .as_str()

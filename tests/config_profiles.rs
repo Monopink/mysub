@@ -666,7 +666,7 @@ fn nobase_uses_main_policy_without_scenario_bases() {
         "quanx",
     ] {
         let mut args = TemplateArgs::default();
-        args.request_params.target = Some(if target == "quanx" { "clash" } else { target }.into());
+        args.request_params.target = Some(if target == "quanx" { "surge" } else { target }.into());
         let main = render_template(include_str!("../base/config/main.ini"), &args, "base").unwrap();
         args.request_params.target = Some(target.into());
         let nobase =
@@ -688,6 +688,36 @@ fn nobase_uses_main_policy_without_scenario_bases() {
             .filter(|line| !line.is_empty() && !line.starts_with(';'))
             .collect();
         assert_eq!(actual, expected, "{target}");
+    }
+}
+
+#[test]
+fn templates_select_domestic_geosite() {
+    for (target, new_name, expected) in [
+        ("clash", None, true),
+        ("clash", Some(true), true),
+        ("clash", Some(false), false),
+        ("clashr", Some(true), false),
+        ("shadowrocket", None, false),
+        ("surge", None, false),
+        ("loon", None, false),
+        ("surfboard", None, false),
+        ("quanx", None, false),
+    ] {
+        let mut args = TemplateArgs::default();
+        args.request_params.target = Some(target.into());
+        args.request_params.new_name = new_name;
+        for (template, policy) in [
+            (include_str!("../base/config/shared.ini"), "🧱 墙内"),
+            (include_str!("../base/config/beginner.ini"), "DIRECT"),
+        ] {
+            let rendered = render_template(template, &args, "base").unwrap();
+            assert_eq!(
+                rendered.contains(&format!("ruleset={policy},[]GEOSITE,geolocation-cn")),
+                expected,
+                "{policy} {target} {new_name:?}"
+            );
+        }
     }
 }
 
@@ -743,6 +773,12 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
         };
         assert!(policy(&rules, "printer.lan").eq_ignore_ascii_case("direct"));
         assert_eq!(policy(&rules, "unlisted.example"), "🌐 墙外");
+        assert_eq!(
+            rules.iter().any(|rule| rule.starts_with("GEOSITE,")),
+            target == SubconverterTarget::Clash,
+            "{}",
+            target.to_str()
+        );
     }
 }
 
@@ -960,6 +996,13 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             assert_eq!(policy(&rules, "printer.lan"), direct);
             if name == "beginner" {
                 assert_eq!(policy(&rules, "www.example.cn"), direct);
+                if target == SubconverterTarget::Clash {
+                    assert!(rules.ends_with(&[
+                        "GEOSITE,geolocation-cn,DIRECT".into(),
+                        "GEOIP,CN,DIRECT,no-resolve".into(),
+                        "MATCH,节点选择".into(),
+                    ]));
+                }
             }
             if matches!(name, "beginner" | "office") {
                 let explicit_rules = &rules[..rules.len() - 1];
