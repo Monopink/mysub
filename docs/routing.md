@@ -17,6 +17,14 @@ GeoIP check against an available destination IP. Unmatched traffic uses the
 default proxy group. Keep explicit proxy overrides for hosts that would
 otherwise match a later domestic policy.
 
+The shared policy and Beginner add a GeoSite domestic fallback before the GeoIP
+check in modern Clash output. This covers domains missed by the subscription
+lists while preserving earlier application rules. Use a Mihomo client with a
+GeoSite database that contains the configured category.
+
+In Clash output, Telegram's destination IP rules use `no-resolve` to match an
+available IP without forcing DNS before the domestic fallback.
+
 Public CDN roots are shared infrastructure, not evidence of download traffic or
 location. Prefer verified payload hosts and service-owned suffixes. Keep legacy
 network rules in their intended position; moving a broad rule earlier can alter
@@ -28,6 +36,10 @@ sources, group members, and order live in the
 Office's different routing contract is defined in [Office policy](office.md).
 
 ## Exclusions and client export
+
+YAML export writes explicit `[]` inline rules with their configured policy.
+Templates select which client-specific inline rules to declare. External
+rulesets go through the target's rule type filter.
 
 An exclusion belongs to an exact source reference, including its format prefix.
 It matches a complete normalized rule, not a domain subtree; removing a parent

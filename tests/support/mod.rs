@@ -46,6 +46,10 @@ pub fn source_fixture(source: &str) -> &'static str {
              DOMAIN-SUFFIX,steamcommunity-a.akamaihd.net"
         }
         "LanZouYun.list" => "DOMAIN-SUFFIX,ilanzou.com",
+        "Telegram.list" => {
+            "DOMAIN-SUFFIX,t.me\nIP-CIDR,91.108.0.0/16,no-resolve\n\
+             IP-CIDR6,2001:67c:4e8::/48,no-resolve"
+        }
         "Telegram.yaml" => "payload:\n  - DOMAIN-SUFFIX,t.me\n  - IP-CIDR,91.108.56.0/22\n",
         _ => "# No sample rules from this source\n",
     }
