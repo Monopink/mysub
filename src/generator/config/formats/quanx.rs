@@ -50,8 +50,10 @@ pub async fn proxy_to_quanx(
 
     // Parse base configuration if not in nodelist mode
     if !ext.nodelist {
-        ini.parse(base_conf)
-            .map_err(|error| format!("Invalid Quantumult X base: {error}"))?;
+        if !base_conf.is_empty() {
+            ini.parse(base_conf)
+                .map_err(|error| format!("Invalid Quantumult X base: {error}"))?;
+        }
         if !ext.quanx_excluded_proxy_groups.is_empty() {
             prune_native_policies(&mut ini, &ext.quanx_excluded_proxy_groups)?;
         }

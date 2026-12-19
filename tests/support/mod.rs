@@ -28,6 +28,7 @@ pub fn source_fixture(source: &str) -> &'static str {
              DOMAIN-SUFFIX,spoprod-a.akamaihd.net"
         }
         "OneDrive.list" => "DOMAIN-SUFFIX,spoprod-a.akamaihd.net\nDOMAIN-SUFFIX,onedrive.com",
+        "iCloudPrivateRelay.list" => "DOMAIN,mask.icloud.com",
         "Apple.list" => {
             "DOMAIN-SUFFIX,apple.com\nDOMAIN-SUFFIX,cdn-apple.com\n\
              DOMAIN,apple-events.akamaized.net"

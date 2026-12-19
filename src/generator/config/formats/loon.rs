@@ -41,7 +41,7 @@ pub async fn proxy_to_loon(
     ini.add_direct_save_section("Plugin");
 
     // Parse base configuration
-    if ini.parse(base_conf).is_err() && !ext.nodelist {
+    if !ext.nodelist && !base_conf.is_empty() && ini.parse(base_conf).is_err() {
         error!(
             "Loon base loader failed with error: {}",
             ini.get_last_error()

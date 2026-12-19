@@ -8,7 +8,7 @@ use libsubconverter::interfaces::subconverter::RuleBases;
 use libsubconverter::models::{ExtraSettings, RulesetContent};
 use libsubconverter::rulesets::ruleset::refresh_rulesets;
 use libsubconverter::settings::external::external_struct::ExternalSettings;
-use libsubconverter::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use libsubconverter::{render_template, Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
 mod support;
@@ -29,6 +29,7 @@ async fn export(
     profile: &ExternalSettings,
     content: &[RulesetContent],
     target: &SubconverterTarget,
+    with_base: bool,
 ) -> String {
     let mut bases = RuleBases::default();
     bases.apply_external_bases(profile, "base").await;
@@ -37,7 +38,7 @@ async fn export(
     args.local_vars = profile.tpl_args.clone().unwrap_or_default();
     args.node_list_url = Some("https://sub.example/phone?target=quanx&list=true".into());
     let base = bases.get_base_content(target, Some(&args)).await.unwrap();
-    assert!(!base.is_empty(), "missing {} template", target.to_str());
+    assert_eq!(!base.is_empty(), with_base, "{} template", target.to_str());
     let mut nodes = vec![node()];
     let mut content = content.to_vec();
     let mut extra = ExtraSettings {
@@ -45,7 +46,9 @@ async fn export(
         overwrite_original_rules: true,
         clash_new_field_name: true,
         quanx_node_delivery: profile.quanx_node_delivery,
-        quanx_excluded_proxy_groups: if *target == SubconverterTarget::QuantumultX {
+        quanx_excluded_proxy_groups: if *target == SubconverterTarget::QuantumultX
+            && profile.enable_rule_generator == Some(false)
+        {
             profile.excluded_proxy_groups.clone()
         } else {
             Default::default()
@@ -87,7 +90,9 @@ async fn export(
             let output = proxy_to_quanx(&mut nodes, &base, &mut content, groups, &mut extra)
                 .await
                 .unwrap();
-            assert_quanx_structure(&output);
+            if with_base {
+                assert_quanx_structure(&output);
+            }
             output
         }
         _ => unreachable!(),
@@ -421,11 +426,10 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(domestic_ip.contains("inserted-resource=false"));
     assert!(domestic_ip.contains(&format!("force-policy={domestic},")));
     assert!(resource_position("/BlockHttpDNS/") < resource_position("FILTER_REGION,"));
+    assert!(!filters
+        .iter()
+        .any(|line| line.contains("/one_click_login.list")));
     if personal {
-        let one_click = filters[resource_position("/base/rules/common/one_click_login.list")];
-        assert!(one_click.contains("#policy=reject"));
-        assert!(one_click.contains("opt-parser=true"));
-        assert!(one_click.ends_with("enabled=false"));
         let overseas_resource = filters[resource_position("/base/rules/common/overseas.list")];
         assert!(overseas_resource.contains("#policy=Overseas"));
         assert!(overseas_resource.contains("opt-parser=true"));
@@ -541,10 +545,6 @@ fn assert_native_quanx(output: &str, personal: bool) {
         assert!(filters
             .iter()
             .any(|line| line.contains("tag=Privacy") && line.ends_with("enabled=false")));
-        assert!(filters
-            .iter()
-            .any(|line| line.contains("tag=Block One-Click Login")
-                && line.ends_with("enabled=false")));
         assert!(section(output, "rewrite_remote")
             .iter()
             .any(|line| line.ends_with("enabled=false")));
@@ -579,9 +579,24 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert!(!excluded.is_empty());
         assert_eq!(universal.tpl_args, main.tpl_args);
         assert_eq!(universal.enable_rule_generator, main.enable_rule_generator);
-        for name in excluded {
-            assert!(main.custom_proxy_groups.iter().any(|group| group.name == *name));
+        assert!(main.excluded_proxy_groups.is_subset(excluded));
+        for name in excluded.difference(&main.excluded_proxy_groups) {
+            assert!(main
+                .custom_proxy_groups
+                .iter()
+                .any(|group| group.name == *name));
         }
+        assert!(!universal
+            .custom_proxy_groups
+            .iter()
+            .any(|group| group.name == "🔒 iCloud PR"));
+        assert_eq!(
+            universal
+                .custom_proxy_groups
+                .iter()
+                .any(|group| group.name == "📵 手机号一键登录"),
+            target == "shadowrocket"
+        );
         assert_eq!(
             universal.custom_rulesets,
             main.custom_rulesets
@@ -636,8 +651,99 @@ async fn universal_quanx_uses_its_own_native_template() {
         profile.quanx_rule_base,
         "embedded://base/base/quanx-universal.conf"
     );
-    let output = export(&profile, &[], &SubconverterTarget::QuantumultX).await;
+    let output = export(&profile, &[], &SubconverterTarget::QuantumultX, true).await;
     assert_native_quanx(&output, false);
+}
+
+#[test]
+fn nobase_uses_main_policy_without_scenario_bases() {
+    for target in [
+        "clash",
+        "shadowrocket",
+        "surge",
+        "loon",
+        "surfboard",
+        "quanx",
+    ] {
+        let mut args = TemplateArgs::default();
+        args.request_params.target = Some(if target == "quanx" { "clash" } else { target }.into());
+        let main = render_template(include_str!("../base/config/main.ini"), &args, "base").unwrap();
+        args.request_params.target = Some(target.into());
+        let nobase =
+            render_template(include_str!("../base/config/nobase.ini"), &args, "base").unwrap();
+
+        let expected: Vec<_> = main
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with(';'))
+            .filter(|line| {
+                !line
+                    .split_once('=')
+                    .is_some_and(|(key, _)| key.ends_with("_rule_base"))
+            })
+            .collect();
+        let actual: Vec<_> = nobase
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with(';'))
+            .collect();
+        assert_eq!(actual, expected, "{target}");
+    }
+}
+
+#[tokio::test]
+async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
+    for target in [
+        SubconverterTarget::Clash,
+        SubconverterTarget::Shadowrocket,
+        SubconverterTarget::Surge(3),
+        SubconverterTarget::Loon,
+        SubconverterTarget::QuantumultX,
+        SubconverterTarget::Surfboard,
+    ] {
+        let mut args = TemplateArgs::default();
+        args.request_params.target = Some(target.to_str());
+        let profile = ExternalSettings::load_from_file("embedded://base/config/nobase.ini", &args)
+            .await
+            .unwrap();
+        assert_eq!(profile.enable_rule_generator, Some(true));
+        let configs: Vec<_> = profile
+            .custom_rulesets
+            .iter()
+            .filter(|rule| rule.url.starts_with("[]") || rule.url.starts_with("embedded://"))
+            .cloned()
+            .collect();
+        let mut content = Vec::new();
+        let report = refresh_rulesets(&configs, &mut content).await;
+        assert_eq!(report.fetch_ok + report.inline, configs.len());
+
+        let output = export(&profile, &content, &target, false).await;
+        assert!(output.contains(&node().remark), "{}", target.to_str());
+        let rules: Vec<String> = if target.is_clash() || target == SubconverterTarget::Shadowrocket
+        {
+            let yaml: Value = serde_yaml::from_str(&output).unwrap();
+            assert_eq!(yaml["proxy-groups"][0]["name"], "🌐 墙外");
+            assert!(yaml.get("dns").is_none());
+            serde_yaml::from_value(yaml["rules"].clone()).unwrap()
+        } else {
+            let (groups, rules) = if target == SubconverterTarget::QuantumultX {
+                assert!(!section(&output, "server_local").is_empty());
+                assert!(section(&output, "server_remote").is_empty());
+                ("policy", "filter_local")
+            } else {
+                ("Proxy Group", "Rule")
+            };
+            assert!(section(&output, groups)
+                .iter()
+                .any(|line| line.contains("🌐 墙外")));
+            section(&output, rules)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        assert!(policy(&rules, "printer.lan").eq_ignore_ascii_case("direct"));
+        assert_eq!(policy(&rules, "unlisted.example"), "🌐 墙外");
+    }
 }
 
 #[tokio::test]
@@ -681,7 +787,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             assert_eq!(report.fetch_fail, 0, "{name}: {:?}", report.failed_urls);
             assert_eq!(report.fetch_ok + report.inline, configs.len());
 
-            let output = export(&profile, &content, &target).await;
+            let output = export(&profile, &content, &target, true).await;
             if name == "main" && target == SubconverterTarget::QuantumultX {
                 assert!(profile.custom_proxy_groups.is_empty());
                 assert!(profile.custom_rulesets.is_empty());
@@ -914,10 +1020,31 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 }
             }
             if name == "main" {
-                if target != SubconverterTarget::QuantumultX {
-                    for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
-                        assert_eq!(policy(&rules, host), "🛫 海外", "{host}");
-                    }
+                for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
+                    assert_eq!(policy(&rules, host), "🛫 海外", "{host}");
+                }
+                let shadowrocket = target == SubconverterTarget::Shadowrocket;
+                for (group, source) in [
+                    ("📵 手机号一键登录", "/one_click_login.list"),
+                    ("🔒 iCloud PR", "/iCloudPrivateRelay.list"),
+                ] {
+                    assert_eq!(
+                        group_names.iter().any(|name| name == group),
+                        shadowrocket,
+                        "{}: {group}",
+                        target.to_str()
+                    );
+                    assert_eq!(
+                        profile
+                            .custom_rulesets
+                            .iter()
+                            .any(|rule| rule.url.ends_with(source)),
+                        shadowrocket,
+                        "{}: {source}",
+                        target.to_str()
+                    );
+                }
+                if shadowrocket {
                     for host in [
                         "config.cmpassport.com",
                         "opencloud.wostore.cn",
@@ -927,6 +1054,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     ] {
                         assert_eq!(policy(&rules, host), "📵 手机号一键登录", "{host}");
                     }
+                    assert_eq!(policy(&rules, "mask.icloud.com"), "🔒 iCloud PR");
                 }
                 assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "🌩️ OneDrive");
                 assert_eq!(policy(&rules, "download.microsoft.com"), "🧱 墙内");

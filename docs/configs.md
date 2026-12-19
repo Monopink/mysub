@@ -25,12 +25,17 @@ external rule or group lists inherit global values; omission does not clear
 them. External-config fallback and selected-base failures are defined in
 [Client targets](client-targets.md).
 
-The [universal INI](../base/config/universal.ini) includes the
-[main INI](../base/config/main.ini). Each `exclude_proxy_group` in `[custom]`
-names an exact policy to omit. For generated configurations, the converter
-applies the exclusions after list imports and ruleset exclusion validation.
-It removes the group, its rulesets, and `[]` references in other groups.
-Surviving rules, groups, and members keep their order.
+Main, universal, and nobase share the rule order and target-specific policy in
+the [shared policy template](../base/config/shared.ini). Universal adds
+policy exclusions. Nobase omits scenario base references and inherits any
+configured global base. When neither level supplies a base, configure DNS and
+VPN/TUN interception on the device as needed.
+
+Each `exclude_proxy_group` in `[custom]` names an exact policy to omit.
+For generated configurations, the converter applies the exclusions after list
+imports and ruleset exclusion validation. It removes the group, its rulesets,
+and `[]` references in other groups. Surviving rules, groups, and members
+keep their order.
 
 Shared bases provide general defaults without personal scripts, rewrites,
 MITM, or scheduled tasks. Keep such additions in an explicitly selected
@@ -41,9 +46,10 @@ required. Keep certificate material and passphrases on the device.
 
 ## Quantumult X native scenarios
 
-Main and universal select complete native bases with `quanx_rule_base` in their
-Quantumult X branches. Those branches disable server-side rule generation;
-other clients retain scenario-generated policy.
+Main and universal each supply a native base to the shared template.
+The Quantumult X branch selects that base and disables server-side rule
+generation. Nobase uses the shared generated policy and delivers nodes inline
+for Quantumult X.
 
 The [universal base](../base/base/quanx-universal.conf) includes the
 [main base](../base/base/quanx-main.conf) with personal add-ons disabled.
