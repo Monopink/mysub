@@ -403,7 +403,7 @@ mod tests {
     async fn refresh_preserves_input_order_and_does_not_filter_shared_cache() {
         use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 
-        let source = "embedded://base/rules/clash/download.list";
+        let source = "embedded://base/rules/clash/domestic.list";
         let configs = vec![
             RulesetConfig {
                 group: "Filtered".into(),

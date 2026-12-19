@@ -412,8 +412,9 @@ fn assert_native_quanx(output: &str, personal: bool) {
             "{resource}"
         );
     }
-    assert!(resource_position("/compatibility.list") < resource_position("tag=Advertising,"));
-    assert!(!filters[resource_position("/compatibility.list")].contains("force-policy="));
+    let domestic_position = resource_position("/base/rules/quanx/domestic.list");
+    assert!(domestic_position < resource_position("tag=Advertising,"));
+    assert!(!filters[domestic_position].contains("force-policy="));
     assert!(resource_position("/google-region.list") < resource_position("/Direct/"));
     let domestic_ip = filters.last().unwrap();
     assert!(domestic_ip.starts_with("FILTER_REGION,"));
@@ -425,10 +426,10 @@ fn assert_native_quanx(output: &str, personal: bool) {
         assert!(one_click.contains("#policy=reject"));
         assert!(one_click.contains("opt-parser=true"));
         assert!(one_click.ends_with("enabled=false"));
-        let ai_platform = filters[resource_position("/base/rules/common/ai_platform.list")];
-        assert!(ai_platform.contains("#policy=Overseas"));
-        assert!(ai_platform.contains("opt-parser=true"));
-        assert!(ai_platform.ends_with("enabled=true"));
+        let overseas_resource = filters[resource_position("/base/rules/common/overseas.list")];
+        assert!(overseas_resource.contains("#policy=Overseas"));
+        assert!(overseas_resource.contains("opt-parser=true"));
+        assert!(overseas_resource.ends_with("enabled=true"));
         let provider_block =
             filters[resource_position("/base/rules/common/proxy_provider_block.list")];
         assert!(provider_block.contains("#policy=Audits"));
@@ -591,7 +592,7 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert!(universal
             .custom_rulesets
             .iter()
-            .any(|rule| rule.group == "🛫 海外" && rule.url.ends_with("/ai_platform.list")));
+            .any(|rule| rule.group == "🛫 海外" && rule.url.ends_with("/common/overseas.list")));
 
         let retained: Vec<_> = main
             .custom_proxy_groups
@@ -854,6 +855,24 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             if name == "beginner" {
                 assert_eq!(policy(&rules, "www.example.cn"), direct);
             }
+            if matches!(name, "beginner" | "office") {
+                let explicit_rules = &rules[..rules.len() - 1];
+                let proxy = if home_selection {
+                    "PROXY"
+                } else {
+                    "节点选择"
+                };
+                for host in ["www.tiktok.com", "api.isnssdk.com"] {
+                    assert_eq!(policy(explicit_rules, host), proxy, "{name}/{host}");
+                }
+                for host in [
+                    "nydus.battle.net",
+                    "iir.blizzard.com",
+                    "seller.tiktokshopglobalselling.com",
+                ] {
+                    assert_eq!(policy(explicit_rules, host), direct, "{name}/{host}");
+                }
+            }
             for rule in &rules {
                 let fields: Vec<_> = rule.split(',').collect();
                 let destination = if matches!(fields[0], "MATCH" | "FINAL" | "final") {
@@ -910,7 +929,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     }
                 }
                 assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "🌩️ OneDrive");
-                assert_eq!(policy(&rules, "download.microsoft.com"), "🌊 下载");
+                assert_eq!(policy(&rules, "download.microsoft.com"), "🧱 墙内");
                 assert_eq!(policy(&rules, "unrelated.edgesuite.net"), "🌐 墙外");
                 assert_eq!(policy(&rules, "news.rfa.org"), "🙈 机场屏蔽");
                 assert!(rules.iter().any(|line| line.contains("t.me")));

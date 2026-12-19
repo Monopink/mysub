@@ -6,13 +6,13 @@ use libsubconverter::settings::external::external_struct::ExternalSettings;
 use libsubconverter::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
-// These are domain-only rules; destination IPs never expand the proxy allowlist.
 fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
     for rule in rules {
         let parts: Vec<_> = rule.as_str().unwrap().split(',').collect();
         let matched = match parts[0] {
             "DOMAIN" => host == parts[1],
             "DOMAIN-SUFFIX" => host == parts[1] || host.ends_with(&format!(".{}", parts[1])),
+            "IP-CIDR" => false,
             "MATCH" => return parts[1],
             other => panic!("Unexpected rule type {other}"),
         };
@@ -78,12 +78,16 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
     let yaml: Value = serde_yaml::from_str(&output).unwrap();
     let rules = yaml["rules"].as_sequence().unwrap();
     assert_eq!(rules.last().unwrap(), "MATCH,DIRECT");
-    // Every other rule must be a domain allowlist entry for the sole proxy group.
     for rule in &rules[..rules.len() - 1] {
         let parts: Vec<_> = rule.as_str().unwrap().split(',').collect();
-        assert!(matches!(parts[0], "DOMAIN" | "DOMAIN-SUFFIX"));
-        assert_eq!(parts.len(), 3);
-        assert_eq!(parts[2], "节点选择");
+        assert!(
+            matches!(
+                parts.as_slice(),
+                ["DOMAIN" | "DOMAIN-SUFFIX", _, "节点选择" | "DIRECT"]
+                    | ["IP-CIDR", _, "DIRECT", "no-resolve"]
+            ),
+            "unexpected office rule {rule:?}"
+        );
     }
 
     for host in [
@@ -106,7 +110,6 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         "v16.tiktokcdn-us.com",
         "seller.tiktokshop.com",
         "seller.tiktokglobalshop.com",
-        "seller.tiktokshopglobalselling.com",
         "lf16-tiktok-web.ibytedtos.com",
         "lf16-tiktok-common.ibytedtos.com",
         "p16-tiktokcdn-com.akamaized.net",
@@ -114,6 +117,12 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         "vmweb-sg.byteoversea.com",
         "sf16-short-sg.bytedapm.com",
         "lf16.ttwstatic.com",
+        "api.isnssdk.com",
+        "unrelated.byteoversea.com",
+        "unrelated.ibytedtos.com",
+        "unrelated.bytedapm.com",
+        "unrelated.snssdk.com",
+        "sub.lf16-tiktok-web.ibytedtos.com",
         "google.com",
         "www.google.com",
         "www.google.co.jp",
@@ -192,14 +201,9 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         "unrelated.googleusercontent.com",
         "www.capcut.com",
         "www.trae.ai",
-        "unrelated.byteoversea.com",
-        "unrelated.ibytedtos.com",
-        "unrelated.bytedapm.com",
-        "unrelated.snssdk.com",
         "unrelated.akamaized.net",
         "unrelated.akamaihd.net",
         "unrelated.edgesuite.net",
-        "sub.lf16-tiktok-web.ibytedtos.com",
         "api.openai.com",
         "platform.openai.com",
         "sora.com",
@@ -226,16 +230,26 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
     ] {
         assert_eq!(domain_group(rules, host), "DIRECT", "{host}");
     }
-    // Every domain in the shared download list must stay direct in this profile.
-    for line in include_str!("../base/rules/clash/download.list").lines() {
+    for line in include_str!("../base/rules/clash/domestic.list").lines() {
         let parts: Vec<_> = line.split(',').collect();
-        if matches!(parts[0], "DOMAIN" | "DOMAIN-SUFFIX") {
-            assert_eq!(domain_group(rules, parts[1]), "DIRECT", "{line}");
-            if parts[0] == "DOMAIN-SUFFIX" {
-                let child = format!("payload.{}", parts[1]);
-                assert_eq!(domain_group(rules, &child), "DIRECT", "{child}");
+        let expected = match parts.as_slice() {
+            [kind @ ("DOMAIN" | "DOMAIN-SUFFIX"), host] => {
+                assert_eq!(domain_group(rules, host), "DIRECT", "{line}");
+                if *kind == "DOMAIN-SUFFIX" {
+                    let child = format!("payload.{host}");
+                    assert_eq!(domain_group(rules, &child), "DIRECT", "{child}");
+                }
+                format!("{kind},{host},DIRECT")
             }
-        }
+            ["IP-CIDR", network, "no-resolve"] => format!("IP-CIDR,{network},DIRECT,no-resolve"),
+            _ => continue,
+        };
+        assert!(
+            rules
+                .iter()
+                .any(|rule| rule.as_str() == Some(expected.as_str())),
+            "missing {expected}"
+        );
     }
 
     let groups = yaml["proxy-groups"].as_sequence().unwrap();

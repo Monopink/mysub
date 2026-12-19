@@ -107,7 +107,7 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
         "appldnld.apple.com",
         "appldnld.apple.com.edgesuite.net",
     ] {
-        assert_eq!(domain_group(rules, host), "🌊 下载", "{host}");
+        assert_eq!(domain_group(rules, host), "🧱 墙内", "{host}");
     }
     for (host, expected) in [
         ("audio4-ak-spotify-com.akamaized.net", "🥝 Spotify"),
@@ -127,12 +127,25 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
         ("seller.tiktokshopglobalselling.com", "🛍️ TikTokShop"),
         ("payment-website-pci.ol.epicgames.com", "🛫 海外"),
         ("sg.larksuite.com", "🌐 墙外"),
+        ("www.bilibili.tv", "🌐 墙外"),
+        ("www.bloomberg.cn", "🌐 墙外"),
+        ("steamcommunity-a.akamaihd.net", "🌐 墙外"),
         ("www.larksuite.com", "🧱 墙内"),
         ("dotsocr.xiaohongshu.com", "🧱 墙内"),
         ("stream.bilivideo.com", "🧱 墙内"),
-        ("www.nvidia.cn", "🌐 墙外"),
+        ("i0.biliimg.com", "🧱 墙内"),
+        ("upos-hz-mirrorakam.akamaized.net", "🧱 墙内"),
+        ("nydus.battle.net", "🧱 墙内"),
+        ("iir.blizzard.com", "🧱 墙内"),
+        ("battle.net", "🌐 墙外"),
+        ("blizzard.com", "🌐 墙外"),
+        ("www.ilanzou.com", "🧱 墙内"),
+        ("www.ip138.com", "🧱 墙内"),
+        ("www.nvidia.cn", "🧱 墙内"),
+        ("notebooklm.google.com", "🛫 海外"),
         ("lens.l.google.com", "🔍 Google"),
         ("www.google.co.jp", "🔍 Google"),
+        ("www.reddit.com", "🌐 墙外"),
         ("unrelated.akamaized.net", "🌐 墙外"),
         ("unrelated.edgesuite.net", "🌐 墙外"),
         ("unrelated.akamaihd.net", "🌐 墙外"),
@@ -149,11 +162,17 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
     }
 
     let groups = yaml["proxy-groups"].as_sequence().unwrap();
-    let download = groups
+    assert!(groups.iter().all(|group| group["name"] != "🌊 下载"));
+    let domestic = groups
         .iter()
-        .find(|group| group["name"] == "🌊 下载")
+        .find(|group| group["name"] == "🧱 墙内")
         .unwrap();
-    assert_eq!(download["proxies"][0], "🧱 墙内");
+    assert_eq!(domestic["proxies"][0], "DIRECT");
+    let google = groups
+        .iter()
+        .find(|group| group["name"] == "🔍 Google")
+        .unwrap();
+    assert_eq!(google["proxies"][0], "🛫 海外");
     for group in groups {
         match group["type"].as_str().unwrap() {
             "url-test" | "fallback" | "load-balance" => {

@@ -40,8 +40,11 @@ pub fn source_fixture(source: &str) -> &'static str {
         "Nvidia.list" => "DOMAIN-SUFFIX,nvidia.cn",
         "China.list" => {
             "DOMAIN,download.microsoft.com\nDOMAIN,download.jetbrains.com\n\
-             DOMAIN-SUFFIX,cn\nDOMAIN-SUFFIX,larksuite.com"
+             DOMAIN-SUFFIX,cn\nDOMAIN-SUFFIX,larksuite.com\n\
+             DOMAIN-SUFFIX,ip138.com\nDOMAIN-SUFFIX,bilibili.tv\n\
+             DOMAIN-SUFFIX,steamcommunity-a.akamaihd.net"
         }
+        "LanZouYun.list" => "DOMAIN-SUFFIX,ilanzou.com",
         "Telegram.yaml" => "payload:\n  - DOMAIN-SUFFIX,t.me\n  - IP-CIDR,91.108.56.0/22\n",
         _ => "# No sample rules from this source\n",
     }

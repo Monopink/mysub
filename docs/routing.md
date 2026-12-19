@@ -12,15 +12,18 @@ the final policy. Known download payloads can precede application rules, but
 account, authentication, payment, API, and media traffic retain their application
 policy unless an explicit override applies.
 
+Main uses a primary domestic domain list, targeted supplements, and a China
+GeoIP check against an available destination IP. Unmatched traffic uses the
+default proxy group. Keep explicit proxy overrides for hosts that would
+otherwise match a later domestic policy.
+
 Public CDN roots are shared infrastructure, not evidence of download traffic or
 location. Prefer verified payload hosts and service-owned suffixes. Keep legacy
 network rules in their intended position; moving a broad rule earlier can alter
 unrelated traffic even if the new entries are narrow.
 
-The download selector is intentionally direct-first while allowing a manual
-proxy choice. Simplification must preserve that choice and the service groups'
-boundaries. Exact sources, group members, and order live in
-[main.ini](../base/config/main.ini), not a second documentation inventory.
+Known downloads use the domestic selector, which defaults to direct. Exact
+sources, group members, and order live in [main.ini](../base/config/main.ini).
 Office's different routing contract is defined in [Office policy](office.md).
 
 ## Exclusions and client export
