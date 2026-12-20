@@ -504,6 +504,11 @@ async fn proxy_to_quanx_internal(
 
                 if tls_secure {
                     _proxy_str.push_str(", over-tls=true");
+                    if let Some(tls_host) =
+                        node.server_name.as_deref().filter(|name| !name.is_empty())
+                    {
+                        _proxy_str.push_str(&format!(", tls-host={tls_host}"));
+                    }
                     if !tls13.is_undef() {
                         _proxy_str.push_str(&format!(
                             ", tls13={}",
@@ -540,24 +545,20 @@ async fn proxy_to_quanx_internal(
             ProxyType::Socks5 => {
                 _proxy_str = format!("socks5 = {}:{}", hostname, port);
 
-                if !username.is_empty() && !password.is_empty() {
+                let has_auth = !username.is_empty() && !password.is_empty();
+                if has_auth {
                     _proxy_str.push_str(&format!(", username={}, password={}", username, password));
-
-                    if tls_secure {
-                        _proxy_str.push_str(&format!(", over-tls=true, tls-host={}", host));
-                        if !tls13.is_undef() {
-                            _proxy_str.push_str(&format!(
-                                ", tls13={}",
-                                if tls13.unwrap_or(false) {
-                                    "true"
-                                } else {
-                                    "false"
-                                }
-                            ));
-                        }
-                    } else {
-                        _proxy_str.push_str(", over-tls=false");
+                }
+                if tls_secure {
+                    _proxy_str.push_str(", over-tls=true");
+                    if !host.is_empty() {
+                        _proxy_str.push_str(&format!(", tls-host={host}"));
                     }
+                    if let Some(tls13) = tls13 {
+                        _proxy_str.push_str(&format!(", tls13={tls13}"));
+                    }
+                } else if has_auth {
+                    _proxy_str.push_str(", over-tls=false");
                 }
             }
             _ => continue,

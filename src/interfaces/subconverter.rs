@@ -586,6 +586,7 @@ pub struct ParseOptions {
 
     /// Whether the request is authorized
     pub authorized: bool,
+    pub allow_empty_subscription: bool,
 }
 
 impl Default for ParseOptions {
@@ -594,6 +595,7 @@ impl Default for ParseOptions {
             include_remarks: Vec::new(),
             exclude_remarks: Vec::new(),
             authorized: false,
+            allow_empty_subscription: false,
         }
     }
 }
@@ -638,6 +640,7 @@ pub async fn parse_subscription(
     }
 
     parse_settings.authorized = options.authorized;
+    parse_settings.allow_empty_subscription = options.allow_empty_subscription;
 
     // Create a vector to hold the nodes
     let mut nodes = Vec::new();
@@ -967,6 +970,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         include_remarks: config.include_remarks.clone(),
         exclude_remarks: config.exclude_remarks.clone(),
         authorized: config.authorized,
+        allow_empty_subscription: config.target == SubconverterTarget::QuantumultX,
     };
 
     // Parse insert URLs first if needed

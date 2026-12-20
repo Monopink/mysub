@@ -176,15 +176,21 @@ pub fn explode_sub(sub: &str, nodes: &mut Vec<Proxy>) -> bool {
 /// # Returns
 /// Number of nodes successfully parsed, or 0 if parsing failed
 pub fn explode_conf_content(content: &str, nodes: &mut Vec<Proxy>) -> i32 {
-    // Trim the content
-    let content = content.trim();
+    parse_subscription_content(content, nodes).unwrap_or_default() as i32
+}
 
-    // Check for empty content
+pub(crate) fn parse_subscription_content(content: &str, nodes: &mut Vec<Proxy>) -> Option<usize> {
+    let content = content.trim().trim_start_matches('\u{feff}').trim_start();
+
     if content.is_empty() {
-        return 0;
+        return Some(0);
     }
 
     let orig_size = nodes.len();
+    if super::quanx::explode_quanx(content, nodes) {
+        return Some(nodes.len() - orig_size);
+    }
+
     let mut parsed = false;
 
     // Try to parse as JSON
@@ -202,8 +208,10 @@ pub fn explode_conf_content(content: &str, nodes: &mut Vec<Proxy>) -> i32 {
     }
     // Try to parse as YAML/Clash
     else if content.contains("proxies:") || content.contains("Proxy:") {
-        if super::explode_clash::explode_clash(content, nodes) {
-            parsed = true;
+        if let Ok(mut parsed_nodes) = crate::parser::yaml::clash::parse_clash_yaml(content) {
+            let count = parsed_nodes.len();
+            nodes.append(&mut parsed_nodes);
+            return Some(count);
         }
     }
     // Try to parse as SSD
@@ -241,9 +249,5 @@ pub fn explode_conf_content(content: &str, nodes: &mut Vec<Proxy>) -> i32 {
         parsed = true;
     }
 
-    if parsed {
-        (nodes.len() - orig_size) as i32
-    } else {
-        0
-    }
+    parsed.then(|| nodes.len() - orig_size)
 }

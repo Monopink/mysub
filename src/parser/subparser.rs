@@ -126,10 +126,16 @@ pub async fn add_nodes(
             let sub_content = response.body;
             let headers = response.headers;
 
+            if !(200..300).contains(&response.status) {
+                return Err(format!("Subscription returned HTTP {}", response.status));
+            }
+
             if !sub_content.is_empty() {
-                // Parse the subscription content
-                let result = explode_conf_content(&sub_content, &mut nodes);
-                if result > 0 {
+                let result = parse_subscription_content(&sub_content, &mut nodes);
+                if result == Some(0) && parse_settings.allow_empty_subscription {
+                    return Ok(());
+                }
+                if result.is_some_and(|count| count > 0) {
                     // Get subscription info
                     if sub_content.starts_with("ssd://") {
                         // Extract info from SSD subscription
@@ -172,8 +178,10 @@ pub async fn add_nodes(
                     all_nodes.append(&mut nodes);
                     Ok(())
                 } else {
-                    Err(format!("Invalid subscription: '{}'", sub_content))
+                    Err("Invalid subscription: no proxy nodes found".to_string())
                 }
+            } else if parse_settings.allow_empty_subscription {
+                Ok(())
             } else {
                 Err("Cannot download subscription data".to_string())
             }

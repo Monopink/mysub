@@ -30,6 +30,8 @@ pub struct ParseSettings {
     /// Whether operations requiring authorization are allowed
     pub authorized: bool,
 
+    pub allow_empty_subscription: bool,
+
     /// HTTP request headers
     pub request_header: Option<HashMap<CaseInsensitiveString, String>>,
 
@@ -63,6 +65,7 @@ impl Default for ParseSettings {
             time_rules: None,   // TODO: Get from global settings
             sub_info: None,
             authorized: !settings.api_access_token.is_empty(),
+            allow_empty_subscription: false,
             request_header: None,
             #[cfg(feature = "js-runtime")]
             js_runtime: None,

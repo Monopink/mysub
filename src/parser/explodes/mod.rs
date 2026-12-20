@@ -6,6 +6,7 @@ mod hysteria;
 mod hysteria2;
 mod netch;
 mod quan;
+mod quanx;
 mod snell;
 mod socks;
 mod ss;
@@ -17,6 +18,7 @@ mod vless;
 mod vmess;
 mod wireguard;
 
+pub(crate) use common::parse_subscription_content;
 pub use common::{explode, explode_conf_content, explode_sub};
 pub use explode_clash::explode_clash;
 pub use http::explode_http;
