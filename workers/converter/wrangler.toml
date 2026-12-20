@@ -2,6 +2,8 @@ name = "my-sub-converter"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-05-12"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
 
 [build]
 command = "cargo install -q --locked worker-build --version 0.8.3 && worker-build --release"

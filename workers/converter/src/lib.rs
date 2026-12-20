@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use subconverter::api::sub::{sub_process, SubconverterQuery};
+use subconverter::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
 use subconverter::update_settings_from_content;
 use subconverter::Settings;
 use subconverter::SubconverterTarget;
@@ -67,14 +67,14 @@ async fn ensure_pref_loaded(env: &Env) -> Result<(), String> {
 }
 
 #[event(fetch)]
-pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    if req.method() != Method::Get {
-        return error_response("method not allowed", 405);
-    }
-
+pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
     if !matches!(url.path(), "/sub" | "/targets" | "/target/resolve") {
         return error_response("not found", 404);
+    }
+    let managed = url.path() == "/sub" && req.method() == Method::Post;
+    if req.method() != Method::Get && !managed {
+        return error_response("method not allowed", 405);
     }
 
     if url.path() == "/targets" {
@@ -105,9 +105,25 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         return error_response(&format!("converter settings unavailable: {err}"), 500);
     }
 
-    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(url.query().unwrap_or(""))
-    {
+    let (encoded_query, mitm) = if managed {
+        let mut body = match req.json::<serde_json::Value>().await {
+            Ok(body) => body,
+            Err(_) => return error_response("invalid conversion request", 400),
+        };
+        let Some(encoded_query) = body["query"].as_str().map(str::to_owned) else {
+            return error_response("invalid conversion request", 400);
+        };
+        let mitm: QuanxMitm = match serde_json::from_value(body["quanxMitm"].take()) {
+            Ok(mitm) => mitm,
+            Err(_) => return error_response("invalid Quantumult X MITM credentials", 400),
+        };
+        (encoded_query, Some(mitm))
+    } else {
+        (url.query().unwrap_or("").to_owned(), None)
+    };
+    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(&encoded_query) {
         Ok(q) => q,
+        Err(_) if managed => return error_response("invalid conversion request", 400),
         Err(err) => return error_response(&format!("invalid query: {err}"), 400),
     };
 
@@ -123,8 +139,9 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .headers()
         .get(SUBSCRIPTION_URL_HEADER)?
         .unwrap_or_else(|| url.to_string());
-    let result = match sub_process(Some(public_url), query).await {
+    let result = match sub_process_with_quanx_mitm(Some(public_url), query, mitm.as_ref()).await {
         Ok(resp) => resp,
+        Err(_) if managed => return error_response("Quantumult X conversion failed", 500),
         Err(err) => return error_response(&format!("conversion failed: {err}"), 500),
     };
 
@@ -136,6 +153,11 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 
     for (key, value) in result.headers {
         let _ = response.headers_mut().set(&key, &value);
+    }
+    if managed {
+        response
+            .headers_mut()
+            .set("cache-control", "private, no-store")?;
     }
 
     Ok(response)

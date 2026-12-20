@@ -46,6 +46,7 @@ const loadKeys = await compileModule("../src/modules/subscription/infrastructure
 const loadHttp = await compileModule("../src/modules/subscription/interface/http.ts");
 const loadRepository = await compileModule("../src/modules/subscription/infrastructure/kvRepository.ts");
 const loadRenderer = await compileModule("../src/modules/subscription/interface/subscriptionRender.ts");
+const loadMitmAdmin = await compileModule("../src/app/api/admin/aliases/[alias]/quantumult-x/route.ts");
 const loadQuery = await compileModule("../src/modules/subscription/application/pullLogs.ts");
 const rules = loadRules({
   "@/modules/subscription/domain/entities": loadEntities(),
@@ -97,6 +98,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
   const kv = {
     kvGetJson: async (key) => stored.has(key) ? JSON.parse(stored.get(key)) : null,
     kvSetJson: async (key, value) => { stored.set(key, JSON.stringify(value)); },
+    kvDelete: async (key) => { stored.delete(key); },
     kvScan: async (prefix) => [...stored.keys()].filter((key) => key.startsWith(prefix)),
   };
   const { KvSubscriptionRepository } = loadRepository({
@@ -132,6 +134,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
                 const identified = new Map([
                   ["ClashVerge/2.4.3", { target: "clash", clientName: "Clash Verge", clientVersion: "2.4.3" }],
                   [SHADOWROCKET_UA, { target: "shadowrocket", clientName: "Shadowrocket", clientVersion: "3378" }],
+                  ["Quantumult X/1.5.0", { target: "quanx", clientName: "Quantumult X", clientVersion: "1.5.0" }],
                 ]).get(new Headers(args[1].headers).get("user-agent"));
                 const automatic = url.searchParams.get("target") === "auto";
                 const target = automatic ? identified?.target : url.searchParams.get("target");
@@ -159,6 +162,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
   });
   return {
     stored,
+    repository,
     background,
     get conversions() { return conversions; },
     request: (ua = "ClashVerge/2.4.3", url = "https://sub.example/phone", headers = {}) => renderAliasSubscription(new Request(url, {
@@ -171,6 +175,107 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
     logs: () => repository.listPullLogsByDate(rules.dateOnlyIso()),
   };
 }
+
+test("the same Alias delivers MITM only in full Quantumult X output and bypasses the KV body cache", async () => {
+  const credentials = { passphrase: " fixture=only ", p12: " opaque:p12+/= " };
+  const resolved = createResolved();
+  const calls = [];
+  let conversionFails = false;
+  const fixture = setup({
+    resolved,
+    convert: (url, init) => {
+      calls.push({ url, init });
+      if (conversionFails) return new Response(credentials.p12, { status: 500 });
+      if (init.method === "POST") return new Response(credentials.passphrase);
+      return new Response(new URL(url).searchParams.get("list") === "true" ? "node fixture" : "template fixture");
+    },
+  });
+  const aliasUrl = "https://sub.example/phone";
+  const fullUrl = `${aliasUrl}?target=quanx&list=false`;
+  const initial = await fixture.request(undefined, fullUrl);
+  assert.equal(initial.headers.get("x-sub-cache"), "miss");
+  assert.equal(await initial.text(), "template fixture");
+  const fullCacheKey = keys.KV_KEYS.subCache("phone", "quanx", false);
+  const originalCache = fixture.stored.get(fullCacheKey);
+  assert.ok(originalCache);
+  resolved.alias.quanxMitm = { ...credentials, updatedAt: resolved.alias.updatedAt };
+
+  const response = await fixture.request(undefined, fullUrl);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), credentials.passphrase);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-sub-cache"), null);
+  assert.equal(calls[1].url, "https://converter.internal/sub");
+  assert.equal(calls[1].init.method, "POST");
+  assert.equal(new Headers(calls[1].init.headers).get("x-subscription-url"), aliasUrl);
+  const posted = JSON.parse(calls[1].init.body);
+  assert.deepEqual(posted.quanxMitm, credentials);
+  assert.equal(new URLSearchParams(posted.query).get("list"), "false");
+
+  const auto = await fixture.request("Quantumult X/1.5.0", aliasUrl);
+  assert.equal(await auto.text(), credentials.passphrase);
+  assert.equal(calls[2].init.method, "POST");
+  const nodes = await fixture.request(undefined, `${aliasUrl}?target=quanx&list=true`);
+  assert.equal(await nodes.text(), "node fixture");
+  assert.equal(calls[3].init.method, "GET");
+  assert.equal(calls[3].init.body, undefined);
+  const otherTarget = await fixture.request(undefined, `${aliasUrl}?target=clash&list=false`);
+  assert.equal(await otherTarget.text(), "template fixture");
+  assert.equal(calls[4].init.method, "GET");
+  assert.equal(calls[4].init.body, undefined);
+  assert.equal(fixture.stored.get(fullCacheKey), originalCache);
+  assert.ok(![...fixture.stored.values()].join("").includes(credentials.passphrase));
+  conversionFails = true;
+  const failed = await fixture.request(undefined, fullUrl);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).error, "Quantumult X configuration conversion failed");
+  assert.equal(fixture.conversions, 6);
+  assert.ok(!JSON.stringify(await fixture.logs()).includes(credentials.p12));
+  delete resolved.alias.quanxMitm;
+  const cleared = await fixture.request(undefined, fullUrl);
+  assert.equal(cleared.headers.get("x-sub-cache"), "hit");
+  assert.equal(await cleared.text(), "template fixture");
+});
+
+test("alias admin preserves the MITM pair without including secrets in alias reads", async () => {
+  const { repository } = setup();
+  await repository.upsertAlias({ alias: "phone", profileId: "office" });
+  const route = loadMitmAdmin({
+    "@/modules/subscription/domain/rules": rules,
+    "@/modules/subscription/interface/adminAuth": { requireAdminAccess: async () => ({ ok: true }) },
+    "@/modules/subscription/interface/container": { getSubscriptionService: () => repository },
+  });
+  async function call(method, body) {
+    const request = new Request("https://sub.example/api/admin/aliases/phone/quantumult-x", {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const response = await route[method](request, { params: Promise.resolve({ alias: "phone" }) });
+    return { status: response.status, ...(await response.json()) };
+  }
+  assert.deepEqual(await call("GET"), { status: 200, updatedAt: null });
+  assert.equal((await call("PUT", { passphrase: "bad\nline", p12: "YWJj" })).status, 400);
+  assert.equal((await call("PUT", { passphrase: "fixture-only" })).status, 400);
+  assert.equal((await call("PUT", { passphrase: "fixture-only", p12: "a".repeat(128 * 1024 + 1) })).status, 400);
+  const saved = await call("PUT", { passphrase: "fixture-only", p12: "YWJj" });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await call("GET"), saved);
+  assert.equal(route.POST, undefined);
+  const replacement = { passphrase: " fixture=second ", p12: " opaque:p12+/= " };
+  const replaced = await call("PUT", replacement);
+  assert.deepEqual(replaced, { status: 200, updatedAt: replaced.updatedAt });
+  assert.ok(replaced.updatedAt);
+  await repository.upsertAlias({ alias: "phone", profileId: "home" });
+  const record = await repository.getAlias("phone");
+  assert.equal(record.profileId, "home");
+  assert.deepEqual(record.quanxMitm, { ...replacement, updatedAt: replaced.updatedAt });
+  const [listed] = await repository.listAliases();
+  assert.deepEqual(Object.keys(listed).sort(), ["alias", "description", "profileId", "quanxMitmUpdatedAt", "updatedAt"]);
+  assert.equal((await call("DELETE")).updatedAt, null);
+  assert.deepEqual(await call("GET"), { status: 200, updatedAt: null });
+  assert.equal((await repository.getAlias("phone")).quanxMitm, undefined);
+});
 
 function assertSnapshot(log, status) {
   assert.equal(log.status, status);

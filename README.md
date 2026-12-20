@@ -47,6 +47,26 @@ Configuration and select the node on the home screen. Main retains its groups.
 Use **Pull Logs** to inspect downloads, delivered formats, and errors. Records
 retain the Profile and Config names from the time of the request.
 
+### Preserve the Quantumult X MITM certificate
+
+Save your existing certificate on the Alias to keep it across full
+configuration updates.
+
+1. Use a Config whose Quantumult X base has a `[mitm]` section, such as
+   `embedded://base/config/main.ini`.
+2. In **Aliases**, open **Advanced** for the Alias. Under **Quantumult X
+   Configuration**, choose **Add Configuration**. Copy the matching
+   `passphrase` and `p12` values from `[mitm]` in your current Quantumult X
+   configuration, then choose **Save Configuration**.
+3. Import or update the full configuration in Quantumult X using
+   `https://<your-domain>/<alias>?target=quanx&list=false`.
+
+Use **Replace Configuration** to update the certificate or **Delete
+Configuration** to return to the template's MITM settings.
+
+The full configuration includes the CA private key. Keep the Alias URL private.
+See [Quantumult X MITM delivery](docs/delivery.md#quantumult-x-mitm-settings).
+
 ## Guides
 
 - [Configurations](docs/configs.md) — scenario selection, client templates, and

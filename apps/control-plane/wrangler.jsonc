@@ -4,6 +4,10 @@
   "name": "my-sub-control-plane",
   "compatibility_date": "2026-05-12",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": {
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

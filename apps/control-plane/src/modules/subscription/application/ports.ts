@@ -3,6 +3,7 @@ import type {
   Profile,
   PullLog,
   Source,
+  StoredAlias,
   Template,
 } from "@/modules/subscription/domain/entities";
 
@@ -25,16 +26,17 @@ export interface SubscriptionRepository {
   deleteTemplate(id: string): Promise<void>;
 
   listAliases(): Promise<AliasMapping[]>;
-  getAlias(alias: string): Promise<AliasMapping | null>;
+  getAlias(alias: string): Promise<StoredAlias | null>;
   upsertAlias(
     input: Omit<AliasMapping, "updatedAt"> & { updatedAt?: string }
   ): Promise<AliasMapping>;
   deleteAlias(alias: string): Promise<void>;
+  writeAliasMitm(alias: StoredAlias, mitm: StoredAlias["quanxMitm"]): Promise<void>;
 
   resolveAlias(
     alias: string
   ): Promise<{
-    alias: AliasMapping;
+    alias: StoredAlias;
     profile: Profile;
     template: Template;
     sources: Source[];

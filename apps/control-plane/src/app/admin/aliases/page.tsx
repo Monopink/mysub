@@ -250,6 +250,9 @@ export default function AliasesPage() {
                           <Button variant="outline" onClick={() => openEdit(item)}>
                             Edit
                           </Button>
+                          <LinkButton href={`/admin/aliases/${encodeURIComponent(item.alias)}/advanced`} variant="outline">
+                            Advanced
+                          </LinkButton>
                           {profile ? (
                             <LinkButton
                               href={`/admin/profiles/${encodeURIComponent(profile.id)}/edit`}

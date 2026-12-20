@@ -12,6 +12,13 @@ use crate::utils::string::{hash, join, replace_all_distinct};
 use crate::utils::tribool::BoolTriboolExt;
 use crate::utils::url::get_url_arg;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuanxMitm {
+    pub passphrase: String,
+    pub p12: String,
+}
+
 /// Convert proxies to QuantumultX format (main entry point)
 ///
 /// This function converts a list of proxies to QuantumultX format,
@@ -32,6 +39,25 @@ pub async fn proxy_to_quanx(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
+) -> Result<String, String> {
+    proxy_to_quanx_with_mitm(
+        nodes,
+        base_conf,
+        ruleset_content_array,
+        extra_proxy_group,
+        ext,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn proxy_to_quanx_with_mitm(
+    nodes: &mut Vec<Proxy>,
+    base_conf: &str,
+    ruleset_content_array: &mut Vec<RulesetContent>,
+    extra_proxy_group: &ProxyGroupConfigs,
+    ext: &mut ExtraSettings,
+    mitm: Option<&QuanxMitm>,
 ) -> Result<String, String> {
     let mut ini = IniReader::new();
     ini.store_any_line = true;
@@ -103,6 +129,29 @@ pub async fn proxy_to_quanx(
         }
 
         return Err("No supported Quantumult X nodes".into());
+    }
+
+    if let Some(mitm) = mitm {
+        if [&mitm.passphrase, &mitm.p12].iter().any(|value| {
+            value
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        }) {
+            return Err("Quantumult X MITM values must be single-line strings".into());
+        }
+        let section = ini
+            .section_items_mut("mitm")
+            .ok_or("Quantumult X MITM requires a [mitm] section in the selected base")?;
+        section.retain(|(key, line)| {
+            let name = if key == "{NONAME}" {
+                line.split_once('=').map_or("", |(name, _)| name.trim())
+            } else {
+                key.as_str()
+            };
+            !name.eq_ignore_ascii_case("passphrase") && !name.eq_ignore_ascii_case("p12")
+        });
+        section.push(("passphrase".into(), mitm.passphrase.clone()));
+        section.push(("p12".into(), mitm.p12.clone()));
     }
 
     Ok(ini.to_string())

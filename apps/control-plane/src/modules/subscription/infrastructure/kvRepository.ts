@@ -4,6 +4,7 @@ import type {
   Profile,
   PullLog,
   Source,
+  StoredAlias,
   Template,
 } from "@/modules/subscription/domain/entities";
 import {
@@ -170,13 +171,13 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
   }
 
   async listAliases(): Promise<AliasMapping[]> {
-    const aliases = await scanEntities<AliasMapping>("alias");
-    return aliases.sort((a, b) => a.alias.localeCompare(b.alias));
+    const aliases = await scanEntities<StoredAlias>("alias");
+    return aliases.map(publicAlias).sort((a, b) => a.alias.localeCompare(b.alias));
   }
 
-  async getAlias(alias: string): Promise<AliasMapping | null> {
+  async getAlias(alias: string): Promise<StoredAlias | null> {
     assertAlias(alias);
-    return kvGetJson<AliasMapping>(KV_KEYS.alias(alias));
+    return kvGetJson<StoredAlias>(KV_KEYS.alias(alias));
   }
 
   async upsertAlias(
@@ -184,12 +185,20 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
   ): Promise<AliasMapping> {
     assertAlias(input.alias);
     assertId(input.profileId, "profileId");
-    const merged: AliasMapping = {
-      ...input,
+    const current = await this.getAlias(input.alias);
+    const merged: StoredAlias = {
+      alias: input.alias,
+      profileId: input.profileId,
+      description: input.description,
       updatedAt: nowIso(),
+      quanxMitm: current?.quanxMitm,
     };
     await kvSetJson(KV_KEYS.alias(merged.alias), merged);
-    return merged;
+    return publicAlias(merged);
+  }
+
+  async writeAliasMitm(alias: StoredAlias, mitm: StoredAlias["quanxMitm"]): Promise<void> {
+    await kvSetJson(KV_KEYS.alias(alias.alias), { ...alias, quanxMitm: mitm });
   }
 
   async deleteAlias(alias: string): Promise<void> {
@@ -200,7 +209,7 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
   async resolveAlias(
     alias: string
   ): Promise<{
-    alias: AliasMapping;
+    alias: StoredAlias;
     profile: Profile;
     template: Template;
     sources: Source[];
@@ -245,4 +254,14 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
       .filter((item): item is PullLog => Boolean(item))
       .sort((a, b) => b.ts.localeCompare(a.ts));
   }
+}
+
+export function publicAlias(alias: StoredAlias): AliasMapping {
+  return {
+    alias: alias.alias,
+    profileId: alias.profileId,
+    description: alias.description,
+    updatedAt: alias.updatedAt,
+    quanxMitmUpdatedAt: alias.quanxMitm?.updatedAt,
+  };
 }

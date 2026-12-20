@@ -54,6 +54,25 @@ export async function listProfiles(): Promise<Profile[]> {
   return body.items;
 }
 
+function quantumultXEndpoint(alias: string) {
+  return `/api/admin/aliases/${encodeURIComponent(alias)}/quantumult-x`;
+}
+
+export function getQuantumultXStatus(alias: string) {
+  return requestJson<{ updatedAt: string | null }>(quantumultXEndpoint(alias));
+}
+
+export function updateQuantumultXCertificate(alias: string, certificate: { passphrase: string; p12: string }) {
+  return requestJson<{ updatedAt: string }>(quantumultXEndpoint(alias), {
+    method: "PUT",
+    body: JSON.stringify(certificate),
+  });
+}
+
+export function clearQuantumultXCertificate(alias: string) {
+  return requestJson(quantumultXEndpoint(alias), { method: "DELETE" });
+}
+
 export async function listTargets(): Promise<string[]> {
   const body = await requestJson<{ items: string[] }>("/api/admin/targets");
   return body.items;

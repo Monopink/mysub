@@ -4,6 +4,7 @@ import type {
   AliasMapping,
   Profile,
   PullLog,
+  QuanxMitm,
   Source,
   TargetType,
   Template,
@@ -247,7 +248,11 @@ function isAbortError(error: unknown): boolean {
   return error.name === "AbortError" || error.message.includes("aborted");
 }
 
-async function proxyConverter(request: Request, url: URL): Promise<Response> {
+async function proxyConverter(
+  request: Request,
+  url: URL,
+  mitm?: QuanxMitm
+): Promise<Response> {
   const ctx = await getCloudflareContext({ async: true });
   const service = ctx.env.CONVERTER_SERVICE;
   if (!service) {
@@ -266,10 +271,17 @@ async function proxyConverter(request: Request, url: URL): Promise<Response> {
   if (sourceUa) {
     passthroughHeaders.set(SOURCE_UA_HEADER, sourceUa);
   }
+  let body: string | undefined;
   passthroughHeaders.set(SUBSCRIPTION_URL_HEADER, subscriptionUrl(request));
+  if (mitm) {
+    passthroughHeaders.set("content-type", "application/json");
+    body = JSON.stringify({ query: url.searchParams.toString(), quanxMitm: mitm });
+    url = new URL(url.pathname, url.origin);
+  }
   try {
     return await service.fetch(url.toString(), {
-      method: "GET",
+      method: mitm ? "POST" : "GET",
+      body,
       headers: passthroughHeaders,
       signal: controller.signal,
       cache: "no-store",
@@ -548,11 +560,9 @@ async function refreshCacheInBackground(
 
 async function fetchAndBuildResponse(
   request: Request,
-  cacheKey: string,
-  signature: string,
   sourceUserAgent: string,
   upstreamUrl: URL,
-  ttlSeconds: number
+  options: { cache: { key: string; signature: string; ttlSeconds: number } } | { mitm: QuanxMitm }
 ): Promise<{ response: NextResponse; status: number; resultBytes: number; rulesetDiag?: RulesetDiag }> {
   const proxyHeaders = new Headers(request.headers);
   proxyHeaders.set(SOURCE_UA_HEADER, sourceUserAgent);
@@ -560,16 +570,22 @@ async function fetchAndBuildResponse(
     method: request.method,
     headers: proxyHeaders,
   });
-  const upstream = await proxyConverter(proxyRequest, upstreamUrl);
+  const upstream = await proxyConverter(proxyRequest, upstreamUrl, "mitm" in options ? options.mitm : undefined);
+  if ("mitm" in options && !upstream.ok) {
+    const status = 502;
+    return { response: fail("Quantumult X configuration conversion failed", status), status, resultBytes: 0 };
+  }
   const body = await upstream.text();
   const status = upstream.status;
   const resultBytes = new TextEncoder().encode(body).length;
   const rulesetDiag = rulesetDiagFromUpstreamResponse(upstream);
-  const headers = withCacheHeader(copyResponseHeaders(upstream, body), "miss");
-  if (shouldCacheResponse(status)) {
+  const headers = copyResponseHeaders(upstream, body);
+  if ("mitm" in options) headers.set("Referrer-Policy", "no-referrer");
+  else headers.set("x-sub-cache", "miss");
+  if ("cache" in options && shouldCacheResponse(status)) {
     const record: SubscriptionCacheRecord = {
       schemaVersion: 1,
-      signature,
+      signature: options.cache.signature,
       body,
       status,
       contentType: upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
@@ -581,7 +597,7 @@ async function fetchAndBuildResponse(
       rulesetFailSample: rulesetDiag?.failSample,
       updatedAtMs: Date.now(),
     };
-    await writeCache(cacheKey, record, ttlSeconds);
+    await writeCache(options.cache.key, record, options.cache.ttlSeconds);
   }
   return {
     response: new NextResponse(body, { status, headers }),
@@ -627,6 +643,7 @@ export async function renderAliasSubscription(
     nodeList: null,
   };
 
+  let containsMitm = false;
   try {
     const resolved = await svc.resolveAlias(alias);
     if (!resolved) {
@@ -720,6 +737,24 @@ export async function renderAliasSubscription(
       selected
     );
     const sourceUserAgent = resolveSourceUserAgent(selected);
+    const storedMitm = resolved.alias.quanxMitm;
+    if (storedMitm && selected.target === "quanx" && profile.converterOptions.list === false) {
+      containsMitm = true;
+      const { passphrase, p12 } = storedMitm;
+      const { response, status, resultBytes } = await fetchAndBuildResponse(
+        request, sourceUserAgent, upstreamUrl, { mitm: { passphrase, p12 } },
+      );
+      await svc.appendPullLog({
+        ...logContext,
+        ip,
+        ua,
+        status,
+        latencyMs: Date.now() - startedAt,
+        resultBytes,
+        error: status === 502 ? "Quantumult X configuration conversion failed" : null,
+      });
+      return response;
+    }
     const signature = buildSignature(
       { ...resolved, profile }, selected, sourceUserAgent, subscriptionUrl(request)
     );
@@ -780,11 +815,9 @@ export async function renderAliasSubscription(
       } else {
         const fetched = await fetchAndBuildResponse(
           request,
-          cacheKey,
-          signature,
           sourceUserAgent,
           upstreamUrl,
-          cachePolicy.ttlSeconds
+          { cache: { key: cacheKey, signature, ttlSeconds: cachePolicy.ttlSeconds } }
         );
         status = fetched.status;
         resultBytes = fetched.resultBytes;
@@ -794,11 +827,9 @@ export async function renderAliasSubscription(
     } else {
       const fetched = await fetchAndBuildResponse(
         request,
-        cacheKey,
-        signature,
         sourceUserAgent,
         upstreamUrl,
-        cachePolicy.ttlSeconds
+        { cache: { key: cacheKey, signature, ttlSeconds: cachePolicy.ttlSeconds } }
       );
       status = fetched.status;
       resultBytes = fetched.resultBytes;
@@ -827,8 +858,9 @@ export async function renderAliasSubscription(
       status,
       latencyMs: Date.now() - startedAt,
       resultBytes: 0,
-      error: String(error),
+      error: containsMitm ? "Quantumult X configuration unavailable" : String(error),
     });
+    if (containsMitm) return fail("Quantumult X configuration unavailable", status);
     if (timeoutError) {
       return fail("upstream timeout", 504, String(error));
     }

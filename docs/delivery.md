@@ -45,3 +45,28 @@ selected Target, while a later conversion failure retains its selection.
 Historical values remain snapshots after entity edits or deletion. Missing
 values stay unknown; current entity lookups or newer UA rules must not invent
 historical information.
+
+## Quantumult X MITM settings
+
+From the Aliases list, select **Advanced** for the Alias to add, replace, or
+delete its **Quantumult X Configuration**. The control plane stores the CA
+pair as submitted in the Alias's KV record, alongside its update timestamp.
+The pair stays with the Alias when its Profile changes and is removed with the
+Alias. Inputs must be nonempty single-line strings within the field limits.
+Verify the certificate and passphrase on the device.
+
+Use the existing Alias URL for full-profile updates. The query
+`?target=quanx&list=false` explicitly selects a complete Quantumult X
+profile. Treat the Alias URL as a credential because anyone with the Alias
+can request that profile and receive the CA private key. Use an unguessable
+Alias and HTTPS. Restrict access to KV and its exports, which contain the CA
+credentials and Alias values. Keep full URLs and credential values out of
+request and error logs, including external log sinks.
+
+After resolving the effective target and list mode, the control plane
+sends the CA through the internal request body only for full Quantumult X
+profiles. These responses bypass the KV body cache. Node lists
+(`?target=quanx&list=true`) and other formats follow the ordinary cache
+policy. Clearing the certificate restores template-only generation once
+the Alias change propagates through KV.
+Deploy the converter before the control plane.

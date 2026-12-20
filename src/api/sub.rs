@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::constants::regex_black_list::REGEX_BLACK_LIST;
-use crate::interfaces::subconverter::{subconverter, SubconverterConfigBuilder, UploadStatus};
+pub use crate::generator::config::formats::quanx::QuanxMitm;
+use crate::interfaces::subconverter::{
+    subconverter_with_quanx_mitm, SubconverterConfigBuilder, UploadStatus,
+};
 use crate::models::ruleset::RulesetConfigs;
 use crate::models::{ProxyGroupConfigs, RegexMatchConfigs, SubconverterTarget};
 use crate::settings::external::ExternalSettings;
@@ -325,10 +328,28 @@ pub async fn sub_process(
     req_url: Option<String>,
     query: SubconverterQuery,
 ) -> Result<SubResponse, Box<dyn std::error::Error>> {
+    sub_process_with_quanx_mitm(req_url, query, None).await
+}
+
+pub async fn sub_process_with_quanx_mitm(
+    req_url: Option<String>,
+    query: SubconverterQuery,
+    mitm: Option<&QuanxMitm>,
+) -> Result<SubResponse, Box<dyn std::error::Error>> {
     let selection = match query.resolve_target() {
         Ok(selection) => selection,
         Err(error) => return Ok(SubResponse::error(error.error, 400)),
     };
+    if mitm.is_some()
+        && (selection.target != SubconverterTarget::QuantumultX
+            || query.list != Some(false)
+            || query.upload.unwrap_or_default())
+    {
+        return Ok(SubResponse::error(
+            "Invalid Quantumult X MITM output mode".into(),
+            400,
+        ));
+    }
     let mut global = Settings::current();
 
     // not initialized, in wasm that's common for cold start.
@@ -691,7 +712,7 @@ pub async fn sub_process(
     // Run subconverter directly instead of spawning a thread
     // This is necessary for WebAssembly compatibility
     debug!("Running subconverter with config: {:?}", config);
-    let subconverter_result = subconverter(config).await;
+    let subconverter_result = subconverter_with_quanx_mitm(config, mitm).await;
 
     match subconverter_result {
         Ok(result) => {

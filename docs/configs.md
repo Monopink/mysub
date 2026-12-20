@@ -42,7 +42,7 @@ MITM, or scheduled tasks. Keep such additions in an explicitly selected
 scenario base.
 
 Personal resources use the client's native syntax unless conversion is
-required. Keep certificate material and passphrases on the device.
+required. Keep certificate material and passphrases on the device by default.
 
 ## Quantumult X native scenarios
 
@@ -83,6 +83,13 @@ Built-in bases declare the 12 sections shown in the
 [official Quantumult X sample](https://raw.githubusercontent.com/crossutility/Quantumult-X/107f2fe25357cb7728544e0ade12b19bb657236e/sample.conf).
 The template controls section structure. Optional features change section
 contents.
+
+A device that updates its entire Quantumult X profile through an Alias
+can opt into keeping its existing CA in the Alias settings. Import the
+matching `passphrase` and `p12` together from the trusted device configuration.
+The exporter replaces these two fields in the selected base's `[mitm]` section
+and preserves the base's hostname and certificate-validation policy. See
+[Subscription delivery](delivery.md) for credential handling and deployment.
 
 ## Resources and deployment
 

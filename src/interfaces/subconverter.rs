@@ -1,7 +1,8 @@
+use crate::generator::config::formats::quanx::{proxy_to_quanx_with_mitm, QuanxMitm};
 use crate::generator::config::formats::single::{proxy_to_single, ProxyUriTypes};
 use crate::generator::config::formats::ssd::proxy_to_ssd;
 use crate::generator::config::formats::{
-    loon::proxy_to_loon, mellow::proxy_to_mellow, quan::proxy_to_quan, quanx::proxy_to_quanx,
+    loon::proxy_to_loon, mellow::proxy_to_mellow, quan::proxy_to_quan,
     shadowrocket::proxy_to_shadowrocket, singbox::proxy_to_singbox, ss_sub::proxy_to_ss_sub,
     surge::proxy_to_surge,
 };
@@ -942,7 +943,14 @@ fn aggregate_sub_info(raw_infos: &[Option<String>], take_n: Option<usize>) -> Op
 }
 
 /// Process a subscription conversion request
-pub async fn subconverter(mut config: SubconverterConfig) -> Result<SubconverterResult, String> {
+pub async fn subconverter(config: SubconverterConfig) -> Result<SubconverterResult, String> {
+    subconverter_with_quanx_mitm(config, None).await
+}
+
+pub(crate) async fn subconverter_with_quanx_mitm(
+    mut config: SubconverterConfig,
+    mitm: Option<&QuanxMitm>,
+) -> Result<SubconverterResult, String> {
     // The selected Target is the only source of the native serialization mode.
     let mut response_headers = HashMap::new();
     let mut nodes = Vec::new();
@@ -1245,12 +1253,13 @@ pub async fn subconverter(mut config: SubconverterConfig) -> Result<Subconverter
         }
         SubconverterTarget::QuantumultX => {
             info!("Generate target: Quantumult X");
-            proxy_to_quanx(
+            proxy_to_quanx_with_mitm(
                 &mut nodes,
                 &base,
                 &mut ruleset_content,
                 &config.proxy_groups,
                 &mut config.extra,
+                mitm,
             )
             .await?
         }

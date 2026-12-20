@@ -1,5 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use libsubconverter::api::sub::{sub_process, SubconverterQuery};
+use libsubconverter::api::sub::{
+    sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
+};
 use libsubconverter::Settings;
 
 #[tokio::test]
@@ -39,6 +41,24 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
+    let mitm = QuanxMitm {
+        passphrase: " fixture=passphrase ".into(),
+        p12: " opaque:p12+/= ".into(),
+    };
+    let managed = sub_process_with_quanx_mitm(
+        Some("https://sub.example/phone".into()),
+        query.clone(),
+        Some(&mitm),
+    )
+    .await
+    .unwrap();
+    assert_eq!(managed.status_code, 200);
+    assert!(managed
+        .content
+        .contains(&format!("passphrase={}\n", mitm.passphrase)));
+    assert!(managed.content.contains(&format!("p12={}\n", mitm.p12)));
+    assert!(managed.content.contains("skip_validating_cert = false"));
+    assert!(!full.content.contains("passphrase="));
     let resource = full
         .content
         .lines()
@@ -55,6 +75,11 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         request_user_agent: None,
         ..query.clone()
     };
+    let invalid = sub_process_with_quanx_mitm(None, list.clone(), Some(&mitm))
+        .await
+        .unwrap();
+    assert_eq!(invalid.status_code, 400);
+    assert!(!invalid.content.contains("fixture=passphrase"));
     let nodes = sub_process(Some(resource_url.to_string()), list)
         .await
         .unwrap();

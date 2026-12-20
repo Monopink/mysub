@@ -64,6 +64,16 @@ export interface AliasMapping {
   profileId: string;
   description?: string;
   updatedAt: string;
+  quanxMitmUpdatedAt?: string;
+}
+
+export interface QuanxMitm {
+  passphrase: string;
+  p12: string;
+}
+
+export interface StoredAlias extends AliasMapping {
+  quanxMitm?: QuanxMitm & { updatedAt: string };
 }
 
 export interface PullLog {

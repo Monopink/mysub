@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { AliasMapping } from "@/modules/subscription/domain/entities";
 import { getSubscriptionService } from "@/modules/subscription/interface/container";
 import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
+import { publicAlias } from "@/modules/subscription/infrastructure/kvRepository";
 
 type RouteContext = {
   params: Promise<{ alias: string }>;
@@ -23,7 +24,7 @@ export async function GET(request: Request, context: RouteContext) {
     if (!value) {
       return fail("alias not found", 404);
     }
-    return NextResponse.json(value);
+    return NextResponse.json(publicAlias(value));
   } catch (error) {
     return fail("failed to get alias", 400, String(error));
   }

@@ -81,8 +81,12 @@ export class SubscriptionService {
     return this.repository.listAliases();
   }
 
-  getAlias(alias: string): Promise<AliasMapping | null> {
+  getAlias(alias: string) {
     return this.repository.getAlias(alias);
+  }
+
+  writeAliasMitm(...args: Parameters<SubscriptionRepository["writeAliasMitm"]>) {
+    return this.repository.writeAliasMitm(...args);
   }
 
   createAlias(
@@ -180,14 +184,7 @@ export class SubscriptionService {
     return this.repository.deleteAlias(alias);
   }
 
-  resolveAlias(
-    alias: string
-  ): Promise<{
-    alias: AliasMapping;
-    profile: Profile;
-    template: Template;
-    sources: Source[];
-  } | null> {
+  resolveAlias(alias: string) {
     assertAlias(alias);
     return this.repository.resolveAlias(alias);
   }
