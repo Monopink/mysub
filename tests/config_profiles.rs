@@ -229,13 +229,16 @@ fn assert_native_quanx(output: &str, personal: bool) {
     for (name, default) in [
         (global, "Main Auto"),
         ("Spotify", "HK Auto"),
-        ("Line", "EA Auto"),
+        ("IP Location", "direct"),
         ("TikTok", overseas),
     ] {
         assert!(groups
             .iter()
             .any(|line| line.starts_with(&format!("static={name}, {default},"))));
     }
+    assert!(groups.iter().any(|line| line.starts_with(&format!(
+        "static=Social, {overseas}, Global, SG Auto, direct, img-url="
+    ))));
     for kind in ["round-robin", "dest-hash", "url-latency-benchmark"] {
         assert!(groups
             .iter()
@@ -280,6 +283,8 @@ fn assert_native_quanx(output: &str, personal: bool) {
         "Exchange",
         "OneDrive",
         "Select 2",
+        "Line",
+        "Zalo",
         "社交平台",
         "TikTokShop",
         "DouYin",
@@ -289,30 +294,12 @@ fn assert_native_quanx(output: &str, personal: bool) {
     for removed in ["墙外", "海外", "墙内"] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
-    for special in [
-        "Taiwan",
-        "Audits",
-        "Maoxiong",
-        "IP Location",
-        "Cheap Auto",
-        "BiliBili",
-        "TVB",
-    ] {
+    for special in ["Taiwan", "Audits", "Maoxiong", "Cheap Auto", "BiliBili"] {
         assert_eq!(names.contains(&special), personal, "{special}");
     }
     let filters = section(output, "filter_remote");
     assert!(!filters.is_empty());
     assert!(!filters.iter().any(|line| line.contains("tag=DouYin,")));
-    let zalo = filters
-        .iter()
-        .find(|line| line.contains("tag=Zalo,"))
-        .unwrap_or_else(|| panic!("missing Zalo resource"));
-    assert!(
-        zalo.contains("/rule/QuantumultX/Zalo/Zalo.list"),
-        "{zalo}"
-    );
-    assert!(zalo.contains("opt-parser=true"));
-    assert!(zalo.ends_with("enabled=false"));
     assert!(!filters.iter().any(|line| line.contains("tw_website.list")));
     // Check repository-owned domain resources offline. External resources and
     // client-specific local/remote priority still need device verification.
@@ -420,16 +407,56 @@ fn assert_native_quanx(output: &str, personal: bool) {
     let domestic_position = resource_position("/base/rules/quanx/domestic.list");
     assert!(domestic_position < resource_position("tag=Advertising,"));
     assert!(!filters[domestic_position].contains("force-policy="));
+    for shared in [
+        "tag=Compatibility,",
+        "tag=BlockHttpDNS,",
+        "tag=Advertising,",
+    ] {
+        assert!(filters[resource_position(shared)].ends_with("enabled=true"));
+    }
+    let login_position = resource_position("/one_click_login.list#policy=reject");
+    let login = filters[login_position];
+    assert!(login.contains("opt-parser=true"));
+    assert!(login.ends_with("enabled=true"));
+    assert!(domestic_position < login_position);
+    assert!(login_position < resource_position("/Direct/"));
+    let attribution_position = resource_position("tag=IP Attribution,");
+    let attribution = filters[attribution_position];
+    assert!(attribution.contains("#pset=^IP$@IP%20Location"));
+    assert!(attribution.contains("opt-parser=true"));
+    assert!(!attribution.contains("force-policy="));
+    assert!(attribution.ends_with("enabled=true"));
+    assert!(attribution_position < resource_position("/Direct/"));
+    for (source, tag) in [("Line", "Line"), ("Zalo", "Zalo"), ("Whatsapp", "WhatsApp")] {
+        let position = resource_position(&format!("/rule/QuantumultX/{source}/{source}.list,"));
+        let resource = filters[position];
+        assert!(resource.contains(&format!("tag={tag}, force-policy=Social,")));
+        assert!(resource.contains("opt-parser=false"));
+        assert!(resource.ends_with("enabled=true"));
+        assert!(position < resource_position("/Direct/"));
+    }
+    assert_eq!(
+        filters
+            .iter()
+            .filter(|line| line.contains("force-policy=Social,"))
+            .count(),
+        3
+    );
     assert!(resource_position("/google-region.list") < resource_position("/Direct/"));
     let domestic_ip = filters.last().unwrap();
     assert!(domestic_ip.starts_with("FILTER_REGION,"));
     assert!(domestic_ip.contains("inserted-resource=false"));
     assert!(domestic_ip.contains(&format!("force-policy={domestic},")));
     assert!(resource_position("/BlockHttpDNS/") < resource_position("FILTER_REGION,"));
-    assert!(!filters
-        .iter()
-        .any(|line| line.contains("/one_click_login.list")));
+    let ad_rules = filters.iter().find(|line| line.contains("tag=AdRules,"));
+    let privacy = filters.iter().find(|line| line.contains("tag=Privacy,"));
+    assert_eq!(ad_rules.is_some(), personal);
+    assert_eq!(privacy.is_some(), personal);
     if personal {
+        assert!(ad_rules.unwrap().ends_with("enabled=false"));
+        let privacy = privacy.unwrap();
+        assert!(privacy.contains("force-policy=reject,"));
+        assert!(privacy.ends_with("enabled=true"));
         let overseas_resource = filters[resource_position("/base/rules/common/overseas.list")];
         assert!(overseas_resource.contains("#policy=Overseas"));
         assert!(overseas_resource.contains("opt-parser=true"));
@@ -492,6 +519,9 @@ fn assert_native_quanx(output: &str, personal: bool) {
     for host in ["ad.12306.cn", "sdkapp.uve.weibo.com"] {
         assert_eq!(policy(&project_rules, host), "direct", "{host}");
     }
+    for host in ["config.cmpassport.com", "opencloud.wostore.cn", "id6.me"] {
+        assert_eq!(policy(&project_rules, host), "reject", "{host}");
+    }
     assert_eq!(
         policy(&project_rules, "forum.example.tw"),
         if personal { "Taiwan" } else { global }
@@ -512,8 +542,9 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(!dns
         .iter()
         .any(|line| line.replace(' ', "").starts_with("server=")));
-    for addon in ["rewrite_remote", "task_local", "mitm"] {
-        assert!(!section(output, addon).is_empty(), "{addon}");
+    assert!(!section(output, "mitm").is_empty());
+    for addon in ["task_local", "http_backend"] {
+        assert_eq!(!section(output, addon).is_empty(), personal, "{addon}");
     }
     let rewrites = section(output, "rewrite_remote");
     for resource in &rewrites {
@@ -530,35 +561,41 @@ fn assert_native_quanx(output: &str, personal: bool) {
             assert!(!resource.contains(removed), "{resource}");
         }
     }
-    for replacement in ["BaiduMaps.snippet", "BaiduNetdisk.snippet"] {
+    let shared_rewrites = ["bilibili-qx.conf", "Xiaohongshu.snippet", "YoutubeAds.conf"];
+    for source in shared_rewrites {
         assert!(rewrites
             .iter()
-            .any(|line| line.contains(replacement) && line.ends_with("enabled=true")));
+            .any(|line| line.contains(source) && line.ends_with("enabled=true")));
     }
-    assert_eq!(!section(output, "http_backend").is_empty(), personal);
     assert!(!output.contains("p12"));
     assert!(!output.contains("passphrase"));
     if personal {
-        assert!(filters
-            .iter()
-            .any(|line| line.contains("tag=AdRules,") && line.ends_with("enabled=false")));
-        assert!(filters
-            .iter()
-            .any(|line| line.contains("tag=Privacy") && line.ends_with("enabled=false")));
-        assert!(section(output, "rewrite_remote")
-            .iter()
-            .any(|line| line.ends_with("enabled=false")));
-        assert!(rewrites
-            .iter()
-            .any(|line| line.contains("Xiaohongshu.snippet") && line.ends_with("enabled=false")));
-        let attribution = filters
-            .iter()
-            .find(|line| line.contains("tag=IP Attribution"))
-            .unwrap();
-        assert!(attribution.contains("#pset=^IP$@IP%20Location"));
-        assert!(attribution.contains("opt-parser=true"));
-        assert!(!attribution.contains("force-policy="));
-        assert!(attribution.ends_with("enabled=false"));
+        for source in [
+            "BaiduMaps.snippet",
+            "BaiduNetdisk.snippet",
+            "AmapAds.conf",
+            "CainiaoAds.conf",
+            "AdvertisingLite.conf",
+            "Applet.conf",
+            "UnblockURLinWeChat.conf",
+            "DualSubs.Spotify.snippet",
+            "Upgrade.conf",
+            "DualSubs.YouTube.snippet",
+        ] {
+            assert!(
+                rewrites
+                    .iter()
+                    .any(|line| line.contains(source) && line.ends_with("enabled=true")),
+                "{source}"
+            );
+        }
+        for source in ["AdvertisingScript.conf", "Ximalaya.conf"] {
+            assert!(rewrites
+                .iter()
+                .any(|line| line.contains(source) && line.ends_with("enabled=false")));
+        }
+    } else {
+        assert_eq!(rewrites.len(), shared_rewrites.len());
     }
 }
 
