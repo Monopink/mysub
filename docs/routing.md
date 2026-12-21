@@ -55,6 +55,10 @@ For server-generated rules, remote references are valid only when they preserve
 effective content and priority. A client fetching the original source can bypass
 exclusions or evaluate local and remote sections in a different order. Inline the
 converted content when either behavior would change the scenario's semantics.
+When a native Quantumult X or Surge 3+ ruleset needs no exclusions or
+conversion, the converter can emit the original HTTP(S) URL for the client to
+download. Rulesets that require server-side processing use the rule loader
+and cache.
 The [rule conversion layer](../src/generator/ruleconvert/ruleset_to_ini.rs)
 owns client representation; policies remain scenario-owned.
 

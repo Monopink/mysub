@@ -43,6 +43,8 @@ profiles. For custom full configurations, the resolver conservatively includes
 the revision because a template can reference a snapshot.
 
 Missing required rulesets fail conversion and appear in the pull diagnostics.
+The generated ruleset total includes forwarded URLs. Fetch counters track
+server-side loads.
 Only complete, revision-matched output can replace a cache entry. A refresh
 failure leaves the previous complete entry eligible for delivery within its
 signature and age policy. Return a conversion error when no eligible entry is

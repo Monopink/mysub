@@ -15,7 +15,7 @@ use crate::models::{
 use crate::parser::parse_settings::ParseSettings;
 use crate::parser::subparser::add_nodes;
 use crate::resources::{load_text, resource_exists, ResourceLoadOptions};
-use crate::rulesets::ruleset::refresh_rulesets;
+use crate::rulesets::ruleset::prepare_rulesets;
 use crate::utils::file_get_async;
 use crate::utils::http::parse_proxy;
 use crate::{Settings, TemplateArgs};
@@ -1104,19 +1104,15 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         }
     }
 
-    // Refresh rulesets if needed
     let mut ruleset_content = Vec::new();
     if config.extra.enable_rule_generator && !config.target.is_simple() && !config.extra.nodelist {
-        // TODO: Check if we're using custom rulesets or global rulesets
-        // if config.ruleset_configs == global.custom_rulesets {
-        //     refresh_rulesets(&config.ruleset_configs, &mut
-        // global.rulesets_content).await;     debug!("Using global ruleset
-        // content");     // Use global ruleset content if it's the same
-        // configuration     ruleset_content = global.rulesets_content.clone();
-
-        // Refresh rulesets with custom configuration
-        info!("Refreshing rulesets with custom configuration");
-        let ruleset_report = refresh_rulesets(&config.ruleset_configs, &mut ruleset_content).await;
+        let dialect = match config.target {
+            SubconverterTarget::QuantumultX => Some(IniDialect::QuantumultX),
+            SubconverterTarget::Surge(version) => Some(IniDialect::Surge(version)),
+            _ => None,
+        };
+        let ruleset_report =
+            prepare_rulesets(&config.ruleset_configs, &mut ruleset_content, dialect).await;
         response_headers.insert(
             "x-sub-ruleset-total".to_string(),
             ruleset_report.total.to_string(),

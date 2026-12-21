@@ -1,6 +1,6 @@
 //! Rule generation for INI clients, with explicit client dialects.
 
-use crate::models::RulesetContent;
+use crate::models::{RulesetContent, RulesetType};
 use crate::resources::{is_url_reference, resource_exists};
 use crate::utils::base64::url_safe_base64_encode;
 use crate::utils::ini_reader::IniReader;
@@ -116,6 +116,13 @@ impl IniDialect {
     fn surge_remote_rules(self) -> bool {
         matches!(self, Self::Surge(version) if version > 2)
     }
+
+    pub(crate) fn can_forward_ruleset(self, ruleset: &RulesetContent) -> bool {
+        !ruleset.has_exclusions
+            && is_url_reference(&ruleset.rule_path)
+            && ((self == Self::QuantumultX && ruleset.rule_type == RulesetType::Quanx)
+                || (self.surge_remote_rules() && ruleset.rule_type == RulesetType::Surge))
+    }
 }
 
 fn format_rule(input: &str, group: &str, dialect: IniDialect) -> String {
@@ -213,24 +220,28 @@ pub async fn ruleset_to_ini(
             continue;
         } else {
             // Handle file or URL paths
-            if dialect == IniDialect::QuantumultX
-                && !ruleset.has_exclusions
-                && ruleset.rule_type == crate::models::RulesetType::Quanx
-                && is_url_reference(rule_path)
-            {
-                let str_line = format!(
-                    "{}, tag={}, force-policy={}, enabled=true",
-                    rule_path, rule_group, rule_group
-                );
-                let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
+            if ruleset.forward_to_client {
+                if dialect == IniDialect::QuantumultX {
+                    let str_line = format!(
+                        "{}, tag={}, force-policy={}, enabled=true",
+                        rule_path, rule_group, rule_group
+                    );
+                    let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
+                } else {
+                    let mut str_line = format!("RULE-SET,{},{}", rule_path, rule_group);
+                    if ruleset.update_interval > 0 {
+                        str_line.push_str(&format!(",update-interval={}", ruleset.update_interval));
+                    }
+                    all_rules.push(str_line);
+                }
                 continue;
             }
 
-            if !is_url_reference(rule_path) && resource_exists(rule_path, None).await {
-                if !ruleset.has_exclusions
-                    && dialect.surge_remote_rules()
-                    && !remote_path_prefix.is_empty()
-                {
+            if !is_url_reference(rule_path) && !resource_exists(rule_path, None).await {
+                continue;
+            }
+            if !ruleset.has_exclusions && !remote_path_prefix.is_empty() {
+                if dialect.surge_remote_rules() {
                     let mut str_line = format!(
                         "RULE-SET,{}/getruleset?type=1&url={},{}",
                         remote_path_prefix,
@@ -244,10 +255,7 @@ pub async fn ruleset_to_ini(
 
                     all_rules.push(str_line);
                     continue;
-                } else if !ruleset.has_exclusions
-                    && dialect == IniDialect::QuantumultX
-                    && !remote_path_prefix.is_empty()
-                {
+                } else if dialect == IniDialect::QuantumultX {
                     let str_line = format!(
                         "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
                         remote_path_prefix,
@@ -259,55 +267,6 @@ pub async fn ruleset_to_ini(
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                     continue;
                 }
-            } else if is_url_reference(rule_path) {
-                if !ruleset.has_exclusions && dialect.surge_remote_rules() {
-                    if ruleset.rule_type != crate::models::RulesetType::Surge {
-                        if !remote_path_prefix.is_empty() {
-                            let mut str_line = format!(
-                                "RULE-SET,{}/getruleset?type=1&url={},{}",
-                                remote_path_prefix,
-                                url_safe_base64_encode(rule_path_typed),
-                                rule_group
-                            );
-
-                            if ruleset.update_interval > 0 {
-                                str_line.push_str(&format!(
-                                    ",update-interval={}",
-                                    ruleset.update_interval
-                                ));
-                            }
-
-                            all_rules.push(str_line);
-                            continue;
-                        }
-                    } else {
-                        let mut str_line = format!("RULE-SET,{},{}", rule_path, rule_group);
-
-                        if ruleset.update_interval > 0 {
-                            str_line
-                                .push_str(&format!(",update-interval={}", ruleset.update_interval));
-                        }
-
-                        all_rules.push(str_line);
-                        continue;
-                    }
-                } else if !ruleset.has_exclusions
-                    && dialect == IniDialect::QuantumultX
-                    && !remote_path_prefix.is_empty()
-                {
-                    let str_line = format!(
-                        "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
-                        remote_path_prefix,
-                        url_safe_base64_encode(rule_path_typed),
-                        url_safe_base64_encode(rule_group),
-                        rule_group
-                    );
-
-                    let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
-                    continue;
-                }
-            } else {
-                continue;
             }
 
             // Loon keeps remote and embedded sources together in [Rule], so
@@ -417,7 +376,7 @@ mod tests {
         foreign.rule_type = RulesetType::ClashClassical;
         foreign.set_rule_content("payload:\n  - DOMAIN-SUFFIX,t.me\n");
         let mut native = RulesetContent::new("https://example.com/native.list", "Native");
-        native.set_rule_content("DOMAIN,native.example\n");
+        native.forward_to_client = true;
         let mut ini = IniReader::new();
         ruleset_to_ini(
             &mut ini,

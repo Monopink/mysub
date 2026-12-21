@@ -1,7 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use mysub::api::sub::{
-    sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
-};
+use mysub::api::sub::{sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
 use mysub::Settings;
 
 #[tokio::test]
@@ -42,6 +40,45 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
     assert!(!full.headers.contains_key("x-sub-rule-revision"));
+    let direct_config = tempfile::NamedTempFile::new().unwrap();
+    let direct_url = "http://127.0.0.1:9/device-rules.list";
+    for (target, prefix, output_prefix, output_suffix) in [
+        ("quanx", "quanx:", "", ", tag=DIRECT"),
+        ("surge", "surge:", "RULE-SET,", ",DIRECT"),
+    ] {
+        let direct_query = SubconverterQuery {
+            target: Some(target.into()),
+            config: Some(direct_config.path().display().to_string()),
+            ver: Some(3),
+            ..query.clone()
+        };
+        for url in [direct_url, "https:///device-rules.list"] {
+            std::fs::write(
+                direct_config.path(),
+                format!("[custom]\nenable_rule_generator=true\nruleset=DIRECT,{prefix}{url}\n"),
+            )
+            .unwrap();
+            let forwarded = sub_process(None, direct_query.clone()).await.unwrap();
+            assert_eq!(forwarded.status_code, 200, "{}", forwarded.content);
+            let expected = format!("{output_prefix}{url}{output_suffix}");
+            assert!(forwarded.content.contains(&expected), "{}", forwarded.content);
+            assert_eq!(forwarded.headers["x-sub-ruleset-total"], "1");
+            assert_eq!(forwarded.headers["x-sub-ruleset-fetch-ok"], "0");
+            assert_eq!(forwarded.headers["x-sub-ruleset-fetch-fail"], "0");
+        }
+
+        std::fs::write(
+            direct_config.path(),
+            format!(
+                "[custom]\nenable_rule_generator=true\nruleset=DIRECT,{prefix}{direct_url}\n\
+                 ruleset_exclude={prefix}{direct_url}`DOMAIN-SUFFIX,example.com\n"
+            ),
+        )
+        .unwrap();
+        let processed = sub_process(None, direct_query).await.unwrap();
+        assert_eq!(processed.status_code, 502, "{}", processed.content);
+        assert_eq!(processed.headers["x-sub-ruleset-fetch-fail"], "1");
+    }
     let clash_query = SubconverterQuery {
         target: Some("clash".into()),
         ..query.clone()

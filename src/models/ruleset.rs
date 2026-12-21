@@ -40,12 +40,15 @@ pub static RULESET_TYPES: once_cell::sync::Lazy<RulesetMapping> =
 /// Similar to the C++ implementation, this function looks for a matching
 /// ruleset type based on the prefix of a URL
 pub fn get_ruleset_type_from_url(url: &str) -> Option<RulesetType> {
-    for (prefix, ruleset_type) in RULESET_TYPES.iter() {
-        if url.starts_with(prefix) {
-            return Some(ruleset_type.clone());
-        }
-    }
-    None
+    split_ruleset_reference(url).map(|(_, rule_type)| rule_type)
+}
+
+pub(crate) fn split_ruleset_reference(reference: &str) -> Option<(&str, RulesetType)> {
+    RULESET_TYPES.iter().find_map(|(prefix, rule_type)| {
+        reference
+            .strip_prefix(prefix)
+            .map(|path| (path, *rule_type))
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -86,6 +89,7 @@ pub struct RulesetContent {
     pub update_interval: u32, // update_interval in C++
     /// A remote reference would bypass these source-specific exclusions.
     pub has_exclusions: bool,
+    pub(crate) forward_to_client: bool,
 }
 
 impl RulesetContent {
@@ -99,6 +103,7 @@ impl RulesetContent {
             rule_content: Arc::new(RwLock::new(None)),
             update_interval: 0,
             has_exclusions: false,
+            forward_to_client: false,
         }
     }
 

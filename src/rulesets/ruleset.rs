@@ -1,9 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
-use futures::future::{join_all, LocalBoxFuture};
-use log::{debug, info, warn}; // Import for parallel execution
+use futures::future::join_all;
+use log::{debug, info, warn};
 
-use crate::generator::ruleconvert::convert_ruleset;
-use crate::models::ruleset::{get_ruleset_type_from_url, RulesetContent, RulesetType};
+use crate::generator::ruleconvert::{convert_ruleset, ruleset_to_ini::IniDialect};
+use crate::models::ruleset::{split_ruleset_reference, RulesetContent, RulesetType};
 use crate::models::RulesetConfig;
 use crate::resources::{load_text, ResourceLoadOptions};
 use crate::utils::http::{parse_proxy, ProxyConfig};
@@ -58,10 +58,8 @@ pub async fn fetch_ruleset(
 ) -> Result<String, String> {
     debug!("Requesting ruleset from: {}", url);
 
-    // Check memory cache first if caching is enabled
     if cache_timeout > 0 {
-        let cache_key = url;
-        if let Some(content) = memory_cache::get_if_valid(cache_key, cache_timeout) {
+        if let Some(content) = memory_cache::get_if_valid(url, cache_timeout) {
             debug!("Using cached ruleset for URL: {}", url);
             return Ok(content);
         }
@@ -71,288 +69,115 @@ pub async fn fetch_ruleset(
         proxy: Some(proxy),
         scope_base_path: None,
     };
-    match load_text(url, &options).await {
-        Ok(content) => {
-            let payload = content.trim_start_matches('\u{feff}').trim_start();
-            if payload.is_empty() || payload.starts_with('<') {
-                return Err(format!("Invalid ruleset content for {url}"));
-            }
-            info!("Loaded ruleset from {}", url);
-            if cache_timeout > 0 {
-                if let Err(e) = memory_cache::store(url, &content) {
-                    warn!("Failed to store ruleset in cache: {}", e);
-                }
-            }
-            Ok(content)
-        }
-        Err(err) => {
-            // Keep a stable and easy-to-grep error prefix for operational debugging.
-            Err(format!("Failed to load ruleset {}: {}", url, err))
+    let content = load_text(url, &options)
+        .await
+        .map_err(|error| format!("Failed to load ruleset {url}: {error}"))?;
+    let payload = content.trim_start_matches('\u{feff}').trim_start();
+    if payload.is_empty() || payload.starts_with('<') {
+        return Err(format!("Invalid ruleset content for {url}"));
+    }
+    info!("Loaded ruleset from {}", url);
+    if cache_timeout > 0 {
+        if let Err(error) = memory_cache::store(url, &content) {
+            warn!("Failed to store ruleset in cache: {}", error);
         }
     }
+    Ok(content)
 }
 
-/// Refresh rulesets based on configuration (Parallel version for non-WASM)
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn refresh_rulesets(
     ruleset_list: &[RulesetConfig],
     ruleset_content_array: &mut Vec<RulesetContent>,
 ) -> RulesetRefreshReport {
-    // Clear existing ruleset content
+    prepare_rulesets(ruleset_list, ruleset_content_array, None).await
+}
+
+pub(crate) async fn prepare_rulesets(
+    ruleset_list: &[RulesetConfig],
+    ruleset_content_array: &mut Vec<RulesetContent>,
+    dialect: Option<IniDialect>,
+) -> RulesetRefreshReport {
     ruleset_content_array.clear();
     let mut report = RulesetRefreshReport {
         total: ruleset_list.len(),
         ..RulesetRefreshReport::default()
     };
-
-    // Get global settings
     let settings = Settings::current();
     let proxy = parse_proxy(&settings.proxy_ruleset);
+    let pending = ruleset_list
+        .iter()
+        .map(|config| prepare_ruleset(config, dialect, &proxy, &settings));
 
-    // Create a vector of boxed futures for parallel ruleset fetching
-    let mut fetch_futures: Vec<LocalBoxFuture<'static, FetchResult>> = Vec::new();
-    let mut ordered_rulesets = Vec::new();
-
-    // Prepare futures for all rulesets (inline handled separately later)
-    for (index, ruleset_config) in ruleset_list.iter().enumerate() {
-        let rule_group = ruleset_config.group.clone();
-        let rule_url = ruleset_config.url.clone();
-        let interval = ruleset_config.interval;
-        let exclude_rules = ruleset_config.exclude_rules.clone();
-
-        // Handle inline rules directly
-        if let Some(pos) = rule_url.find("[]") {
-            info!(
-                "Adding inline rule '{}' with group '{}'",
-                &rule_url[pos + 2..],
-                &rule_group
-            );
-            let mut ruleset = RulesetContent::new("", &rule_group);
-            ruleset.set_rule_content(&rule_url[pos..]); // Use original url with "[]" prefix
-            ordered_rulesets.push((index, ruleset));
-            report.inline += 1;
-            continue; // Skip fetching for inline rules
+    #[cfg(not(target_arch = "wasm32"))]
+    let results = join_all(pending).await;
+    #[cfg(target_arch = "wasm32")]
+    let results = {
+        let mut results = Vec::with_capacity(ruleset_list.len());
+        for preparation in pending {
+            results.push(preparation.await);
         }
-
-        // Determine ruleset type from URL for fetchable rules
-        if let Some(detected_type) = get_ruleset_type_from_url(&rule_url) {
-            // Find prefix length and trim it from the URL
-            for (prefix, prefix_type) in crate::models::ruleset::RULESET_TYPES.iter() {
-                if rule_url.starts_with(prefix) && *prefix_type == detected_type {
-                    let rule_url_without_prefix = rule_url[prefix.len()..].to_string();
-
-                    info!(
-                        "Preparing {} ruleset URL '{}' with group '{}'",
-                        prefix, rule_url_without_prefix, rule_group
-                    );
-
-                    // Clone needed values for the future closure
-                    let proxy_clone = proxy.clone();
-                    let cache_ruleset = settings.cache_ruleset;
-                    let async_fetch = settings.async_fetch_ruleset; // Note: async_fetch flag from settings might not be relevant anymore with parallel fetching
-                    let fetch_url = rule_url_without_prefix.clone();
-                    let original_url_clone = rule_url.clone(); // Clone original URL
-
-                    // Create the future and box it
-                    let future = async move {
-                        let content =
-                            fetch_ruleset(&fetch_url, &proxy_clone, cache_ruleset, async_fetch)
-                                .await;
-
-                        FetchResult {
-                            index,
-                            exclude_rules,
-                            url: fetch_url,
-                            group: rule_group,
-                            original_url: original_url_clone, // Use cloned original URL
-                            url_type: detected_type,
-                            interval,
-                            content: content.ok(), // Convert Result to Option
-                        }
-                    };
-
-                    fetch_futures.push(Box::pin(future));
-                    break; // Found matching prefix, move to next ruleset_config
-                }
-            }
-        } else {
-            // No special prefix, use default type
-            info!(
-                "Preparing default ruleset URL '{}' with group '{}'",
-                rule_url, rule_group
-            );
-
-            // Clone needed values for the future closure
-            let proxy_clone = proxy.clone();
-            let cache_ruleset = settings.cache_ruleset;
-            let async_fetch = settings.async_fetch_ruleset;
-            let fetch_url = rule_url.clone();
-            let original_url_clone = rule_url.clone();
-
-            // Create the future and box it
-            let future = async move {
-                let content =
-                    fetch_ruleset(&fetch_url, &proxy_clone, cache_ruleset, async_fetch).await;
-
-                FetchResult {
-                    index,
-                    exclude_rules,
-                    url: fetch_url, // Use fetch_url (which is same as original_url here)
-                    group: rule_group,
-                    original_url: original_url_clone,
-                    url_type: RulesetType::default(),
-                    interval,
-                    content: content.ok(),
-                }
-            };
-
-            fetch_futures.push(Box::pin(future));
-        }
-    }
-
-    // Execute all fetch futures in parallel and wait for results
-    let results = join_all(fetch_futures).await;
-
-    // Process results
-    for result in results {
-        if let Some(content) = result.content {
-            let (content, rule_type) =
-                apply_rule_exclusions(content, result.url_type, &result.exclude_rules);
-            // Set ruleset properties
-            let mut ruleset = RulesetContent::new(&result.url, &result.group); // Use the fetched URL (without prefix)
-            ruleset.rule_path_typed = result.original_url; // Store the original URL with type prefix
-            ruleset.rule_type = rule_type;
-            ruleset.has_exclusions = !result.exclude_rules.is_empty();
-            ruleset.update_interval = result.interval;
-
-            // Set rule content
-            ruleset.set_rule_content(&content);
-            ordered_rulesets.push((result.index, ruleset));
-            report.fetch_ok += 1;
-        } else {
-            // Log error if fetching failed
-            warn!(
-                "Failed to fetch ruleset content for original URL: {}",
-                result.original_url
-            );
-            report.fetch_fail += 1;
-            report.failed_urls.push(result.original_url);
-        }
-    }
-    ordered_rulesets.sort_by_key(|(index, _)| *index);
-    ruleset_content_array.extend(ordered_rulesets.into_iter().map(|(_, ruleset)| ruleset));
-    report
-}
-
-/// Refresh rulesets based on configuration (Sequential version for WASM)
-#[cfg(target_arch = "wasm32")]
-pub async fn refresh_rulesets(
-    ruleset_list: &[RulesetConfig],
-    ruleset_content_array: &mut Vec<RulesetContent>,
-) -> RulesetRefreshReport {
-    // Clear existing ruleset content
-    ruleset_content_array.clear();
-    let mut report = RulesetRefreshReport {
-        total: ruleset_list.len(),
-        ..RulesetRefreshReport::default()
+        results
     };
 
-    // Get global settings
-    let settings = Settings::current();
-    let proxy = parse_proxy(&settings.proxy_ruleset);
-
-    // Process rulesets sequentially
-    for ruleset_config in ruleset_list {
-        let rule_group = ruleset_config.group.clone();
-        let rule_url = ruleset_config.url.clone();
-        let interval = ruleset_config.interval;
-
-        // Handle inline rules directly
-        if let Some(pos) = rule_url.find("[]") {
-            info!(
-                "Adding inline rule '{}' with group '{}'",
-                &rule_url[pos + 2..],
-                &rule_group
-            );
-            let mut ruleset = RulesetContent::new("", &rule_group);
-            ruleset.set_rule_content(&rule_url[pos..]);
-            ruleset_content_array.push(ruleset);
-            report.inline += 1;
-            continue; // Move to next ruleset config
-        }
-
-        // Prepare fetch for non-inline rules
-        let mut fetch_url = rule_url.clone();
-        let mut detected_type = RulesetType::default();
-        let original_url = rule_url.clone(); // Keep original URL for FetchResult
-
-        if let Some(dtype) = get_ruleset_type_from_url(&rule_url) {
-            detected_type = dtype;
-            // Find prefix and trim URL
-            for (prefix, prefix_type) in crate::models::ruleset::RULESET_TYPES.iter() {
-                if rule_url.starts_with(prefix) && *prefix_type == detected_type {
-                    fetch_url = rule_url[prefix.len()..].to_string();
-                    info!(
-                        "Preparing {} ruleset URL '{}' with group '{}' (Sequential)",
-                        prefix, fetch_url, rule_group
-                    );
-                    break;
+    for (config, result) in ruleset_list.iter().zip(results) {
+        match result {
+            Ok(ruleset) => {
+                if ruleset.rule_path.is_empty() {
+                    report.inline += 1;
+                } else if !ruleset.forward_to_client {
+                    report.fetch_ok += 1;
                 }
-            }
-        } else {
-            info!(
-                "Preparing default ruleset URL '{}' with group '{}' (Sequential)",
-                fetch_url, rule_group
-            );
-        }
-
-        // Fetch the ruleset content sequentially
-        let proxy_clone = proxy.clone();
-        let cache_ruleset = settings.cache_ruleset;
-        let async_fetch = settings.async_fetch_ruleset; // This flag might be less relevant now, but kept for consistency
-
-        let content_result =
-            fetch_ruleset(&fetch_url, &proxy_clone, cache_ruleset, async_fetch).await;
-
-        // Process the result
-        match content_result {
-            Ok(content) => {
-                let (content, rule_type) =
-                    apply_rule_exclusions(content, detected_type, &ruleset_config.exclude_rules);
-                let mut ruleset = RulesetContent::new(&fetch_url, &rule_group); // Use fetched URL
-                ruleset.rule_path_typed = original_url; // Store original URL
-                ruleset.rule_type = rule_type;
-                ruleset.has_exclusions = !ruleset_config.exclude_rules.is_empty();
-                ruleset.update_interval = interval;
-                ruleset.set_rule_content(&content);
                 ruleset_content_array.push(ruleset);
-                report.fetch_ok += 1;
             }
-            Err(e) => {
-                // Log error if fetching failed
+            Err(error) => {
                 warn!(
-                    "Failed to fetch ruleset content for original URL: {} - Error: {}",
-                    original_url, e
+                    "Failed to prepare ruleset for group {:?}: {}",
+                    config.group, error
                 );
                 report.fetch_fail += 1;
-                report.failed_urls.push(original_url);
+                report.failed_urls.push(config.url.clone());
             }
         }
     }
     report
 }
 
-/// Helper struct to store fetch results and metadata
-#[cfg(not(target_arch = "wasm32"))]
-struct FetchResult {
-    index: usize,
-    exclude_rules: Vec<String>,
-    url: String,
-    group: String,
-    original_url: String,
-    url_type: RulesetType,
-    interval: u32,
-    content: Option<String>,
+async fn prepare_ruleset(
+    config: &RulesetConfig,
+    dialect: Option<IniDialect>,
+    proxy: &ProxyConfig,
+    settings: &Settings,
+) -> Result<RulesetContent, String> {
+    if config.url.starts_with("[]") {
+        let mut ruleset = RulesetContent::new("", &config.group);
+        ruleset.set_rule_content(&config.url);
+        return Ok(ruleset);
+    }
+
+    let (path, rule_type) =
+        split_ruleset_reference(&config.url).unwrap_or((&config.url, RulesetType::default()));
+    let mut ruleset = RulesetContent::new(path, &config.group);
+    ruleset.rule_path_typed = config.url.clone();
+    ruleset.rule_type = rule_type;
+    ruleset.update_interval = config.interval;
+    ruleset.has_exclusions = !config.exclude_rules.is_empty();
+
+    if dialect.is_some_and(|dialect| dialect.can_forward_ruleset(&ruleset)) {
+        ruleset.forward_to_client = true;
+        return Ok(ruleset);
+    }
+
+    let content = fetch_ruleset(
+        path,
+        proxy,
+        settings.cache_ruleset,
+        settings.async_fetch_ruleset,
+    )
+    .await?;
+    let (content, rule_type) = apply_rule_exclusions(content, rule_type, &config.exclude_rules);
+    ruleset.rule_type = rule_type;
+    ruleset.set_rule_content(&content);
+    Ok(ruleset)
 }
 
 #[cfg(test)]
@@ -508,35 +333,21 @@ mod tests {
         });
     }
 
-    #[test]
-    fn test_fetch_ruleset_cache_expiration() {
-        // Create a runtime for async tests
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+    #[tokio::test]
+    async fn fetch_ruleset_bypasses_cache_when_disabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ruleset.list");
+        let source = path.to_str().unwrap();
+        let source_content = "DOMAIN,source.example\n";
+        let cached_content = "DOMAIN,cached.example\n";
+        std::fs::write(&path, source_content).unwrap();
+        memory_cache::store(source, cached_content).unwrap();
 
-        rt.block_on(async {
-            // This test simulates cache expiration
-            let test_url = "https://example.com/expiring_ruleset.conf";
-            let proxy = &create_test_proxy();
+        let result = fetch_ruleset(source, &create_test_proxy(), 0, false).await;
+        let cached_after_fetch = memory_cache::get(source);
+        memory_cache::remove(source);
 
-            // Create a memory cache entry with expired content
-            let cache_content =
-                "# Expiring ruleset\nRULE-SET,https://example.com/expired.conf,DIRECT";
-            memory_cache::store(test_url, cache_content).unwrap();
-
-            // Force cache expiration by using zero cache_timeout
-            let result_no_cache = fetch_ruleset(test_url, proxy, 0, false).await;
-
-            // This will fail since we can't actually make HTTP requests in tests
-            assert!(result_no_cache.is_err());
-            assert!(result_no_cache
-                .unwrap_err()
-                .contains("Failed to load ruleset"));
-
-            // Clean up
-            memory_cache::remove(test_url);
-        });
+        assert_eq!(result.unwrap(), source_content);
+        assert_eq!(cached_after_fetch.as_deref(), Some(cached_content));
     }
 }
