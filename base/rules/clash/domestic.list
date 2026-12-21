@@ -9,8 +9,10 @@ DOMAIN,upos-hz-mirrorakam.akamaized.net
 DOMAIN-SUFFIX,download.adobe.com
 DOMAIN-SUFFIX,e-daixia.top
 DOMAIN,download.jetbrains.com
-DOMAIN,nydus.battle.net
-DOMAIN,iir.blizzard.com
+DOMAIN-SUFFIX,nydus.battle.net
+DOMAIN-SUFFIX,iir.blizzard.com
+DOMAIN-SUFFIX,91miaoshou.com
+DOMAIN-SUFFIX,shopify.com
 
 # Bytedance
 DOMAIN-SUFFIX,vlabvod.com
