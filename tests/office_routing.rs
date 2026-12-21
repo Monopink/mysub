@@ -1,9 +1,9 @@
-use libsubconverter::generator::exports::proxy_to_clash::proxy_to_clash;
-use libsubconverter::interfaces::subconverter::RuleBases;
-use libsubconverter::models::ExtraSettings;
-use libsubconverter::rulesets::ruleset::refresh_rulesets;
-use libsubconverter::settings::external::external_struct::ExternalSettings;
-use libsubconverter::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
+use mysub::interfaces::subconverter::RuleBases;
+use mysub::models::ExtraSettings;
+use mysub::rulesets::ruleset::refresh_rulesets;
+use mysub::settings::external::external_struct::ExternalSettings;
+use mysub::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
 fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {

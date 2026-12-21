@@ -1,6 +1,6 @@
-use libsubconverter::generator::config::formats::quanx::proxy_to_quanx;
-use libsubconverter::models::{ExtraSettings, ProxyGroupConfig, ProxyGroupType, QuanxNodeDelivery};
-use libsubconverter::{Proxy, ProxyType};
+use mysub::generator::config::formats::quanx::proxy_to_quanx;
+use mysub::models::{ExtraSettings, ProxyGroupConfig, ProxyGroupType, QuanxNodeDelivery};
+use mysub::{Proxy, ProxyType};
 
 fn nodes() -> Vec<Proxy> {
     vec![Proxy {

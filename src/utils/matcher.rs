@@ -1075,13 +1075,13 @@ mod tests {
     }
 
     #[test]
-    fn test_compile_rule_group_with_subrule() {
-        let rule = compile_rule("!!GROUP=Test.*!!PORT=80");
+    fn test_compile_rule_group_with_remark_pattern() {
+        let rule = compile_rule("!!GROUP=^Test.*!!^Primary$");
         assert!(matches!(rule.matcher, CompiledMatcher::Group(_)));
         assert!(rule.sub_rule.is_some());
         assert!(matches!(
             rule.sub_rule.as_ref().unwrap().matcher,
-            CompiledMatcher::Port { .. }
+            CompiledMatcher::Plain(_)
         ));
 
         let node_match = create_proxy_for_compile_test(
@@ -1095,7 +1095,7 @@ mod tests {
             false,
             None,
             None,
-            "remark",
+            "Primary",
         );
         let node_no_group = create_proxy_for_compile_test(
             "OtherGroup",
@@ -1108,25 +1108,25 @@ mod tests {
             false,
             None,
             None,
-            "remark",
+            "Primary",
         );
-        let node_no_port = create_proxy_for_compile_test(
+        let node_no_remark_match = create_proxy_for_compile_test(
             "TestGroup",
             1,
             ProxyType::HTTP,
-            81,
+            80,
             "h",
             None,
             None,
             false,
             None,
             None,
-            "remark",
+            "Backup",
         );
 
         assert!(apply_compiled_rule(&rule, &node_match));
         assert!(!apply_compiled_rule(&rule, &node_no_group));
-        assert!(!apply_compiled_rule(&rule, &node_no_port));
+        assert!(!apply_compiled_rule(&rule, &node_no_remark_match));
     }
 
     #[test]
@@ -1321,10 +1321,15 @@ mod tests {
             Some(true),
             Some(true),
             "remark",
-        ); // Also matches "TLS," part
+        );
 
-        assert!(apply_compiled_rule(&rule, &node_match)); // Matches "TLS,TLS13"
-        assert!(apply_compiled_rule(&rule, &node_no_tls13)); // Matches "TLS" part
-        assert!(apply_compiled_rule(&rule, &node_insecure)); // Matches "TLS,INSECURE,TLS13" -> contains "TLS,"
+        assert!(apply_compiled_rule(&rule, &node_match));
+        assert!(!apply_compiled_rule(&rule, &node_no_tls13));
+        assert!(!apply_compiled_rule(&rule, &node_insecure));
+
+        let rule = compile_rule(r"!!SECURITY=(?:^|,)TLS(?:,|$)");
+        assert!(apply_compiled_rule(&rule, &node_match));
+        assert!(apply_compiled_rule(&rule, &node_no_tls13));
+        assert!(apply_compiled_rule(&rule, &node_insecure));
     }
 }

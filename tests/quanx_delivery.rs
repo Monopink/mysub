@@ -1,12 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use libsubconverter::api::sub::{
+use mysub::api::sub::{
     sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
 };
-use libsubconverter::Settings;
+use mysub::Settings;
 
 #[tokio::test]
 async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion() {
-    libsubconverter::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
+    mysub::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
     {

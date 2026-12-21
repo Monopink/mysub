@@ -244,10 +244,15 @@ lazy_static! {
 ///
 /// # Returns
 ///
-/// A new string with emoji characters removed.
+/// A new string with emoji characters removed, or the original if removal
+/// would leave only whitespace.
 pub fn remove_emoji(s: &str) -> String {
-    // Replace all matches with an empty string.
-    EMOJI_REGEX.replace_all(s, "").into_owned()
+    let stripped = EMOJI_REGEX.replace_all(s, "");
+    if stripped.trim().is_empty() {
+        s.to_owned()
+    } else {
+        stripped.into_owned()
+    }
 }
 
 /// Calculate MD5 hash for a string
@@ -412,6 +417,7 @@ mod tests {
         assert_eq!(remove_emoji("Hello"), "Hello");
         // Test with only emoji
         assert_eq!(remove_emoji("😀"), "😀"); // Preserves the original if all emoji
+        assert_eq!(remove_emoji("😀 😁"), "😀 😁");
     }
 
     #[test]

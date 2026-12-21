@@ -1,15 +1,15 @@
-use libsubconverter::generator::config::formats::{
+use mysub::generator::config::formats::{
     loon::proxy_to_loon, quanx::proxy_to_quanx, shadowrocket::proxy_to_shadowrocket,
     surge::proxy_to_surge,
 };
-use libsubconverter::generator::config::group::group_generate;
-use libsubconverter::generator::exports::proxy_to_clash::proxy_to_clash;
-use libsubconverter::generator::ruleconvert::ruleset_to_ini::IniDialect;
-use libsubconverter::interfaces::subconverter::RuleBases;
-use libsubconverter::models::{ExtraSettings, RulesetContent};
-use libsubconverter::rulesets::ruleset::refresh_rulesets;
-use libsubconverter::settings::external::external_struct::ExternalSettings;
-use libsubconverter::{render_template, Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use mysub::generator::config::group::group_generate;
+use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
+use mysub::generator::ruleconvert::ruleset_to_ini::IniDialect;
+use mysub::interfaces::subconverter::RuleBases;
+use mysub::models::{ExtraSettings, RulesetContent};
+use mysub::rulesets::ruleset::refresh_rulesets;
+use mysub::settings::external::external_struct::ExternalSettings;
+use mysub::{render_template, Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
 

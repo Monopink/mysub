@@ -5,30 +5,24 @@
 /// Example of template variable usage:
 ///
 /// ```rust
-/// use subconverter_rs::settings::Settings;
-/// use subconverter_rs::settings::update_settings_from_content;
+/// use mysub::{update_settings_from_content, Settings};
 ///
-/// // YAML with template variables
-/// let yaml_content = r#"
-/// common:
-///   template_path: "./templates"
-/// template:
-///   globals:
-///     - key: clash_dns_port
-///       value: 5353
-///     - key: clash_api_port
-///       value: 9090
-///     - key: singbox_direct_domain
-///       value: example.com
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// let ini_content = r#"
+/// [template]
+/// template_path=./templates
+/// clash_dns_port=5353
 /// "#;
 ///
 /// // Update settings
-/// update_settings_from_content(yaml_content).unwrap();
+/// update_settings_from_content(ini_content).await.unwrap();
 ///
 /// // Access template variables
 /// let settings = Settings::current();
 /// assert_eq!(settings.template_path, "./templates");
 /// assert_eq!(settings.template_vars.get("clash_dns_port"), Some(&"5353".to_string()));
+/// # }
 /// ```
 ///
 /// Template variables can be accessed from settings.template_vars HashMap

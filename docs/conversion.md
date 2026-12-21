@@ -53,6 +53,8 @@ tests.
   node source available. Check that a new rule revision requires conversion,
   a response with an unexpected revision is ineligible for caching, and a
   partial result cannot replace a complete entry. [Delivery contract](delivery.md#rule-version-and-completeness)
+- The deployment workflow runs the native Rust suite, including integration
+  tests and documentation examples, before publishing the converter.
 - Verify native and WASM builds. Measure cold conversion, warm conversion, and
   delivery-cache hits with fixed inputs. Track upstream node download time,
   rule preparation, node processing, serialization, and WASM size separately.

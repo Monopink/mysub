@@ -6,8 +6,8 @@ use env_logger::Env;
 use log::{error, info};
 use std::fs;
 
-use libsubconverter::settings::settings::settings_struct::init_settings;
-use libsubconverter::{web_handlers, Settings};
+use mysub::settings::settings::settings_struct::init_settings;
+use mysub::{web_handlers, Settings};
 
 /// A more powerful utility to convert between proxy subscription format
 #[derive(Parser, Debug)]

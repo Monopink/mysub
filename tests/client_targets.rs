@@ -1,11 +1,11 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use libsubconverter::api::sub::{sub_process, SubconverterQuery};
-use libsubconverter::Settings;
+use mysub::api::sub::{sub_process, SubconverterQuery};
+use mysub::Settings;
 
 // Sequential because Settings is process-global. No remote nodes or templates.
 #[tokio::test]
 async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
-    libsubconverter::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
+    mysub::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -129,7 +129,7 @@ async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
     {
         let mut global = Settings::current_mut();
         std::sync::Arc::make_mut(&mut *global).custom_proxy_groups =
-            vec![libsubconverter::models::ProxyGroupConfig {
+            vec![mysub::models::ProxyGroupConfig {
                 name: "Inherited".into(),
                 proxies: vec![".*".into()],
                 ..Default::default()

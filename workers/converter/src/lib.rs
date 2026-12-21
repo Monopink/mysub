@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use subconverter::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
-use subconverter::update_settings_from_content;
-use subconverter::Settings;
-use subconverter::SubconverterTarget;
+use mysub::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
+use mysub::update_settings_from_content;
+use mysub::Settings;
+use mysub::SubconverterTarget;
 use worker::*;
 
 static PREF_READY: OnceLock<bool> = OnceLock::new();

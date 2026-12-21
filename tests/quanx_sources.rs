@@ -1,9 +1,9 @@
 use actix_web::{rt, web, App, HttpRequest, HttpResponse, HttpServer};
-use libsubconverter::api::sub::{
+use mysub::api::sub::{
     sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
 };
-use libsubconverter::models::ProxyGroupConfig;
-use libsubconverter::Settings;
+use mysub::models::ProxyGroupConfig;
+use mysub::Settings;
 use std::net::TcpListener;
 
 const NODE: &str = "shadowsocks = inline.example:443, method=aes-128-gcm, password=fixture, fast-open=true, tag=Inline";
@@ -62,7 +62,7 @@ async fn variant(request: HttpRequest) -> HttpResponse {
 
 #[actix_web::test]
 async fn quanx_skips_empty_sources_and_converts_native_profiles() {
-    libsubconverter::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
+    mysub::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
     {

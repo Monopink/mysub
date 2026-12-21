@@ -6,7 +6,7 @@ description = "A more powerful utility to convert between proxy subscription for
 license = "GPL-3.0+"
 
 [lib]
-name = "libsubconverter"
+name = "mysub"
 crate-type = ["cdylib", "rlib"]
 
 [features]

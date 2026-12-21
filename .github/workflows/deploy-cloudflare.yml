@@ -9,6 +9,7 @@ on:
       - "workers/converter/**"
       - "apps/control-plane/**"
       - "src/**"
+      - "tests/**"
       - "base/**"
       - "scripts/rule_snapshots.py"
       - "Cargo.toml"
@@ -43,8 +44,8 @@ jobs:
             . -> target
             workers/converter -> workers/converter/target
 
-      - name: Test Built-in Rule Output
-        run: cargo test --locked --test config_profiles --test main_routing --test office_routing --test quanx_delivery
+      - name: Test Rust Converter
+        run: cargo test --locked
 
       - name: Setup Node
         uses: actions/setup-node@v6

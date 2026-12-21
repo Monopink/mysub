@@ -1,6 +1,6 @@
 use awc::Client;
 use case_insensitive_string::CaseInsensitiveString;
-use libsubconverter::upload::gist::upload_gist;
+use mysub::upload::gist::upload_gist;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::env;

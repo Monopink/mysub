@@ -303,9 +303,8 @@ pub fn convert_proxy_groups(
 /// # Example
 ///
 /// ```rust
-/// use crate::generator::yaml::proxy_group_output::{ClashProxyGroup, convert_proxy_groups};
-/// use crate::models::{ProxyGroupConfig, ProxyGroupType};
-/// use std::collections::HashMap;
+/// use mysub::generator::yaml::proxy_group_output::convert_proxy_groups;
+/// use mysub::models::{ProxyGroupConfig, ProxyGroupType};
 ///
 /// // Create some proxy groups
 /// let mut groups = Vec::new();
