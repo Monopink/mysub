@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::constants::regex_black_list::REGEX_BLACK_LIST;
 pub use crate::generator::config::formats::quanx::QuanxMitm;
 use crate::interfaces::subconverter::{
-    subconverter_with_quanx_mitm, SubconverterConfigBuilder, UploadStatus,
+    subconverter_with_quanx_mitm, ConversionError, SubconverterConfigBuilder, UploadStatus,
 };
 use crate::models::ruleset::RulesetConfigs;
 use crate::models::{ProxyGroupConfigs, QuanxNodeDelivery, RegexMatchConfigs, SubconverterTarget};
@@ -237,6 +237,23 @@ pub struct SubconverterQuery {
 }
 
 impl SubconverterQuery {
+    pub fn bundled_rule_revision(&self, target: &SubconverterTarget) -> Option<&'static str> {
+        if target.is_simple() || self.list.unwrap_or_default() {
+            return None;
+        }
+        match (target, self.config.as_deref()) {
+            (_, Some("embedded://base/config/office.ini"))
+            | (
+                SubconverterTarget::QuantumultX,
+                Some(
+                    "embedded://base/config/main.ini"
+                    | "embedded://base/config/universal.ini"
+                    | "embedded://base/config/apple-tv.ini",
+                ),
+            ) => None,
+            _ => Some(crate::resources::rule_catalog::revision()),
+        }
+    }
     pub fn resolve_target(
         &self,
     ) -> Result<crate::utils::useragent::TargetResolution, crate::utils::useragent::TargetError>
@@ -366,6 +383,7 @@ pub async fn sub_process_with_quanx_mitm(
     let mut builder = SubconverterConfigBuilder::new();
 
     let target = selection.target.clone();
+    let bundled_rule_revision = query.bundled_rule_revision(&target);
     builder.target(target.clone());
 
     builder.update_interval(match query.interval {
@@ -731,12 +749,18 @@ pub async fn sub_process_with_quanx_mitm(
 
             debug!("Subconverter completed successfully");
             let mut headers = result.headers;
+            if let Some(revision) = bundled_rule_revision {
+                headers.insert("x-sub-rule-revision".into(), revision.into());
+            }
             headers.insert("x-sub-target".into(), selection.target.to_str());
             headers.insert("vary".into(), "User-Agent".into());
             headers.insert("cache-control".into(), "private, no-store".into());
             Ok(SubResponse::ok(result.content, content_type.to_string())
                 .with_headers(headers)
                 .with_upload_status(result.upload_status))
+        }
+        Err(ConversionError::Rulesets(headers)) => {
+            Ok(SubResponse::error("Required rulesets unavailable".into(), 502).with_headers(headers))
         }
         Err(e) => {
             error!("Subconverter error: {}", e);

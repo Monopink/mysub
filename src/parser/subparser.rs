@@ -4,7 +4,7 @@ use crate::parser::infoparser::{get_sub_info_from_nodes, get_sub_info_from_ssd};
 use crate::parser::parse_settings::ParseSettings;
 use crate::resources::{load_text, parse_location, resource_exists, ResourceLoadOptions};
 use crate::utils::http::get_sub_info_from_header;
-use crate::utils::matcher::{apply_matcher, reg_find};
+use crate::utils::matcher::NodeSelector;
 use crate::utils::network::is_link;
 use crate::utils::url::url_decode;
 use crate::utils::web_get_async;
@@ -331,74 +331,26 @@ fn filter_nodes(
     include_remarks: Option<&Vec<String>>,
     group_id: i32,
 ) {
+    let excludes = exclude_remarks
+        .into_iter()
+        .flatten()
+        .map(|pattern| NodeSelector::compile(pattern))
+        .collect::<Vec<_>>();
+    let includes = include_remarks
+        .into_iter()
+        .flatten()
+        .map(|pattern| NodeSelector::compile(pattern))
+        .collect::<Vec<_>>();
     let mut node_index = 0;
-    let mut i = 0;
-
-    while i < nodes.len() {
-        if should_ignore(&nodes[i], exclude_remarks, include_remarks) {
-            // Log that node is ignored
-            println!(
-                "Node {} - {} has been ignored and will not be added.",
-                nodes[i].group, nodes[i].remark
-            );
-            nodes.remove(i);
-        } else {
-            // Log that node is added
-            println!(
-                "Node {} - {} has been added.",
-                nodes[i].group, nodes[i].remark
-            );
-            nodes[i].id = node_index;
-            nodes[i].group_id = group_id;
-            node_index += 1;
-            i += 1;
+    nodes.retain_mut(|node| {
+        if excludes.iter().any(|selector| selector.matches_filter(node))
+            || (!includes.is_empty() && !includes.iter().any(|selector| selector.matches_filter(node)))
+        {
+            return false;
         }
-    }
-}
-
-/// Determines if a node should be ignored based on its remarks and the filtering rules
-fn should_ignore(
-    node: &Proxy,
-    exclude_remarks: Option<&Vec<String>>,
-    include_remarks: Option<&Vec<String>>,
-) -> bool {
-    let mut excluded = false;
-    let mut included = true; // Default to true if no include rules
-
-    // Check exclude rules
-    if let Some(excludes) = exclude_remarks {
-        excluded = excludes.iter().any(|pattern| {
-            let mut real_rule = String::new();
-            if apply_matcher(pattern, &mut real_rule, node) {
-                if !real_rule.is_empty() {
-                    reg_find(&node.remark, &real_rule)
-                } else {
-                    pattern == &node.remark
-                }
-            } else {
-                false
-            }
-        });
-    }
-
-    // Check include rules if they exist
-    if let Some(includes) = include_remarks {
-        if !includes.is_empty() {
-            included = includes.iter().any(|pattern| {
-                let mut real_rule = String::new();
-                if apply_matcher(pattern, &mut real_rule, node) {
-                    if !real_rule.is_empty() {
-                        reg_find(&node.remark, &real_rule)
-                    } else {
-                        pattern == &node.remark
-                    }
-                } else {
-                    false
-                }
-            });
-        }
-    }
-
-    // A node is ignored if it's excluded OR not included
-    excluded || !included
+        node.id = node_index;
+        node.group_id = group_id;
+        node_index += 1;
+        true
+    });
 }

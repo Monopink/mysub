@@ -33,6 +33,21 @@ to the cache signature. Publishing new converter assets and refreshing cached
 output are separate steps; resource deployment is described in
 [Configuration composition](configs.md).
 
+### Rule version and completeness
+
+The target resolver exposes the bundled rule revision for full configurations
+that can use the snapshots. The control plane includes it in the cache signature
+and checks the effective revision on the conversion response. The revision
+is absent for node lists, simple targets, Office and built-in native Quantumult X
+profiles. For custom full configurations, the resolver conservatively includes
+the revision because a template can reference a snapshot.
+
+Missing required rulesets fail conversion and appear in the pull diagnostics.
+Only complete, revision-matched output can replace a cache entry. A refresh
+failure leaves the previous complete entry eligible for delivery within its
+signature and age policy. Return a conversion error when no eligible entry is
+available. [Converter design](conversion.md)
+
 ## Request-time log snapshots
 
 Capture resolved human-readable names and the delivery decision during the

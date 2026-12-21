@@ -5,7 +5,7 @@
 use crate::{
     models::ExtraSettings,
     utils::{
-        matcher::{apply_matcher, reg_find},
+        matcher::NodeSelector,
         starts_with,
     },
     Proxy,
@@ -37,13 +37,10 @@ pub fn group_generate(
     } else if starts_with(rule, "script:") && ext.authorized {
         // TODO: javascript
     } else {
-        // Include only nodes that match the rule
+        let selector = NodeSelector::compile(rule);
         for node in nodelist {
-            let mut real_rule = String::new();
-            if apply_matcher(rule, &mut real_rule, node) {
-                if real_rule.is_empty() || reg_find(&node.remark, &real_rule) {
-                    filtered_nodelist.push(node.remark.clone());
-                }
+            if selector.matches(node) {
+                filtered_nodelist.push(node.remark.clone());
             }
         }
     }

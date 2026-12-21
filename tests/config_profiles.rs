@@ -12,7 +12,6 @@ use libsubconverter::settings::external::external_struct::ExternalSettings;
 use libsubconverter::{render_template, Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
-mod support;
 
 fn node() -> Proxy {
     Proxy {
@@ -991,27 +990,10 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             )
             .await
             .unwrap();
-            // Keep real embedded rules. Replace only remote sources with local,
-            // representative payloads; this matrix must work without the network.
-            let fixtures = tempfile::tempdir().unwrap();
-            let mut configs = profile.custom_rulesets.clone();
-            for (index, source) in configs.iter_mut().enumerate() {
-                if !source.url.contains("https://") {
-                    continue;
-                }
-                let path = fixtures.path().join(format!("{index}.list"));
-                std::fs::write(&path, support::source_fixture(&source.url)).unwrap();
-                let prefix = if source.url.starts_with("clash-classic:") {
-                    "clash-classic:"
-                } else {
-                    ""
-                };
-                source.url = format!("{prefix}{}", path.display());
-            }
             let mut content = Vec::new();
-            let report = refresh_rulesets(&configs, &mut content).await;
+            let report = refresh_rulesets(&profile.custom_rulesets, &mut content).await;
             assert_eq!(report.fetch_fail, 0, "{name}: {:?}", report.failed_urls);
-            assert_eq!(report.fetch_ok + report.inline, configs.len());
+            assert_eq!(report.fetch_ok + report.inline, profile.custom_rulesets.len());
 
             let output = export(&profile, &content, &target, true).await;
             if name == "apple-tv" && target == SubconverterTarget::QuantumultX {
@@ -1303,7 +1285,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 let shadowrocket = target == SubconverterTarget::Shadowrocket;
                 for (group, source) in [
                     ("Carrier Login", "/carrier_login.list"),
-                    ("iCloud Private Relay", "/iCloudPrivateRelay.list"),
+                    ("iCloud Private Relay", "/icloud-private-relay.list"),
                 ] {
                     assert_eq!(
                         group_names.iter().any(|name| name == group),

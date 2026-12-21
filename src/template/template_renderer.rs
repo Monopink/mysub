@@ -74,6 +74,16 @@ pub fn render_template(
     env.add_function("endsWith", fn_ends_with);
     env.add_function("bool", fn_to_bool);
     env.add_function("string", fn_to_string);
+    env.add_function("rule_snapshot", |id: String| {
+        crate::resources::rule_catalog::snapshot_reference(&id).ok_or_else(|| {
+            JinjaError::new(ErrorKind::InvalidOperation, format!("unknown rule snapshot {id}"))
+        })
+    });
+    env.add_function("rule_url", |id: String| {
+        crate::resources::rule_catalog::device_url(&id).ok_or_else(|| {
+            JinjaError::new(ErrorKind::InvalidOperation, format!("unknown device rule {id}"))
+        })
+    });
 
     env.add_function("default", fn_default);
     // env.add_function("fetch", fn_web_get);

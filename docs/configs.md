@@ -127,3 +127,25 @@ assets.
 Device-fetched resources must also be published at the URLs used by native
 bases; embedding a file does not publish it. Cache refresh behavior belongs to
 [Subscription delivery](delivery.md).
+
+### Third-party rule management
+
+The [rule lock file](../base/rules/rules.lock.json) owns the upstream references
+for third-party routing rules used by built-in scenarios. Stable IDs map to
+the upstream repository and file path. The catalog distinguishes Surge-style
+lists and Clash classical YAML by file extension. Bundled rules record the
+locked commit and the digest of each snapshot under `base/rules/vendor/`.
+Device-only entries record the branch behind their update URLs.
+
+Run `python scripts/rule_snapshots.py update --repository OWNER/REPO --commit SHA`
+to update a source's snapshots at a specific commit. The command also records
+its accompanying license. Review the diff and commit the snapshots and lock file
+together. `python scripts/rule_snapshots.py check` verifies the local copies and
+template references offline. CI builds from those files, so rule updates ship
+with converter releases and a Git revert restores the previous snapshot inputs.
+
+Built-in templates use `rule_snapshot(id)` for bundled rules and `rule_url(id)`
+for device-fetched rules. Native Quantumult X templates specify their update
+intervals and parser options. Publish project-hosted device resources separately.
+A Config saved in the admin panel can select an HTTP(S) template for the converter
+to load at request time. [Converter design](conversion.md)

@@ -41,6 +41,32 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
+    assert!(!full.headers.contains_key("x-sub-rule-revision"));
+    let clash_query = SubconverterQuery {
+        target: Some("clash".into()),
+        ..query.clone()
+    };
+    let clash = sub_process(None, clash_query.clone()).await.unwrap();
+    assert_eq!(clash.status_code, 200, "{}", clash.content);
+    assert_eq!(clash.headers["x-sub-rule-revision"].len(), 64);
+    assert_eq!(clash.headers["x-sub-ruleset-fetch-fail"], "0");
+    let invalid_config = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        invalid_config.path(),
+        "[custom]\nenable_rule_generator=true\nruleset=DIRECT,embedded://base/rules/nonexistent.list\n",
+    )
+    .unwrap();
+    let incomplete = sub_process(
+        None,
+        SubconverterQuery {
+            config: Some(invalid_config.path().display().to_string()),
+            ..clash_query
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(incomplete.status_code, 502, "{}", incomplete.content);
+    assert_eq!(incomplete.headers["x-sub-ruleset-fetch-fail"], "1");
     let mitm = QuanxMitm {
         passphrase: " fixture=passphrase ".into(),
         p12: " opaque:p12+/= ".into(),

@@ -67,6 +67,13 @@ Configuration** to return to the template's MITM settings.
 The full configuration includes the CA private key. Keep the Alias URL private.
 See [Quantumult X MITM delivery](docs/delivery.md#quantumult-x-mitm-settings).
 
+## Rule updates
+
+Built-in server-generated configurations use third-party rules bundled with the
+converter. These rules update with converter releases, and devices receive them
+through their existing Alias URLs. Quantumult X native configurations update
+their remote rules on the device. [Configuration guide](docs/configs.md#third-party-rule-management)
+
 ## Guides
 
 - [Configurations](docs/configs.md) — scenario selection, client templates, and

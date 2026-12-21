@@ -91,7 +91,7 @@ function createResolved() {
   };
 }
 
-function setup({ resolved = createResolved(), resolveError, convert, select } = {}) {
+function setup({ resolved = createResolved(), resolveError, convert, select, ruleRevision = () => null } = {}) {
   const stored = new Map();
   const background = [];
   let conversions = 0;
@@ -145,6 +145,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select } = 
                   surgeVersion: target === "surge" ? Number(url.searchParams.get("ver") ?? "3") : null,
                   clashNewName: target === "clash" ? true : null,
                   sourceUserAgent: target === "surge" ? "Surge" : "clash.meta",
+                  bundledRuleRevision: url.searchParams.get("list") === "true" ? null : ruleRevision(),
                 });
               }
               conversions += 1;
@@ -589,6 +590,48 @@ test("stale cache responses retain snapshots while refreshing in the background"
   logs.forEach((log) => assertSnapshot(log, 200));
 });
 
+test("rule revisions invalidate full configuration but retain node-list cache hits", async () => {
+  let revision = "a".repeat(64);
+  const app = setup({
+    ruleRevision: () => revision,
+    convert: async (input) => {
+      if (new URL(input).searchParams.get("list") === "true") return new Response("nodes");
+      return new Response("configuration", { headers: { "x-sub-rule-revision": revision } });
+    },
+  });
+  const nodes = "https://sub.example/phone?list=true";
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  assert.equal((await app.request(undefined, nodes)).headers.get("x-sub-cache"), "miss");
+  revision = "b".repeat(64);
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  assert.equal((await app.request(undefined, nodes)).headers.get("x-sub-cache"), "hit");
+});
+
+test("partial results and revision mismatches never replace a complete configuration", async () => {
+  const revision = "a".repeat(64);
+  let headers = { "x-sub-rule-revision": revision };
+  const app = setup({
+    ruleRevision: () => revision,
+    convert: async () => new Response("configuration", { headers }),
+  });
+  assert.equal((await app.request()).status, 200);
+  const key = keys.KV_KEYS.subCache("phone", "clash");
+  const entry = JSON.parse(app.stored.get(key));
+  entry.updatedAtMs = Date.now() - 600_000;
+  const previous = JSON.stringify(entry);
+  app.stored.set(key, previous);
+  headers = { "x-sub-rule-revision": revision, "x-sub-ruleset-fetch-fail": "1" };
+  assert.equal((await app.request()).headers.get("x-sub-cache"), "stale");
+  await Promise.all(app.background);
+  assert.equal(app.stored.get(key), previous);
+  app.stored.delete(key);
+  assert.equal((await app.request()).status, 502);
+  assert.equal(app.stored.has(key), false);
+  headers = { "x-sub-rule-revision": "b".repeat(64) };
+  assert.equal((await app.request()).status, 502);
+  assert.equal(app.stored.has(key), false);
+});
+
 test("missing sources still record the resolved identity", async () => {
   const resolved = createResolved();
   resolved.sources = [];
@@ -692,7 +735,7 @@ test("control plane honors Rust resolution and isolates detected Surge versions"
       const url = new URL(input);
       assert.equal(url.searchParams.get("target"), "auto");
       const version = new Headers(init.headers).get("user-agent") === "opaque-client-v3" ? 3 : 4;
-      return Response.json({ target: "surge", targetSource: "user-agent", clientName: "Server identified", clientVersion: "1.0", surgeVersion: version, clashNewName: null, sourceUserAgent: "Surge" });
+      return Response.json({ target: "surge", targetSource: "user-agent", clientName: "Server identified", clientVersion: "1.0", surgeVersion: version, clashNewName: null, sourceUserAgent: "Surge", bundledRuleRevision: null });
     },
     convert: async (input) => { versions.push(new URL(input).searchParams.get("ver")); return new Response("surge config"); },
   });

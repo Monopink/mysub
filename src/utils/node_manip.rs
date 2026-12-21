@@ -6,23 +6,29 @@ use crate::models::{
     regex_match_config::RegexMatchConfigs,
 };
 use crate::utils::{
-    matcher::apply_matcher,
-    reg_replace,
+    matcher::NodeSelector,
     string::{remove_emoji, trim},
 };
 
 use super::matcher::apply_compiled_rule;
 
+enum CompiledRename<'a> {
+    Script(&'a str),
+    Pattern {
+        selector: NodeSelector<'a>,
+        regex: regex::Regex,
+        replacement: &'a str,
+    },
+}
+
 /// Applies a rename configuration to a node
 /// Similar to the C++ nodeRename function
-async fn node_rename(node: &mut Proxy, extra: &mut ExtraSettings) {
-    extra.init_js_context();
-    let rename_array = &extra.rename_array;
+async fn node_rename(node: &mut Proxy, extra: &ExtraSettings, renames: &[CompiledRename<'_>]) {
     let original_remark = node.remark.clone();
-    for pattern in rename_array {
-        if !pattern.script.is_empty() {
-            match extra
-                .eval_get_rename_node_remark(node, pattern.script.clone())
+    for rename in renames {
+        match rename {
+            CompiledRename::Script(script) => match extra
+                .eval_get_rename_node_remark(node, (*script).to_owned())
                 .await
             {
                 Ok(new_remark) => {
@@ -31,12 +37,19 @@ async fn node_rename(node: &mut Proxy, extra: &mut ExtraSettings) {
                 Err(e) => {
                     log::error!("Error renaming node: {}", e);
                 }
+            },
+            CompiledRename::Pattern {
+                selector,
+                regex,
+                replacement,
+            } if selector.condition_matches(node) => {
+                if let std::borrow::Cow::Owned(renamed) =
+                    regex.replace_all(&node.remark, *replacement)
+                {
+                    node.remark = renamed;
+                }
             }
-        } else if !pattern._match.is_empty() {
-            let mut real_rule = String::new();
-            if apply_matcher(&pattern._match, &mut real_rule, node) && !real_rule.is_empty() {
-                node.remark = reg_replace(&node.remark, &real_rule, &pattern.replace, true, false);
-            }
+            CompiledRename::Pattern { .. } => {}
         }
     }
 
@@ -86,7 +99,34 @@ pub async fn preprocess_nodes(
     nodes: &mut Vec<Proxy>,
     extra: &mut ExtraSettings,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Process each node
+    if extra
+        .rename_array
+        .iter()
+        .any(|pattern| !pattern.script.is_empty())
+        || (extra.add_emoji
+            && extra
+                .emoji_array
+                .iter()
+                .any(|pattern| !pattern.script.is_empty()))
+    {
+        extra.init_js_context();
+    }
+    let renames = extra
+        .rename_array
+        .iter()
+        .filter_map(|pattern| {
+            if !pattern.script.is_empty() {
+                return Some(CompiledRename::Script(&pattern.script));
+            }
+            let selector = NodeSelector::compile(&pattern._match);
+            let regex = selector.replacement_pattern()?;
+            Some(CompiledRename::Pattern {
+                selector,
+                regex,
+                replacement: &pattern.replace,
+            })
+        })
+        .collect::<Vec<_>>();
     for node in nodes.iter_mut() {
         // Remove emoji if needed
         if extra.remove_emoji {
@@ -94,17 +134,10 @@ pub async fn preprocess_nodes(
         }
 
         // Apply rename patterns
-        node_rename(node, extra).await;
+        node_rename(node, extra, &renames).await;
 
         // Add emoji if needed
         if extra.add_emoji {
-            if extra
-                .emoji_array
-                .iter()
-                .any(|pattern| !pattern.script.is_empty())
-            {
-                extra.init_js_context();
-            }
             node.remark = add_emoji(node, &extra.emoji_array, extra).await;
         }
     }

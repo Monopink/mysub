@@ -96,7 +96,12 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
             };
         query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
         return match query.resolve_target() {
-            Ok(selection) => Response::from_json(&selection),
+            Ok(selection) => {
+                let mut payload = serde_json::json!(selection);
+                payload["bundledRuleRevision"] =
+                    serde_json::json!(query.bundled_rule_revision(&selection.target));
+                Response::from_json(&payload)
+            }
             Err(error) => Ok(Response::from_json(&error)?.with_status(400)),
         };
     }

@@ -6,9 +6,6 @@ use libsubconverter::settings::external::external_struct::ExternalSettings;
 use libsubconverter::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
-mod support;
-use support::source_fixture;
-
 // Domain-only request: no destination IP has been supplied. Core configuration
 // validation is separate; this assertion checks ordered hostname policy.
 fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
@@ -32,23 +29,10 @@ fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
 async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("clash".into());
-    let mut profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+    let profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
         .await
         .unwrap();
-    let fixtures = tempfile::tempdir().unwrap();
-    for (index, ruleset) in profile.custom_rulesets.iter_mut().enumerate() {
-        if ruleset.url.starts_with("embedded://") || ruleset.url.starts_with("[]") {
-            continue;
-        }
-        let path = fixtures.path().join(format!("{index}.list"));
-        std::fs::write(&path, source_fixture(&ruleset.url)).unwrap();
-        let prefix = if ruleset.url.starts_with("clash-classic:") {
-            "clash-classic:"
-        } else {
-            ""
-        };
-        ruleset.url = format!("{prefix}{}", path.display());
-    }
+    assert!(profile.custom_rulesets.iter().all(|source| !source.url.contains("https://")));
     let mut content = Vec::new();
     let report = refresh_rulesets(&profile.custom_rulesets, &mut content).await;
     assert_eq!(report.fetch_fail, 0, "{:?}", report.failed_urls);

@@ -10,6 +10,7 @@ on:
       - "apps/control-plane/**"
       - "src/**"
       - "base/**"
+      - "scripts/rule_snapshots.py"
       - "Cargo.toml"
       - "Cargo.lock"
   workflow_dispatch:
@@ -27,6 +28,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Verify Bundled Rules
+        run: python3 scripts/rule_snapshots.py check
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -38,6 +42,9 @@ jobs:
           workspaces: |
             . -> target
             workers/converter -> workers/converter/target
+
+      - name: Test Built-in Rule Output
+        run: cargo test --locked --test config_profiles --test main_routing --test office_routing --test quanx_delivery
 
       - name: Setup Node
         uses: actions/setup-node@v6

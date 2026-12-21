@@ -73,6 +73,10 @@ pub async fn fetch_ruleset(
     };
     match load_text(url, &options).await {
         Ok(content) => {
+            let payload = content.trim_start_matches('\u{feff}').trim_start();
+            if payload.is_empty() || payload.starts_with('<') {
+                return Err(format!("Invalid ruleset content for {url}"));
+            }
             info!("Loaded ruleset from {}", url);
             if cache_timeout > 0 {
                 if let Err(e) = memory_cache::store(url, &content) {

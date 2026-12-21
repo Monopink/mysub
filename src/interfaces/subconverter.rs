@@ -575,6 +575,20 @@ pub struct SubconverterResult {
     pub upload_status: UploadStatus,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ConversionError {
+    #[error("{0}")]
+    Failed(String),
+    #[error("required rulesets unavailable")]
+    Rulesets(HashMap<String, String>),
+}
+
+impl From<String> for ConversionError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
 /// Options for parsing subscriptions
 #[derive(Debug, Clone)]
 pub struct ParseOptions {
@@ -947,13 +961,15 @@ fn aggregate_sub_info(raw_infos: &[Option<String>], take_n: Option<usize>) -> Op
 
 /// Process a subscription conversion request
 pub async fn subconverter(config: SubconverterConfig) -> Result<SubconverterResult, String> {
-    subconverter_with_quanx_mitm(config, None).await
+    subconverter_with_quanx_mitm(config, None)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn subconverter_with_quanx_mitm(
     mut config: SubconverterConfig,
     mitm: Option<&QuanxMitm>,
-) -> Result<SubconverterResult, String> {
+) -> Result<SubconverterResult, ConversionError> {
     // The selected Target is the only source of the native serialization mode.
     let mut response_headers = HashMap::new();
     let mut nodes = Vec::new();
@@ -988,7 +1004,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 Err(e) => {
                     warn!("Failed to parse insert URL '{}': {}", url, e);
                     if !global.skip_failed_links {
-                        return Err(format!("Failed to parse insert URL '{}': {}", url, e));
+                        return Err(format!("Failed to parse insert URL '{}': {}", url, e).into());
                     }
                 }
             }
@@ -1010,7 +1026,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
             Err(e) => {
                 error!("Failed to parse URL '{}': {}", url, e);
                 if !global.skip_failed_links {
-                    return Err(format!("Failed to parse URL '{}': {}", url, e));
+                    return Err(format!("Failed to parse URL '{}': {}", url, e).into());
                 }
             }
         }
@@ -1019,7 +1035,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
 
     // Exit if found nothing
     if nodes.is_empty() && insert_nodes.is_empty() {
-        return Err("No nodes were found!".to_string());
+        return Err("No nodes were found!".to_string().into());
     }
 
     // Merge insert nodes and main nodes
@@ -1122,12 +1138,18 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 .failed_urls
                 .iter()
                 .take(3)
-                .cloned()
+                .map(|reference| {
+                    url::Url::parse(reference)
+                        .ok()
+                        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                        .unwrap_or_else(|| "local ruleset".to_string())
+                })
                 .collect::<Vec<String>>()
                 .join("|");
             if !sample.is_empty() {
                 response_headers.insert("x-sub-ruleset-fail-sample".to_string(), sample);
             }
+            return Err(ConversionError::Rulesets(response_headers));
         }
 
         // Prepend proxy direct ruleset if enabled

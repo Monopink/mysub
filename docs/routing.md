@@ -46,6 +46,11 @@ It matches a complete normalized rule, not a domain subtree; removing a parent
 suffix does not remove explicit child-host rules. Apply exclusions to that
 consumer's rules without mutating the shared raw source cache.
 
+Built-in scenarios can use `rule_snapshot(id)` in both the ruleset and its
+exclusion. The catalog resolves both references to the same typed source.
+Main associates its `edgesuite.net` exclusion with the Microsoft rule ID,
+which stays stable across upstream updates. [Rule management](configs.md#third-party-rule-management)
+
 For server-generated rules, remote references are valid only when they preserve
 effective content and priority. A client fetching the original source can bypass
 exclusions or evaluate local and remote sections in a different order. Inline the

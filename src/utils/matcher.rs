@@ -284,19 +284,23 @@ fn contains_lookaround(pattern: &str) -> bool {
 
 fn compile_ci_regex(pattern: &str, full_match: bool) -> Option<CompiledRegex> {
     let full_pattern = if full_match {
-        format!("(?i)^{}$", pattern)
+        format!("(?i)^(?:{})$", pattern)
     } else {
         format!("(?i){}", pattern)
     };
 
     if contains_lookaround(pattern) {
-        return FancyRegex::new(&full_pattern).ok().map(CompiledRegex::Fancy);
+        return FancyRegex::new(&full_pattern)
+            .ok()
+            .map(CompiledRegex::Fancy);
     }
 
     if let Ok(re) = Regex::new(&full_pattern) {
         Some(CompiledRegex::Rust(re))
     } else {
-        FancyRegex::new(&full_pattern).ok().map(CompiledRegex::Fancy)
+        FancyRegex::new(&full_pattern)
+            .ok()
+            .map(CompiledRegex::Fancy)
     }
 }
 
@@ -329,6 +333,7 @@ pub enum CompiledMatcher {
     GroupId {
         ranges: Vec<CompiledRange>,
         negate: bool,
+        direction: i32,
     },
     /// Match against proxy type (case-insensitive regex match)
     Type(CompiledRegex),
@@ -404,24 +409,29 @@ fn parse_range_string(range_str: &str) -> (Vec<CompiledRange>, bool) {
 ///
 /// This function parses the rule string, pre-compiles any regex patterns,
 /// and determines the type of match to perform.
-pub fn compile_rule(rule: &str) -> CompiledRule {
+fn compile_head(rule: &str) -> (CompiledMatcher, Option<&str>) {
+    let compile_regex = get_cached_ci_regex;
     let mut sub_rule_str: Option<&str> = None;
     let matcher = if let Some(captures) = GROUP_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, false)
+        compile_regex(target, false)
             .map(CompiledMatcher::Group)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = GROUPID_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
         let (ranges, negate) = parse_range_string(target);
-        // The 'dir' multiplier is handled during application, not compilation
-        CompiledMatcher::GroupId { ranges, negate }
+        let direction = if rule.starts_with("!!INSERT=") { -1 } else { 1 };
+        CompiledMatcher::GroupId {
+            ranges,
+            negate,
+            direction,
+        }
     } else if let Some(captures) = TYPE_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, true)
+        compile_regex(target, true)
             .map(CompiledMatcher::Type)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = PORT_REGEX.captures(rule) {
@@ -432,31 +442,31 @@ pub fn compile_rule(rule: &str) -> CompiledRule {
     } else if let Some(captures) = SERVER_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, false)
+        compile_regex(target, false)
             .map(CompiledMatcher::Server)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = PROTOCOL_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, false)
+        compile_regex(target, false)
             .map(CompiledMatcher::Protocol)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = UDPSUPPORT_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, true)
+        compile_regex(target, true)
             .map(CompiledMatcher::UdpSupport)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = SECURITY_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, false)
+        compile_regex(target, false)
             .map(CompiledMatcher::Security)
             .unwrap_or(CompiledMatcher::Invalid)
     } else if let Some(captures) = REMARKS_REGEX.captures(rule) {
         sub_rule_str = captures.get(2).map(|m| m.as_str());
         let target = captures.get(1).map_or("", |m| m.as_str());
-        compile_ci_regex(target, false)
+        compile_regex(target, false)
             .map(CompiledMatcher::Remarks)
             .unwrap_or(CompiledMatcher::Invalid)
     } else {
@@ -464,12 +474,17 @@ pub fn compile_rule(rule: &str) -> CompiledRule {
         if rule.is_empty() {
             CompiledMatcher::AlwaysTrue
         } else {
-            compile_ci_regex(rule, false)
+            compile_regex(rule, false)
                 .map(CompiledMatcher::Plain)
                 .unwrap_or(CompiledMatcher::Invalid)
         }
     };
 
+    (matcher, sub_rule_str)
+}
+
+pub fn compile_rule(rule: &str) -> CompiledRule {
+    let (matcher, sub_rule_str) = compile_head(rule);
     let sub_rule = sub_rule_str
         .filter(|s| !s.is_empty()) // Only compile non-empty sub-rules
         .map(|s| Box::new(compile_rule(s)));
@@ -485,34 +500,19 @@ pub fn compile_rule(rule: &str) -> CompiledRule {
 ///
 /// # Returns
 /// * `true` if the rule matches the node, `false` otherwise.
-pub fn apply_compiled_rule(compiled_rule: &CompiledRule, node: &Proxy) -> bool {
-    let primary_match = match &compiled_rule.matcher {
+fn apply_compiled_matcher(matcher: &CompiledMatcher, node: &Proxy) -> bool {
+    match matcher {
         CompiledMatcher::Group(re) => re.is_match(&node.group),
-        CompiledMatcher::GroupId { ranges, negate } => {
-            // Determine direction based on original rule (though not stored in compiled,
-            // assume GroupId is +1, Insert is -1 conceptually)
-            // We assume compile_rule was called on the original string, so we don't store
-            // 'dir' Let's refine this: The compile function needs to know if
-            // it's GROUPID or INSERT. For now, let's assume we only compile
-            // GROUPID-like rules or handle INSERT elsewhere. A better approach
-            // might be to store the direction in the CompiledMatcher enum.
-            // Let's stick to the original match_range logic for simplicity for now.
-            // We need the original rule string to call match_range properly,
-            // which defeats the purpose of compiling.
-            // Let's reimplement match_range logic here based on compiled ranges.
-            let target = node.group_id as i32; // Assume dir = 1 for now
-            let mut matched = false;
-            for r in ranges {
-                if target >= r.lower && target <= r.upper {
-                    matched = true;
-                    break;
-                }
-            }
-            if *negate {
-                !matched
-            } else {
-                matched
-            }
+        CompiledMatcher::GroupId {
+            ranges,
+            negate,
+            direction,
+        } => {
+            let target = node.group_id.saturating_mul(*direction);
+            ranges
+                .iter()
+                .any(|range| (range.lower..=range.upper).contains(&target))
+                != *negate
         }
         CompiledMatcher::Type(re) => {
             if node.proxy_type == ProxyType::Unknown {
@@ -568,13 +568,80 @@ pub fn apply_compiled_rule(compiled_rule: &CompiledRule, node: &Proxy) -> bool {
         CompiledMatcher::Remarks(re) | CompiledMatcher::Plain(re) => re.is_match(&node.remark),
         CompiledMatcher::AlwaysTrue => true,
         CompiledMatcher::Invalid => false, // Invalid rules never match
-    };
+    }
+}
 
-    // If there's a sub-rule, the overall result is the logical AND of the primary
-    // match and the sub-rule match.
-    match &compiled_rule.sub_rule {
-        Some(sub) => primary_match && apply_compiled_rule(sub, node),
-        None => primary_match,
+pub fn apply_compiled_rule(compiled_rule: &CompiledRule, node: &Proxy) -> bool {
+    apply_compiled_matcher(&compiled_rule.matcher, node)
+        && compiled_rule
+            .sub_rule
+            .as_ref()
+            .is_none_or(|sub| apply_compiled_rule(sub, node))
+}
+
+pub(crate) struct NodeSelector<'a> {
+    condition: CompiledMatcher,
+    remark_pattern: &'a str,
+    remark: Option<CompiledRegex>,
+    source: &'a str,
+}
+
+impl<'a> NodeSelector<'a> {
+    pub(crate) fn compile(source: &'a str) -> Self {
+        let (head, suffix) = compile_head(source);
+        let (condition, remark_pattern, remark) = match head {
+            CompiledMatcher::Plain(remark) => (CompiledMatcher::AlwaysTrue, source, Some(remark)),
+            CompiledMatcher::Invalid if suffix.is_none() => (head, source, None),
+            _ => {
+                let pattern = suffix.unwrap_or_default();
+                let remark = if pattern.is_empty() {
+                    None
+                } else {
+                    get_cached_ci_regex(pattern, false)
+                };
+                (head, pattern, remark)
+            }
+        };
+        Self {
+            condition,
+            remark_pattern,
+            remark,
+            source,
+        }
+    }
+
+    pub(crate) fn matches(&self, node: &Proxy) -> bool {
+        self.condition_matches(node)
+            && (self.remark_pattern.is_empty()
+                || self
+                    .remark
+                    .as_ref()
+                    .is_some_and(|re| re.is_match(&node.remark)))
+    }
+
+    pub(crate) fn matches_filter(&self, node: &Proxy) -> bool {
+        if self.remark_pattern.is_empty() {
+            self.source == node.remark && self.condition_matches(node)
+        } else {
+            self.matches(node)
+        }
+    }
+
+    pub(crate) fn replacement_pattern(&self) -> Option<Regex> {
+        if self.remark_pattern.is_empty() {
+            return None;
+        }
+        match self.remark_pattern.strip_prefix("(?i)") {
+            Some(pattern) => regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .ok(),
+            None => Regex::new(self.remark_pattern).ok(),
+        }
+    }
+
+    pub(crate) fn condition_matches(&self, node: &Proxy) -> bool {
+        apply_compiled_matcher(&self.condition, node)
     }
 }
 
@@ -719,6 +786,22 @@ mod tests {
         assert!(reg_match("12345", r"^\d+$"));
         assert!(!reg_match("12345a", r"^\d+$"));
         assert!(reg_match("HELLO", r"(?i)hello"));
+        assert!(!reg_match("VMESS", r"SS|VM"));
+    }
+
+    #[test]
+    fn compiled_node_selector_retains_insert_direction_and_remark_suffix() {
+        let mut node = create_test_proxy();
+        node.group_id = -2;
+        node.remark = "Premium HK".into();
+        let selector = NodeSelector::compile("!!INSERT=2!!^Premium");
+        assert!(selector.matches(&node));
+        assert!(selector.matches_filter(&node));
+        node.remark = "Standard HK".into();
+        assert!(!selector.matches(&node));
+        node.remark = "Premium HK".into();
+        node.group_id = 2;
+        assert!(!selector.matches(&node));
     }
 
     #[test]
