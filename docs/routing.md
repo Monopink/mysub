@@ -69,6 +69,19 @@ overrides before the fallback. Service lists, group names, and exact ordering
 belong in the configuration sources. Region-specific egress does not determine
 an account's service region.
 
+## Apple TV policy
+
+The [Apple TV scenario](../base/config/apple-tv.ini) has separate YouTube
+and Emby failover groups. Both Emby groups match the Emby label in node names.
+Validate each candidate against the corresponding server. Apple Media starts
+on the direct path and can switch to a separate regional Apple proxy. Explicit
+Apple proxy overrides should match verified service hosts and precede the
+media rules. Ordinary Apple services and BiliBili take the direct path.
+
+Validate playback, reconnect after a node failure, and sleep/wake on tvOS.
+The checks in an automatic group establish reachability to the probe. Playback
+also depends on the service, account and usable throughput.
+
 ## Health checks
 
 Balance recovery time against background traffic. Main checks and regional

@@ -2,6 +2,7 @@ use libsubconverter::generator::config::formats::{
     loon::proxy_to_loon, quanx::proxy_to_quanx, shadowrocket::proxy_to_shadowrocket,
     surge::proxy_to_surge,
 };
+use libsubconverter::generator::config::group::group_generate;
 use libsubconverter::generator::exports::proxy_to_clash::proxy_to_clash;
 use libsubconverter::generator::ruleconvert::ruleset_to_ini::IniDialect;
 use libsubconverter::interfaces::subconverter::RuleBases;
@@ -964,6 +965,50 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             assert_eq!(report.fetch_ok + report.inline, configs.len());
 
             let output = export(&profile, &content, &target, true).await;
+            if name == "apple-tv" && target == SubconverterTarget::QuantumultX {
+                assert!(profile.custom_proxy_groups.is_empty());
+                assert!(profile.custom_rulesets.is_empty());
+                assert_eq!(profile.enable_rule_generator, Some(false));
+                assert!(section(&output, "server_local").is_empty());
+                assert!(section(&output, "server_remote")[0]
+                    .starts_with("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
+                let groups = section(&output, "policy");
+                for name in ["Maoxiong Emby", "69yun Emby"] {
+                    assert!(groups.iter().any(|line| line
+                        .starts_with(&format!("available={name}, server-tag-regex=(?i)emby,"))
+                        && line.contains("img-url=")));
+                }
+                assert!(groups
+                    .iter()
+                    .any(|line| line.starts_with("static=Global, Main Available, proxy,")));
+                assert!(groups
+                    .iter()
+                    .any(|line| line.starts_with("static=Apple Media, direct, Apple Proxy,")));
+                assert!(groups
+                    .iter()
+                    .all(|line| line.contains("img-url=") && !line.contains("Backup")));
+                let remote = section(&output, "filter_remote");
+                let media = remote
+                    .iter()
+                    .position(|line| line.contains("tag=Apple Media,"))
+                    .unwrap();
+                let direct = remote
+                    .iter()
+                    .position(|line| line.contains("tag=Apple Direct,"))
+                    .unwrap();
+                assert!(media < direct);
+                assert!(remote
+                    .iter()
+                    .any(|line| line.contains("69y_emby.list#policy=69yun%20Emby,")));
+                assert!(remote
+                    .iter()
+                    .any(|line| line.contains("tag=BiliBili, force-policy=direct,")));
+                let domestic_ip = remote.last().unwrap();
+                assert!(domestic_ip.starts_with("FILTER_REGION,"));
+                assert!(domestic_ip.contains("force-policy=direct, inserted-resource=false,"));
+                assert_eq!(section(&output, "filter_local"), ["final, Global"]);
+                continue;
+            }
             if name == "main" && target == SubconverterTarget::QuantumultX {
                 assert!(profile.custom_proxy_groups.is_empty());
                 assert!(profile.custom_rulesets.is_empty());
@@ -1004,10 +1049,10 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert_eq!(yaml["dns"]["respect-rules"], true);
                     assert_eq!(yaml["allow-lan"], name == "main");
                     assert_eq!(yaml.get("external-controller").is_some(), name == "main");
-                    let dns_group = if matches!(name, "beginner" | "office") {
-                        "节点选择"
-                    } else {
-                        "🌐 墙外"
+                    let dns_group = match name {
+                        "beginner" | "office" => "节点选择",
+                        "apple-tv" => "Global",
+                        _ => "🌐 墙外",
                     };
                     assert_eq!(
                         yaml["dns"]["nameserver"][0],
@@ -1017,16 +1062,21 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 if name == "apple-tv" {
                     for group in groups {
                         match group["type"].as_str().unwrap() {
-                            "url-test" | "fallback" | "load-balance" => {
+                            "fallback" => {
                                 assert!(group.get("lazy").is_none() || group["lazy"] == true);
-                                let expected = if group["type"] == "fallback"
-                                    || group["name"] == "📶 主要测速"
-                                {
-                                    300
-                                } else {
-                                    600
-                                };
-                                assert_eq!(group["interval"], expected);
+                                assert_eq!(group["interval"], 300);
+                            }
+                            "select" => {}
+                            other => panic!("unexpected Apple TV group type {other}"),
+                        }
+                        if target == SubconverterTarget::Clash {
+                            assert!(group["icon"].as_str().unwrap().starts_with("https://"));
+                        }
+                        match group["name"].as_str().unwrap() {
+                            "Apple Media" => assert_eq!(group["proxies"][0], "DIRECT"),
+                            "Global" if target == SubconverterTarget::Shadowrocket => {
+                                assert_eq!(group["proxies"][0], "Main Available");
+                                assert_eq!(group["proxies"][1], "PROXY");
                             }
                             _ => {}
                         }
@@ -1038,7 +1088,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         assert!(
                             matches!(entry, "DIRECT" | "REJECT")
                                 || (target == SubconverterTarget::Shadowrocket
-                                    && name == "main"
+                                    && matches!(name, "main" | "apple-tv")
                                     && entry == "PROXY")
                                 || entry == node().remark
                                 || group_names.iter().any(|name| name == entry),
@@ -1127,6 +1177,8 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 } else {
                     "DIRECT"
                 }
+            } else if name == "apple-tv" {
+                "Global"
             } else {
                 "🌐 墙外"
             };
@@ -1250,15 +1302,78 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             }
             if name == "apple-tv" {
                 for (host, expected) in [
-                    ("www.youtube.com", "📺 YouTube"),
-                    ("accounts.spotify.com", "🥝 Spotify"),
-                    ("stream.embyclub.net", "🐼 Maoxiong Emby"),
-                    ("stream.bilivideo.com", "🧱 墙内"),
-                    ("appleid.apple.com", "🍏 Apple"),
+                    ("www.youtube.com", "YouTube"),
+                    ("accounts.spotify.com", "Global"),
+                    ("stream.embyclub.net", "Maoxiong Emby"),
+                    ("emby3.69yun69.com", "69yun Emby"),
+                    ("stream.bilivideo.com", "DIRECT"),
+                    ("appleid.apple.com", "DIRECT"),
+                    ("tv.apple.com", "Apple Media"),
+                    ("hls-svod.itunes.apple.com", "Apple Media"),
+                    ("music.apple.com", "Apple Media"),
+                    ("fitness.apple.com", "Apple Media"),
+                    ("unrelated.akamaized.net", "Global"),
                 ] {
-                    assert_eq!(policy(&rules, host), expected);
+                    assert_eq!(policy(&rules, host), expected, "{host}");
                 }
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn apple_tv_routes_emby_labels_and_prefers_region_names_over_flags() {
+    let mut args = TemplateArgs::default();
+    args.request_params.target = Some("clash".into());
+    let profile = ExternalSettings::load_from_file("embedded://base/config/apple-tv.ini", &args)
+        .await
+        .unwrap();
+    let names = [
+        "香港-福利-0.5x",
+        "香港-EMBY",
+        "香港-免流",
+        "免费-日本01",
+        "日本-普通",
+        "新加坡-1x",
+        "台湾-家宽",
+        "🇺🇲 02",
+        "🇺🇸 印度尼西亚",
+        "🇭🇰 美国",
+    ];
+    let nodes: Vec<_> = names
+        .iter()
+        .map(|name| Proxy {
+            remark: (*name).into(),
+            ..node()
+        })
+        .collect();
+    let cases: &[(&str, &[&str])] = &[
+        ("Global", &[names[0], names[4], names[5], names[6]]),
+        ("YouTube", &[names[0], names[4], names[5], names[6]]),
+        ("Hong Kong", &names[0..1]),
+        ("Japan", &names[4..5]),
+        ("Singapore", &names[5..6]),
+        ("Taiwan", &names[6..7]),
+        ("United States", &[names[7], names[9]]),
+        ("Maoxiong Emby", &names[1..2]),
+        ("69yun Emby", &names[1..2]),
+    ];
+    for &(name, expected) in cases {
+        let group = profile
+            .custom_proxy_groups
+            .iter()
+            .find(|group| group.name == name)
+            .unwrap();
+        let mut members = Vec::new();
+        for selector in &group.proxies {
+            group_generate(
+                selector,
+                &nodes,
+                &mut members,
+                true,
+                &ExtraSettings::default(),
+            );
+        }
+        assert_eq!(members, expected, "{name}");
     }
 }

@@ -314,32 +314,20 @@ pub fn proxy_to_clash_yaml(
 
         // Merge with existing groups
         for group in clash_proxy_groups {
-            // Check if this group should replace an existing one with the same name
-            let mut replaced = false;
-            for i in 0..original_groups.len() {
-                if let Some(YamlValue::Mapping(map)) = original_groups.get(i) {
-                    if let Some(YamlValue::String(name)) =
-                        map.get(&YamlValue::String("name".to_string()))
-                    {
-                        if name == &group.name {
-                            if let Some(elem) = original_groups.get_mut(i) {
-                                // Convert the group to YAML and replace
-                                if let Ok(group_yaml) = serde_yaml::to_value(&group) {
-                                    *elem = group_yaml;
-                                    replaced = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+            let Ok(mut group_yaml) = serde_yaml::to_value(&group) else {
+                continue;
+            };
+            if let Some(original) = original_groups.iter_mut().find(|original| {
+                original.get("name").and_then(YamlValue::as_str) == Some(group.name.as_str())
+            }) {
+                if let (Some(icon), Some(mapping)) =
+                    (original.get("icon"), group_yaml.as_mapping_mut())
+                {
+                    mapping.insert(YamlValue::String("icon".into()), icon.clone());
                 }
-            }
-
-            // If not replaced, add to the list
-            if !replaced {
-                if let Ok(group_yaml) = serde_yaml::to_value(&group) {
-                    original_groups.push(group_yaml);
-                }
+                *original = group_yaml;
+            } else {
+                original_groups.push(group_yaml);
             }
         }
 

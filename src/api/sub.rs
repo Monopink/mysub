@@ -8,7 +8,7 @@ use crate::interfaces::subconverter::{
     subconverter_with_quanx_mitm, SubconverterConfigBuilder, UploadStatus,
 };
 use crate::models::ruleset::RulesetConfigs;
-use crate::models::{ProxyGroupConfigs, RegexMatchConfigs, SubconverterTarget};
+use crate::models::{ProxyGroupConfigs, QuanxNodeDelivery, RegexMatchConfigs, SubconverterTarget};
 use crate::settings::external::ExternalSettings;
 use crate::settings::settings::init_settings;
 use crate::settings::{refresh_configuration, FromIni, FromIniWithDelimiter};
@@ -547,15 +547,18 @@ pub async fn sub_process_with_quanx_mitm(
                         if !extconf.custom_rulesets.is_empty() {
                             ruleset_configs = extconf.custom_rulesets;
                         }
+                        let native_quanx_policy = target == SubconverterTarget::QuantumultX
+                            && extconf.enable_rule_generator == Some(false)
+                            && !extconf.quanx_rule_base.is_empty();
                         if !extconf.custom_proxy_groups.is_empty() {
                             custom_group_configs = extconf.custom_proxy_groups;
-                        }
-                        if target == SubconverterTarget::QuantumultX
-                            && extconf.enable_rule_generator == Some(false)
-                            && !extconf.quanx_rule_base.is_empty()
-                            && !extconf.excluded_proxy_groups.is_empty()
+                        } else if native_quanx_policy
+                            && extconf.quanx_node_delivery == QuanxNodeDelivery::Remote
+                            && rule_bases.quanx_rule_base == extconf.quanx_rule_base
                         {
-                            // This profile derives its policies from the native base.
+                            custom_group_configs.clear();
+                        }
+                        if native_quanx_policy && !extconf.excluded_proxy_groups.is_empty() {
                             custom_group_configs.clear();
                             builder.quanx_excluded_proxy_groups(extconf.excluded_proxy_groups);
                         }

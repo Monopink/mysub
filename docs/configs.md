@@ -46,10 +46,11 @@ required. Keep certificate material and passphrases on the device by default.
 
 ## Quantumult X native scenarios
 
-Main and universal each supply a native base to the shared template.
-The Quantumult X branch selects that base and disables server-side rule
-generation. Nobase uses the shared generated policy and delivers nodes inline
-for Quantumult X.
+Main and universal each supply a native base to the shared template. Apple TV
+selects its [own native base](../base/base/quanx-apple-tv.conf) from its
+[scenario](../base/config/apple-tv.ini). These Quantumult X branches disable
+server-side rule generation. Nobase uses the shared generated policy and
+delivers nodes inline for Quantumult X.
 
 The [universal base](../base/base/quanx-universal.conf) includes the
 [main base](../base/base/quanx-main.conf) with personal add-ons disabled.
@@ -68,7 +69,7 @@ selected base instead of inheriting global groups.
 
 The external `[custom]` setting `quanx_node_delivery` controls where the
 client gets converted nodes. `inline` is the default and writes nodes to
-`[server_local]`. `main` selects `remote`, and `universal` inherits it. Remote
+`[server_local]`. `main`, `universal`, and `apple-tv` use `remote`. Remote
 bases declare `[server_local]` and provide an absolute HTTP(S) resource in
 `[server_remote]`. The exporter leaves the local section empty.
 

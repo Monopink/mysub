@@ -2,6 +2,7 @@ use actix_web::{rt, web, App, HttpRequest, HttpResponse, HttpServer};
 use libsubconverter::api::sub::{
     sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
 };
+use libsubconverter::models::ProxyGroupConfig;
 use libsubconverter::Settings;
 use std::net::TcpListener;
 
@@ -70,6 +71,11 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         settings.pref_path = "test-in-memory".into();
         settings.reload_conf_on_request = false;
         settings.skip_failed_links = false;
+        settings.custom_proxy_groups = vec![ProxyGroupConfig {
+            name: "Inherited".into(),
+            proxies: vec![".*".into()],
+            ..Default::default()
+        }];
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -127,7 +133,7 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         passphrase: "alias-ca".into(),
         p12: "fixture".into(),
     };
-    for profile in ["main", "universal"] {
+    for profile in ["main", "universal", "apple-tv"] {
         let full = sub_process_with_quanx_mitm(
             Some("https://sub.example/phone".into()),
             SubconverterQuery {
@@ -146,6 +152,13 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         assert!(!full.content.contains("SOURCE_ONLY"));
         assert!(!full.content.contains("remote.example"));
         assert!(!full.content.contains("tag=Sample-01"));
+        assert!(full.content.contains("available=Main Available,"));
+        assert!(!full.content.contains("Inherited"));
+        if profile == "apple-tv" {
+            assert!(full.content.contains("available=69yun Emby,"));
+            assert!(!full.content.contains("static=Audits,"));
+            assert!(!full.content.contains("url-latency-benchmark="));
+        }
     }
 
     let list = sub_process(
