@@ -22,4 +22,4 @@ ENV TZ=Asia/Shanghai
 
 EXPOSE 25500
 
-CMD ["./subconverter"]
+CMD ["./subconverter", "--address", "0.0.0.0"]
