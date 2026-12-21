@@ -31,8 +31,8 @@ network rules in their intended position; moving a broad rule earlier can alter
 unrelated traffic even if the new entries are narrow.
 
 Known downloads use the domestic selector, which defaults to direct. Exact
-sources, group members, and order live in the
-[shared policy template](../base/config/shared.ini).
+sources and order live in the [main rule template](../base/config/main-rules.tpl).
+Group members live in the [main group template](../base/config/main-groups.tpl).
 Office's different routing contract is defined in [Office policy](office.md).
 
 ## Exclusions and client export

@@ -234,7 +234,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
     for (name, default) in [
         (global, "Main Auto"),
         ("Spotify", "HK Auto"),
-        ("IP Location", "direct"),
+        ("IP Attribution", "direct"),
         ("TikTok", overseas),
     ] {
         assert!(groups
@@ -276,7 +276,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
         ("US", "美国", "🇺🇸", "United States", "US"),
     ] {
         let auto = group_pattern(&format!("url-latency-benchmark={region} Auto,"));
-        let available = group_pattern(&format!("available={region} Available,"));
+        let available = group_pattern(&format!("available={region} Fallback,"));
         assert_eq!(auto, available, "{region}");
         let pattern = fancy_regex::Regex::new(auto).unwrap();
         assert!(pattern.is_match(&format!("{flag} 01")).unwrap());
@@ -298,7 +298,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(!tiktok.is_match("Singapore 01").unwrap());
     let backup_parents: Vec<_> = groups
         .iter()
-        .filter(|line| line.split(", ").any(|member| member == "Backup"))
+        .filter(|line| line.split(", ").any(|member| member == "Backup Fallback"))
         .map(|line| {
             line.strip_prefix("static=")
                 .unwrap()
@@ -310,17 +310,17 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert_eq!(
         backup_parents,
         if personal {
-            vec![global, overseas, "Audits", "IP Location"]
+            vec![global, overseas, "Restricted Sites", "IP Attribution"]
         } else {
             vec![]
         }
     );
     if personal {
-        let maoxiong = fancy_regex::Regex::new(group_pattern("static=Maoxiong,")).unwrap();
+        let maoxiong = fancy_regex::Regex::new(group_pattern("static=Maoxiong Emby,")).unwrap();
         assert!(maoxiong.is_match("EmBy 01").unwrap());
         assert!(!maoxiong.is_match("Hong Kong 01").unwrap());
         assert!(!maoxiong.is_match("HK 01").unwrap());
-        let backup = fancy_regex::Regex::new(group_pattern("available=Backup,")).unwrap();
+        let backup = fancy_regex::Regex::new(group_pattern("available=Backup Fallback,")).unwrap();
         for tag in ["韩国 | 专线", "德国 | 高级", "免费 01"] {
             assert!(backup.is_match(tag).unwrap(), "{tag}");
         }
@@ -352,10 +352,14 @@ fn assert_native_quanx(output: &str, personal: bool) {
     ] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
-    for removed in ["墙外", "海外", "墙内"] {
-        assert!(!names.contains(&removed), "unwanted group: {removed}");
-    }
-    for special in ["Taiwan", "Audits", "Maoxiong", "Backup", "BiliBili"] {
+    assert!(names.iter().all(|name| name.is_ascii()), "{names:?}");
+    for special in [
+        "Taiwan",
+        "Restricted Sites",
+        "Maoxiong Emby",
+        "Backup Fallback",
+        "BiliBili",
+    ] {
         assert_eq!(names.contains(&special), personal, "{special}");
     }
     let filters = section(output, "filter_remote");
@@ -403,8 +407,16 @@ fn assert_native_quanx(output: &str, personal: bool) {
                     match fields.as_slice() {
                         [kind @ ("DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD"), pattern] => {
                             assert!(line.contains("opt-parser=true"), "{line}");
-                            let policy = resource_policy
-                                .unwrap_or_else(|| panic!("missing parser policy: {line}"));
+                            let policy = urlencoding::decode(
+                                resource_policy
+                                    .unwrap_or_else(|| panic!("missing parser policy: {line}")),
+                            )
+                            .unwrap();
+                            assert!(
+                                matches!(policy.as_ref(), "direct" | "reject")
+                                    || names.contains(&policy.as_ref()),
+                                "undefined parser policy: {line}"
+                            );
                             let qx_kind = match *kind {
                                 "DOMAIN" => "host",
                                 "DOMAIN-SUFFIX" => "host-suffix",
@@ -465,17 +477,17 @@ fn assert_native_quanx(output: &str, personal: bool) {
             "{resource}"
         );
     }
-    let domestic_position = resource_position("/base/rules/quanx/domestic.list");
+    let domestic_position = resource_position("/base/rules/quanx/compatibility_exceptions.list");
     assert!(domestic_position < resource_position("tag=Advertising,"));
     assert!(!filters[domestic_position].contains("force-policy="));
     for shared in [
-        "tag=Compatibility,",
+        "tag=Compatibility Exceptions,",
         "tag=BlockHttpDNS,",
         "tag=Advertising,",
     ] {
         assert!(filters[resource_position(shared)].ends_with("enabled=true"));
     }
-    let login_position = resource_position("/one_click_login.list#policy=reject");
+    let login_position = resource_position("/carrier_login.list#policy=reject");
     let login = filters[login_position];
     assert!(login.contains("opt-parser=true"));
     assert!(login.ends_with("enabled=true"));
@@ -486,7 +498,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
     let attribution_url = url::Url::parse(attribution.split(',').next().unwrap()).unwrap();
     let parameters: std::collections::HashMap<_, _> =
         url::form_urlencoded::parse(attribution_url.fragment().unwrap().as_bytes()).collect();
-    assert_eq!(parameters["pset"], "^IP$@IP Location");
+    assert_eq!(parameters["pset"], "^IP$@IP Attribution");
     let regout = fancy_regex::Regex::new(&format!("(?i){}", parameters["regout"])).unwrap();
     for rule in [
         "DOMAIN-SUFFIX,akamaized.net,DIRECT",
@@ -530,7 +542,9 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(resource_position("/BlockHttpDNS/") < resource_position("FILTER_REGION,"));
     let ad_rules = filters.iter().find(|line| line.contains("tag=AdRules,"));
     let privacy = filters.iter().find(|line| line.contains("tag=Privacy,"));
-    let bilibili = filters.iter().find(|line| line.contains("tag=BiliBili,"));
+    let bilibili = filters
+        .iter()
+        .find(|line| line.contains("tag=StreamingSE,"));
     assert_eq!(ad_rules.is_some(), personal);
     assert_eq!(privacy.is_some(), personal);
     assert_eq!(bilibili.is_some(), personal);
@@ -542,13 +556,14 @@ fn assert_native_quanx(output: &str, personal: bool) {
         assert!(privacy.ends_with("enabled=true"));
         let overseas_resource = filters[resource_position("/base/rules/common/overseas.list")];
         assert!(overseas_resource.contains("#policy=Overseas"));
+        assert!(overseas_resource.contains(", tag=Overseas,"));
         assert!(overseas_resource.contains("opt-parser=true"));
         assert!(overseas_resource.ends_with("enabled=true"));
-        let provider_block =
-            filters[resource_position("/base/rules/common/proxy_provider_block.list")];
-        assert!(provider_block.contains("#policy=Audits"));
-        assert!(provider_block.contains("opt-parser=true"));
-        assert!(!provider_block.contains("force-policy="));
+        let restricted_sites =
+            filters[resource_position("/base/rules/common/provider_restricted_sites.list")];
+        assert!(restricted_sites.contains("#policy=Restricted%20Sites"));
+        assert!(restricted_sites.contains("opt-parser=true"));
+        assert!(!restricted_sites.contains("force-policy="));
     }
     let rules: Vec<_> = section(output, "filter_local")
         .into_iter()
@@ -610,8 +625,8 @@ fn assert_native_quanx(output: &str, personal: bool) {
         if personal { "Taiwan" } else { global }
     );
     if personal {
-        assert_eq!(policy(&rules, "play.embyclub.net"), "Maoxiong");
-        assert_eq!(policy(&project_rules, "news.rfa.org"), "Audits");
+        assert_eq!(policy(&rules, "play.embyclub.net"), "Maoxiong Emby");
+        assert_eq!(policy(&project_rules, "news.rfa.org"), "Restricted Sites");
     }
     for rule in &rules {
         let fields: Vec<_> = rule.split(',').map(str::trim).collect();
@@ -702,15 +717,29 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert_eq!(universal.tpl_args, main.tpl_args);
         assert_eq!(universal.enable_rule_generator, main.enable_rule_generator);
         assert!(main.excluded_proxy_groups.is_subset(excluded));
+        if target == "clash" {
+            let output = export(&universal, &[], &SubconverterTarget::Clash, true).await;
+            let yaml: Value = serde_yaml::from_str(&output).unwrap();
+            let groups = yaml["proxy-groups"].as_sequence().unwrap();
+            assert_eq!(groups.len(), universal.custom_proxy_groups.len());
+            for (group, expected) in groups.iter().zip(&universal.custom_proxy_groups) {
+                assert_eq!(group["name"], expected.name.as_str());
+                assert!(!excluded.contains(&expected.name));
+                assert!(group["icon"].as_str().unwrap().ends_with(".png"));
+            }
+            assert_eq!(groups[0]["name"], "Global");
+            assert_eq!(groups[0]["proxies"][0], "Main Fallback");
+            assert!(yaml.get("x-subconverter").is_none());
+        }
         if target == "shadowrocket" {
             for (profile, expected_parents) in [(&main, 7), (&universal, 5)] {
                 let output = export(profile, &[], &SubconverterTarget::Shadowrocket, true).await;
                 let yaml: Value = serde_yaml::from_str(&output).unwrap();
                 let mut proxy_parents = 0;
                 for group in yaml["proxy-groups"].as_sequence().unwrap() {
-                    assert_ne!(group["name"], "🔘 手动选择");
+                    assert_ne!(group["name"], "Manual");
                     let members = group["proxies"].as_sequence().unwrap();
-                    assert!(!members.iter().any(|member| member == "🔘 手动选择"));
+                    assert!(!members.iter().any(|member| member == "Manual"));
                     let proxy_members = members
                         .iter()
                         .filter(|member| member.as_str() == Some("PROXY"))
@@ -730,12 +759,12 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert!(!universal
             .custom_proxy_groups
             .iter()
-            .any(|group| group.name == "🔒 iCloud PR"));
+            .any(|group| group.name == "iCloud Private Relay"));
         assert_eq!(
             universal
                 .custom_proxy_groups
                 .iter()
-                .any(|group| group.name == "📵 手机号一键登录"),
+                .any(|group| group.name == "Carrier Login"),
             target == "shadowrocket"
         );
         assert_eq!(
@@ -748,7 +777,7 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert!(universal
             .custom_rulesets
             .iter()
-            .any(|rule| rule.group == "🛫 海外" && rule.url.ends_with("/common/overseas.list")));
+            .any(|rule| rule.group == "Overseas" && rule.url.ends_with("/common/overseas.list")));
 
         let retained: Vec<_> = main
             .custom_proxy_groups
@@ -849,7 +878,7 @@ fn templates_select_domestic_geosite() {
         args.request_params.target = Some(target.into());
         args.request_params.new_name = new_name;
         for (template, policy) in [
-            (include_str!("../base/config/shared.ini"), "🧱 墙内"),
+            (include_str!("../base/config/shared.ini"), "Domestic"),
             (include_str!("../base/config/beginner.ini"), "DIRECT"),
         ] {
             let rendered = render_template(template, &args, "base").unwrap();
@@ -860,6 +889,24 @@ fn templates_select_domestic_geosite() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn legacy_clash_fields_use_the_same_group_names() {
+    let mut args = TemplateArgs::default();
+    args.request_params.target = Some("clash".into());
+    args.request_params.new_name = Some(false);
+    let profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+        .await
+        .unwrap();
+    assert_eq!(profile.custom_proxy_groups[0].name, "Global");
+    assert_eq!(profile.custom_proxy_groups[0].proxies[0], "[]Main Fallback");
+    assert!(profile
+        .custom_rulesets
+        .iter()
+        .any(|rule| rule.url == "[]FINAL" && rule.group == "Global"));
+    let template_values = profile.tpl_args.unwrap();
+    assert_eq!(template_values["dns_proxy_group"], "Global");
 }
 
 #[tokio::test]
@@ -890,10 +937,12 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
 
         let output = export(&profile, &content, &target, false).await;
         assert!(output.contains(&node().remark), "{}", target.to_str());
+        let final_policy = "Global";
         let rules: Vec<String> = if target.is_clash() || target == SubconverterTarget::Shadowrocket
         {
             let yaml: Value = serde_yaml::from_str(&output).unwrap();
-            assert_eq!(yaml["proxy-groups"][0]["name"], "🌐 墙外");
+            assert_eq!(yaml["proxy-groups"][0]["name"], final_policy);
+            assert!(yaml["proxy-groups"][0].get("icon").is_none());
             assert!(yaml.get("dns").is_none());
             serde_yaml::from_value(yaml["rules"].clone()).unwrap()
         } else {
@@ -906,14 +955,14 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
             };
             assert!(section(&output, groups)
                 .iter()
-                .any(|line| line.contains("🌐 墙外")));
+                .any(|line| line.contains("Global")));
             section(&output, rules)
                 .into_iter()
                 .map(str::to_string)
                 .collect()
         };
         assert!(policy(&rules, "printer.lan").eq_ignore_ascii_case("direct"));
-        assert_eq!(policy(&rules, "unlisted.example"), "🌐 墙外");
+        assert_eq!(policy(&rules, "unlisted.example"), final_policy);
         assert_eq!(
             rules.iter().any(|rule| rule.starts_with("GEOSITE,")),
             target == SubconverterTarget::Clash,
@@ -980,13 +1029,13 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 }
                 assert!(groups
                     .iter()
-                    .any(|line| line.starts_with("static=Global, Main Available, proxy,")));
+                    .any(|line| line.starts_with("static=Global, Main Fallback, proxy,")));
                 assert!(groups
                     .iter()
                     .any(|line| line.starts_with("static=Apple Media, direct, Apple Proxy,")));
                 assert!(groups
                     .iter()
-                    .all(|line| line.contains("img-url=") && !line.contains("Backup")));
+                    .all(|line| line.contains("img-url=") && !line.contains("Backup Fallback")));
                 let remote = section(&output, "filter_remote");
                 let media = remote
                     .iter()
@@ -999,7 +1048,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 assert!(media < direct);
                 assert!(remote
                     .iter()
-                    .any(|line| line.contains("69y_emby.list#policy=69yun%20Emby,")));
+                    .any(|line| line.contains("69yun_emby.list#policy=69yun%20Emby,")));
                 assert!(remote
                     .iter()
                     .any(|line| line.contains("tag=BiliBili, force-policy=direct,")));
@@ -1050,9 +1099,9 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert_eq!(yaml["allow-lan"], name == "main");
                     assert_eq!(yaml.get("external-controller").is_some(), name == "main");
                     let dns_group = match name {
-                        "beginner" | "office" => "节点选择",
+                        "beginner" | "office" => "Manual",
                         "apple-tv" => "Global",
-                        _ => "🌐 墙外",
+                        _ => "Global",
                     };
                     assert_eq!(
                         yaml["dns"]["nameserver"][0],
@@ -1075,7 +1124,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         match group["name"].as_str().unwrap() {
                             "Apple Media" => assert_eq!(group["proxies"][0], "DIRECT"),
                             "Global" if target == SubconverterTarget::Shadowrocket => {
-                                assert_eq!(group["proxies"][0], "Main Available");
+                                assert_eq!(group["proxies"][0], "Main Fallback");
                                 assert_eq!(group["proxies"][1], "PROXY");
                             }
                             _ => {}
@@ -1169,7 +1218,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 if home_selection {
                     "PROXY"
                 } else {
-                    "节点选择"
+                    "Manual"
                 }
             } else if name == "office" {
                 if target == SubconverterTarget::QuantumultX {
@@ -1177,10 +1226,8 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 } else {
                     "DIRECT"
                 }
-            } else if name == "apple-tv" {
-                "Global"
             } else {
-                "🌐 墙外"
+                "Global"
             };
             assert_eq!(policy(&rules, "unlisted.example"), final_policy);
             let direct = if target == SubconverterTarget::QuantumultX {
@@ -1195,17 +1242,13 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert!(rules.ends_with(&[
                         "GEOSITE,geolocation-cn,DIRECT".into(),
                         "GEOIP,CN,DIRECT,no-resolve".into(),
-                        "MATCH,节点选择".into(),
+                        "MATCH,Manual".into(),
                     ]));
                 }
             }
             if matches!(name, "beginner" | "office") {
                 let explicit_rules = &rules[..rules.len() - 1];
-                let proxy = if home_selection {
-                    "PROXY"
-                } else {
-                    "节点选择"
-                };
+                let proxy = if home_selection { "PROXY" } else { "Manual" };
                 for host in ["www.tiktok.com", "api.isnssdk.com"] {
                     assert_eq!(policy(explicit_rules, host), proxy, "{name}/{host}");
                 }
@@ -1241,11 +1284,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 ] {
                     assert_eq!(
                         policy(&rules, host),
-                        if home_selection {
-                            "PROXY"
-                        } else {
-                            "节点选择"
-                        }
+                        if home_selection { "PROXY" } else { "Manual" }
                     );
                 }
                 for host in ["onedrive.live.com", "youtube.com", "ip.fm.evil.example"] {
@@ -1254,17 +1293,17 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 if home_selection {
                     assert!(group_names.is_empty());
                 } else {
-                    assert_eq!(group_names, ["节点选择"]);
+                    assert_eq!(group_names, ["Manual"]);
                 }
             }
             if name == "main" {
                 for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
-                    assert_eq!(policy(&rules, host), "🛫 海外", "{host}");
+                    assert_eq!(policy(&rules, host), "Overseas", "{host}");
                 }
                 let shadowrocket = target == SubconverterTarget::Shadowrocket;
                 for (group, source) in [
-                    ("📵 手机号一键登录", "/one_click_login.list"),
-                    ("🔒 iCloud PR", "/iCloudPrivateRelay.list"),
+                    ("Carrier Login", "/carrier_login.list"),
+                    ("iCloud Private Relay", "/iCloudPrivateRelay.list"),
                 ] {
                     assert_eq!(
                         group_names.iter().any(|name| name == group),
@@ -1290,14 +1329,14 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         "wostore.cn",
                         "dypnsapi.aliyuncs.com",
                     ] {
-                        assert_eq!(policy(&rules, host), "📵 手机号一键登录", "{host}");
+                        assert_eq!(policy(&rules, host), "Carrier Login", "{host}");
                     }
-                    assert_eq!(policy(&rules, "mask.icloud.com"), "🔒 iCloud PR");
+                    assert_eq!(policy(&rules, "mask.icloud.com"), "iCloud Private Relay");
                 }
-                assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "🌩️ OneDrive");
-                assert_eq!(policy(&rules, "download.microsoft.com"), "🧱 墙内");
-                assert_eq!(policy(&rules, "unrelated.edgesuite.net"), "🌐 墙外");
-                assert_eq!(policy(&rules, "news.rfa.org"), "🙈 机场屏蔽");
+                assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "OneDrive");
+                assert_eq!(policy(&rules, "download.microsoft.com"), "Domestic");
+                assert_eq!(policy(&rules, "unrelated.edgesuite.net"), final_policy);
+                assert_eq!(policy(&rules, "news.rfa.org"), "Restricted Sites");
                 assert!(rules.iter().any(|line| line.contains("t.me")));
             }
             if name == "apple-tv" {

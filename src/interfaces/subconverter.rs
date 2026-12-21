@@ -765,7 +765,7 @@ mod tests {
             .get_base_content(&SubconverterTarget::Clash, None)
             .await
             .unwrap();
-        assert!(content.contains("#🌐 墙外"), "{content}");
+        assert!(content.contains("#Global"), "{content}");
         assert!(!content.contains("{{"));
     }
 

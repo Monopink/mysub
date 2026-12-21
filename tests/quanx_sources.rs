@@ -152,11 +152,11 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         assert!(!full.content.contains("SOURCE_ONLY"));
         assert!(!full.content.contains("remote.example"));
         assert!(!full.content.contains("tag=Sample-01"));
-        assert!(full.content.contains("available=Main Available,"));
+        assert!(full.content.contains("available=Main Fallback,"));
         assert!(!full.content.contains("Inherited"));
         if profile == "apple-tv" {
             assert!(full.content.contains("available=69yun Emby,"));
-            assert!(!full.content.contains("static=Audits,"));
+            assert!(!full.content.contains("static=Restricted Sites,"));
             assert!(!full.content.contains("url-latency-benchmark="));
         }
     }

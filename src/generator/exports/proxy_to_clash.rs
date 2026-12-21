@@ -313,18 +313,26 @@ pub fn proxy_to_clash_yaml(
         let clash_proxy_groups = convert_proxy_groups(extra_proxy_group, Some(&filtered_nodes_map));
 
         // Merge with existing groups
+        let group_icons = &yaml_node["x-subconverter"]["group-icons"];
         for group in clash_proxy_groups {
             let Ok(mut group_yaml) = serde_yaml::to_value(&group) else {
                 continue;
             };
-            if let Some(original) = original_groups.iter_mut().find(|original| {
+            let original = original_groups.iter_mut().find(|original| {
                 original.get("name").and_then(YamlValue::as_str) == Some(group.name.as_str())
-            }) {
-                if let (Some(icon), Some(mapping)) =
-                    (original.get("icon"), group_yaml.as_mapping_mut())
-                {
-                    mapping.insert(YamlValue::String("icon".into()), icon.clone());
-                }
+            });
+            let icon = group_icons
+                .get(group.name.as_str())
+                .filter(|icon| icon.is_string())
+                .or_else(|| {
+                    original
+                        .as_deref()
+                        .and_then(|original| original.get("icon"))
+                });
+            if let Some(icon) = icon {
+                group_yaml["icon"] = icon.clone();
+            }
+            if let Some(original) = original {
                 *original = group_yaml;
             } else {
                 original_groups.push(group_yaml);
@@ -352,7 +360,6 @@ pub fn proxy_to_clash_yaml(
 mod tests {
     use super::*;
     use crate::models::{ProxyGroupConfig, ProxyGroupType};
-    use crate::settings::ini_bindings::FromIni;
     use crate::template::{render_template, TemplateArgs};
 
     fn node() -> Proxy {
@@ -394,19 +401,19 @@ mod tests {
     static BEGINNER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let mut args = TemplateArgs::default();
         args.local_vars
-            .insert("dns_proxy_group".into(), "节点选择".into());
+            .insert("dns_proxy_group".into(), "Manual".into());
         render_template(include_str!("../../../base/base/clash.yaml"), &args, "").unwrap()
     });
 
     #[test]
     fn dns_guard_rejects_missing_or_empty_outbounds() {
         let err = convert(&BEGINNER, vec![node()], vec![group("Wrong", &[".*"])]).unwrap_err();
-        assert!(err.contains("missing proxy or group '节点选择'"), "{err}");
+        assert!(err.contains("missing proxy or group 'Manual'"), "{err}");
 
         let err = convert(
             &BEGINNER,
             vec![node()],
-            vec![group("节点选择", &["does-not-match"])],
+            vec![group("Manual", &["does-not-match"])],
         )
         .unwrap_err();
         assert!(err.contains("has no proxy nodes"), "{err}");
@@ -417,7 +424,7 @@ mod tests {
         let err = convert(
             &BEGINNER,
             vec![node()],
-            vec![group("节点选择", &[".*", "[]Missing"])],
+            vec![group("Manual", &[".*", "[]Missing"])],
         )
         .unwrap_err();
         assert!(err.contains("missing proxy or group 'Missing'"), "{err}");
@@ -425,15 +432,15 @@ mod tests {
             "{}\n  nameserver-policy:\n    example.com: 'https://1.1.1.1/dns-query#Missing'",
             BEGINNER.trim_end()
         );
-        let err = convert(&policy, vec![node()], vec![group("节点选择", &[".*"])]).unwrap_err();
+        let err = convert(&policy, vec![node()], vec![group("Manual", &[".*"])]).unwrap_err();
         assert!(err.contains("missing proxy or group 'Missing'"), "{err}");
 
         let err = convert(
             &BEGINNER,
             vec![node()],
             vec![
-                group("节点选择", &["[]Nested"]),
-                group("Nested", &["[]节点选择"]),
+                group("Manual", &["[]Nested"]),
+                group("Nested", &["[]Manual"]),
             ],
         )
         .unwrap_err();
@@ -446,7 +453,7 @@ mod tests {
             &BEGINNER,
             vec![node()],
             vec![
-                group("节点选择", &["[]Empty", "[]Available", "[]DIRECT"]),
+                group("Manual", &["[]Empty", "[]Available", "[]DIRECT"]),
                 group("Empty", &["does-not-match"]),
                 group("Available", &[".*"]),
             ],
@@ -466,7 +473,7 @@ mod tests {
             "fallback: ['https://1.1.1.1/dns-query#DIRECT']",
         ] {
             let base = BEGINNER.replace("fallback: []", replacement);
-            assert!(convert(&base, vec![node()], vec![group("节点选择", &[".*"])]).is_err());
+            assert!(convert(&base, vec![node()], vec![group("Manual", &[".*"])]).is_err());
         }
         for base in [
             BEGINNER.replace("dns-guard: true", "dns-guard: 'true'"),
@@ -476,7 +483,7 @@ mod tests {
                 "https://dns.alidns.com/dns-query",
             ),
         ] {
-            assert!(convert(&base, vec![node()], vec![group("节点选择", &[".*"])]).is_err());
+            assert!(convert(&base, vec![node()], vec![group("Manual", &[".*"])]).is_err());
         }
     }
 
@@ -500,7 +507,7 @@ mod tests {
             &mut vec![node()],
             &BEGINNER,
             &mut Vec::new(),
-            &vec![group("节点选择", &[".*"])],
+            &vec![group("Manual", &[".*"])],
             false,
             &mut extra,
         )
@@ -525,34 +532,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shipped_profiles_export_encrypted_dns_with_existing_outbounds() {
-        use crate::resources::{load_text, ResourceLoadOptions};
-        use crate::settings::external::ini_external::IniExternalSettings;
+    async fn shipped_profiles_render_resolvable_encrypted_dns() {
+        use crate::interfaces::subconverter::RuleBases;
+        use crate::settings::external::external_struct::ExternalSettings;
+        use crate::SubconverterTarget;
 
-        for name in [
-            "beginner",
-            "office",
-            "universal",
-            "main",
-            "main-backup",
-            "apple-tv",
-        ] {
-            let profile = load_text(
-                &format!("embedded://base/config/{}.ini", name),
-                &ResourceLoadOptions::default(),
+        let target = SubconverterTarget::Clash;
+        for name in ["beginner", "office", "universal", "main", "apple-tv"] {
+            let mut args = TemplateArgs::default();
+            args.request_params.target = Some(target.to_str());
+            let profile = ExternalSettings::load_from_file(
+                &format!("embedded://base/config/{name}.ini"),
+                &args,
             )
             .await
-            .unwrap();
-            let mut ini = IniExternalSettings::new();
-            ini.load_from_ini(&profile).unwrap();
-            let base = load_text(&ini.clash_rule_base, &ResourceLoadOptions::default())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut bases = RuleBases::default();
+            bases.apply_external_bases(&profile, "base").await;
+            args.local_vars = profile.tpl_args.unwrap_or_default();
+            let base = bases
+                .get_base_content(&target, Some(&args))
                 .await
-                .unwrap();
-            let mut args = TemplateArgs::default();
-            args.local_vars = ini.tpl_args.unwrap_or_default();
-            let base = render_template(&base, &args, "").unwrap();
-            let groups = ProxyGroupConfigs::from_ini(&ini.custom_proxy_groups);
-            let output = convert(&base, vec![node()], groups)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let output = convert(&base, vec![node()], profile.custom_proxy_groups)
                 .unwrap_or_else(|err| panic!("{}: {}", name, err));
             assert_eq!(output["dns"]["enable"], true, "{name}");
             assert_eq!(output["ipv6"], false, "{name}");

@@ -25,11 +25,15 @@ external rule or group lists inherit global values; omission does not clear
 them. External-config fallback and selected-base failures are defined in
 [Client targets](client-targets.md).
 
-Main, universal, and nobase share the rule order and target-specific policy in
-the [shared policy template](../base/config/shared.ini). Universal adds
-policy exclusions. Nobase omits scenario base references and inherits any
-configured global base. When neither level supplies a base, configure DNS and
-VPN/TUN interception on the device as needed.
+Main, universal, and nobase compose the generated
+[rule order](../base/config/main-rules.tpl) and
+[policy groups](../base/config/main-groups.tpl) through the
+[shared template](../base/config/shared.ini). The
+[policy catalog](../base/config/main-policies.tpl) maps stable keys to names
+used in rules, group members, Universal exclusions, and the DNS exit. Nobase
+omits scenario base references and inherits any configured global base. When
+neither level supplies a base, configure DNS and VPN/TUN interception on the
+device as needed.
 
 Each `exclude_proxy_group` in `[custom]` names an exact policy to omit.
 For generated configurations, the converter applies the exclusions after list
@@ -44,9 +48,19 @@ scenario base.
 Personal resources use the client's native syntax unless conversion is
 required. Keep certificate material and passphrases on the device by default.
 
+## Policy group icons
+
+Built-in scenarios use plain English group names. Automatic node pools use
+`Auto`, `Fallback`, and `Balance` to identify their selection strategy. The
+built-in Clash base supplies [Qure Color](../base/config/qure-icons.tpl) URLs
+from a fixed revision. The exporter applies these URLs to generated groups
+that survive exclusions. Quantumult X defines its native policies with
+`img-url` from the same icon set. Nobase receives icons when it inherits the
+built-in Clash base. Icon display depends on the client frontend.
+
 ## Quantumult X native scenarios
 
-Main and universal each supply a native base to the shared template. Apple TV
+Main and universal select their native bases in their scenario entries. Apple TV
 selects its [own native base](../base/base/quanx-apple-tv.conf) from its
 [scenario](../base/config/apple-tv.ini). These Quantumult X branches disable
 server-side rule generation. Nobase uses the shared generated policy and

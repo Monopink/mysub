@@ -1,4 +1,5 @@
-{% set icon_root = "https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/" %}
+{% import "embedded://base/config/qure-icons.tpl" as qure %}
+{% set icon_root = qure.root %}
 {% set regions = [
     ("United States", "美国", "🇺🇸|🇺🇲", "United_States.png"),
     ("Hong Kong", "香港", "🇭🇰", "Hong_Kong.png"),

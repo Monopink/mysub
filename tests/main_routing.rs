@@ -107,56 +107,53 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
         "appldnld.apple.com",
         "appldnld.apple.com.edgesuite.net",
     ] {
-        assert_eq!(domain_group(rules, host), "🧱 墙内", "{host}");
+        assert_eq!(domain_group(rules, host), "Domestic", "{host}");
     }
     for (host, expected) in [
-        ("audio4-ak-spotify-com.akamaized.net", "🥝 Spotify"),
-        ("spotify.com.edgesuite.net", "🥝 Spotify"),
-        ("edge.audio-ak-spotify-com.akamaized.net", "🥝 Spotify"),
-        ("accounts.spotify.com", "🥝 Spotify"),
-        ("login.microsoft.com", "🪟 Microsoft"),
-        ("graph.microsoft.com", "🪟 Microsoft"),
-        (
-            "img-prod-cms-rt-microsoft-com.akamaized.net",
-            "🪟 Microsoft",
-        ),
-        ("spoprod-a.akamaihd.net", "🌩️ OneDrive"),
-        ("appleid.apple.com", "🍏 Apple"),
-        ("apple-events.akamaized.net", "🍏 Apple"),
-        ("api.cdn-apple.com", "🍏 Apple"),
-        ("seller.tiktokshopglobalselling.com", "🛍️ TikTokShop"),
-        ("payment-website-pci.ol.epicgames.com", "🛫 海外"),
-        ("sg.larksuite.com", "🌐 墙外"),
-        ("www.bilibili.tv", "🌐 墙外"),
-        ("www.bloomberg.cn", "🌐 墙外"),
-        ("steamcommunity-a.akamaihd.net", "🌐 墙外"),
-        ("www.larksuite.com", "🧱 墙内"),
-        ("dotsocr.xiaohongshu.com", "🧱 墙内"),
-        ("stream.bilivideo.com", "🧱 墙内"),
-        ("i0.biliimg.com", "🧱 墙内"),
-        ("upos-hz-mirrorakam.akamaized.net", "🧱 墙内"),
-        ("nydus.battle.net", "🧱 墙内"),
-        ("iir.blizzard.com", "🧱 墙内"),
-        ("battle.net", "🌐 墙外"),
-        ("blizzard.com", "🌐 墙外"),
-        ("www.ilanzou.com", "🧱 墙内"),
-        ("www.ip138.com", "🧱 墙内"),
-        ("www.nvidia.cn", "🧱 墙内"),
-        ("notebooklm.google.com", "🛫 海外"),
-        ("lens.l.google.com", "🔍 Google"),
-        ("www.google.co.jp", "🔍 Google"),
-        ("t.me", "✈️ Telegram"),
-        ("www.reddit.com", "🌐 墙外"),
-        ("unrelated.akamaized.net", "🌐 墙外"),
-        ("unrelated.edgesuite.net", "🌐 墙外"),
-        ("unrelated.akamaihd.net", "🌐 墙外"),
+        ("audio4-ak-spotify-com.akamaized.net", "Spotify"),
+        ("spotify.com.edgesuite.net", "Spotify"),
+        ("edge.audio-ak-spotify-com.akamaized.net", "Spotify"),
+        ("accounts.spotify.com", "Spotify"),
+        ("login.microsoft.com", "Microsoft"),
+        ("graph.microsoft.com", "Microsoft"),
+        ("img-prod-cms-rt-microsoft-com.akamaized.net", "Microsoft"),
+        ("spoprod-a.akamaihd.net", "OneDrive"),
+        ("appleid.apple.com", "Apple"),
+        ("apple-events.akamaized.net", "Apple"),
+        ("api.cdn-apple.com", "Apple"),
+        ("seller.tiktokshopglobalselling.com", "TikTok Shop"),
+        ("payment-website-pci.ol.epicgames.com", "Overseas"),
+        ("sg.larksuite.com", "Global"),
+        ("www.bilibili.tv", "Global"),
+        ("www.bloomberg.cn", "Global"),
+        ("steamcommunity-a.akamaihd.net", "Global"),
+        ("www.larksuite.com", "Domestic"),
+        ("dotsocr.xiaohongshu.com", "Domestic"),
+        ("stream.bilivideo.com", "Domestic"),
+        ("i0.biliimg.com", "Domestic"),
+        ("upos-hz-mirrorakam.akamaized.net", "Domestic"),
+        ("nydus.battle.net", "Domestic"),
+        ("iir.blizzard.com", "Domestic"),
+        ("battle.net", "Global"),
+        ("blizzard.com", "Global"),
+        ("www.ilanzou.com", "Domestic"),
+        ("www.ip138.com", "Domestic"),
+        ("www.nvidia.cn", "Domestic"),
+        ("notebooklm.google.com", "Overseas"),
+        ("lens.l.google.com", "Google"),
+        ("www.google.co.jp", "Google"),
+        ("t.me", "Telegram"),
+        ("www.reddit.com", "Global"),
+        ("unrelated.akamaized.net", "Global"),
+        ("unrelated.edgesuite.net", "Global"),
+        ("unrelated.akamaihd.net", "Global"),
     ] {
         assert_eq!(domain_group(rules, host), expected, "{host}");
     }
     let domestic_fallback = rules.len() - 3;
     for rule in [
-        "IP-CIDR,91.108.0.0/16,✈️ Telegram,no-resolve",
-        "IP-CIDR6,2001:67c:4e8::/48,✈️ Telegram,no-resolve",
+        "IP-CIDR,91.108.0.0/16,Telegram,no-resolve",
+        "IP-CIDR6,2001:67c:4e8::/48,Telegram,no-resolve",
     ] {
         assert!(rules[..domestic_fallback]
             .iter()
@@ -165,9 +162,9 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
     assert_eq!(
         rules[domestic_fallback..],
         [
-            "GEOSITE,geolocation-cn,🧱 墙内",
-            "GEOIP,CN,🧱 墙内,no-resolve",
-            "MATCH,🌐 墙外",
+            "GEOSITE,geolocation-cn,Domestic",
+            "GEOIP,CN,Domestic,no-resolve",
+            "MATCH,Global",
         ]
     );
     for root in ["akamaized.net", "edgesuite.net", "akamaihd.net"] {
@@ -178,24 +175,36 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
     }
 
     let groups = yaml["proxy-groups"].as_sequence().unwrap();
-    assert!(groups.iter().all(|group| group["name"] != "🌊 下载"));
+    assert!(groups.iter().all(|group| group["name"] != "Downloads"));
+    assert_eq!(groups[0]["name"], "Global");
+    assert_eq!(groups[0]["proxies"][0], "Main Fallback");
+    for (name, filename) in [
+        ("Global", "Global.png"),
+        ("Main Auto", "Auto.png"),
+        ("Main Fallback", "Available.png"),
+        ("Main Balance", "Round_Robin.png"),
+    ] {
+        let group = groups.iter().find(|group| group["name"] == name).unwrap();
+        let icon = group["icon"].as_str().unwrap();
+        assert!(icon.ends_with(&format!("/IconSet/Color/{filename}")));
+    }
     let domestic = groups
         .iter()
-        .find(|group| group["name"] == "🧱 墙内")
+        .find(|group| group["name"] == "Domestic")
         .unwrap();
     assert_eq!(domestic["proxies"][0], "DIRECT");
     let google = groups
         .iter()
-        .find(|group| group["name"] == "🔍 Google")
+        .find(|group| group["name"] == "Google")
         .unwrap();
-    assert_eq!(google["proxies"][0], "🛫 海外");
+    assert_eq!(google["proxies"][0], "Overseas");
     for group in groups {
         match group["type"].as_str().unwrap() {
             "url-test" | "fallback" | "load-balance" => {
                 assert!(group.get("lazy").is_none() || group["lazy"] == true);
                 assert_eq!(group["timeout"], 5000);
                 let expected_interval =
-                    if group["type"] == "fallback" || group["name"] == "📶 主要测速" {
+                    if group["type"] == "fallback" || group["name"] == "Main Auto" {
                         300
                     } else {
                         600

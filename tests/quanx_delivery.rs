@@ -101,10 +101,10 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
     assert!(universal.content.contains("final, Global"));
     for personal in [
-        "static=Audits,",
+        "static=Restricted Sites,",
         "static=Taiwan,",
         "host-suffix, tw, Taiwan",
-        "proxy_provider_block.list",
+        "provider_restricted_sites.list",
         "tag=BoxJS, path=^/",
     ] {
         assert!(full.content.contains(personal), "{personal}");
