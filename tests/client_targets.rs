@@ -215,6 +215,7 @@ async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
     for (ua, explicit, expected_target, key) in [
         ("ClashForAndroid/1.3.0R", true, "clashr", "Proxy"),
         ("ClashForAndroid/2.0", false, "clash", "proxies"),
+        ("Stash/3.3.3 Clash/1.9.0", false, "clash", "proxies"),
     ] {
         query.new_name = Some(explicit);
         query.request_user_agent = Some(ua.into());

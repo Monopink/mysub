@@ -59,7 +59,7 @@ static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
         identity("Mihomo", r"(?i)^mihomo(?:/v?([0-9.]+))?"),
         identity("FlClash", r"(?i)^flclash(?:/v?([0-9.]+))?"),
         identity("sing-box", r"(?i)^sing-box(?:/v?([0-9.]+))?"),
-        identity("Stash", r"(?i)^stash(?:/v?([0-9.]+))?"),
+        rule("Stash", "Stash", None, None, Target::Clash, Some(true)),
         identity("Hiddify", r"(?i)^hiddify(?:/v?([0-9.]+))?"),
         rule(
             "Shadowrocket",
@@ -388,6 +388,12 @@ mod tests {
             ("ClashForWindows/0.10", "clash", None, Some(true)),
             ("clash-verge/v2.0", "clash", None, Some(true)),
             ("ClashVerge/2.4.3", "clash", None, Some(true)),
+            (
+                "Stash/3.3.3 Clash/1.9.0",
+                "clash",
+                None,
+                Some(true),
+            ),
             ("ClashX/0.12", "clash", None, Some(true)),
             ("Surge/1000 x86", "surge", Some(4), Some(false)),
             ("Surge/500 x86", "surge", Some(3), Some(false)),
@@ -492,5 +498,9 @@ mod tests {
             identify_client("ClashVerge/2.4.3").unwrap().target,
             Some(Target::Clash)
         );
+        let stash = identify_client("Stash/3.3.3 Clash/1.9.0").unwrap();
+        assert_eq!(stash.name, "Stash");
+        assert_eq!(stash.version.as_deref(), Some("3.3.3"));
+        assert_eq!(stash.target, Some(Target::Clash));
     }
 }
