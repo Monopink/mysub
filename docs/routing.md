@@ -56,8 +56,9 @@ owns client representation; policies remain scenario-owned.
 Quantumult X native scenarios use device-updated resources. Native policy
 exclusions can omit a resource reference, while the device still fetches and
 parses the retained resources. The configured resource parser can convert
-shared policy-free Surge-style domain rules; a resource policy parameter assigns
-their policy. `force-policy` overrides every rule in a resource, including
+shared policy-free Surge-style domain rules. Use a resource policy parameter to
+assign their policy and an anchored `regout` to remove an exact upstream rule
+on the device. `force-policy` overrides every rule in a resource, including
 direct and reject entries; use it only for uniform sources. Keep resources with
 distinct policies independently switchable. Local and remote precedence must
 be verified in the client. Native ownership is described in

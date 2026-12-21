@@ -189,6 +189,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
         .collect();
     for line in &groups {
         assert!(line.contains("img-url=https://"), "{line}");
+        let mut members = std::collections::HashSet::new();
         for member in line
             .split_once('=')
             .unwrap()
@@ -200,19 +201,22 @@ fn assert_native_quanx(output: &str, personal: bool) {
             if member.contains('=') {
                 continue;
             }
+            assert!(members.insert(member), "duplicate group member: {line}");
             assert!(
                 matches!(member, "direct" | "reject" | "proxy") || names.contains(&member),
                 "undefined group member: {line}"
             );
         }
     }
-    assert!(
+    assert!(!names.contains(&"Select"));
+    assert_eq!(
         groups
             .iter()
-            .any(|line| line
-                .starts_with("static=Select, resource-tag-regex=.*, server-tag-regex=.*,"))
+            .filter(|line| line.split(", ").any(|member| member == "proxy"))
+            .count(),
+        if personal { 8 } else { 5 }
     );
-    for required in [global, domestic, overseas, "Non-Main Select"] {
+    for required in [global, domestic, overseas] {
         assert!(names.contains(&required), "missing group: {required}");
     }
     let domestic_group = groups
@@ -239,11 +243,11 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(groups.iter().any(|line| line.starts_with(&format!(
         "static=Social, {overseas}, Global, SG Auto, direct, img-url="
     ))));
-    for kind in ["round-robin", "dest-hash", "url-latency-benchmark"] {
-        assert!(groups
-            .iter()
-            .any(|line| line.starts_with(&format!("{kind}="))));
-    }
+    assert!(groups.iter().all(|line| {
+        line.starts_with("static=")
+            || line.starts_with("available=")
+            || line.starts_with("url-latency-benchmark=")
+    }));
     for line in groups
         .iter()
         .filter(|line| line.starts_with("url-latency-benchmark="))
@@ -252,24 +256,76 @@ fn assert_native_quanx(output: &str, personal: bool) {
         assert!(line.contains("check-interval=600"));
         assert!(line.contains("alive-checking=false"));
     }
-    for (name, accepts_hk) in [("Main Auto", true), ("EA Auto", false)] {
-        let line = groups
+    let group_pattern = |prefix: &str| {
+        groups
             .iter()
-            .find(|line| line.starts_with(&format!("url-latency-benchmark={name},")))
-            .unwrap();
-        let pattern = line
-            .split_once("server-tag-regex=")
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("missing group: {prefix}"))
+            .split(", ")
+            .find_map(|field| field.strip_prefix("server-tag-regex="))
             .unwrap()
-            .1
-            .split(',')
-            .next()
-            .unwrap();
-        let pattern = fancy_regex::Regex::new(pattern).unwrap();
-        assert!(pattern.is_match("日本 - fixture").unwrap());
-        assert_eq!(pattern.is_match("香港 - fixture").unwrap(), accepts_hk);
-        assert_eq!(pattern.is_match("HK Japan fixture").unwrap(), accepts_hk);
-        assert!(pattern.is_match("🇯🇵 fixture").unwrap());
-        assert!(!pattern.is_match("日本 免费 fixture").unwrap());
+    };
+    for (region, tag, flag, english, abbreviation) in [
+        ("Main", "香港", "🇭🇰", "Hong Kong", "HK"),
+        ("EA", "韩国", "🇰🇷", "Japan", "KR"),
+        ("HK", "香港", "🇭🇰", "Hong Kong", "HK"),
+        ("JP", "日本", "🇯🇵", "Japan", "JP"),
+        ("SG", "新加坡", "🇸🇬", "Singapore", "SG"),
+        ("TW", "台湾", "🇹🇼", "Taiwan", "TW"),
+        ("US", "美国", "🇺🇸", "United States", "US"),
+    ] {
+        let auto = group_pattern(&format!("url-latency-benchmark={region} Auto,"));
+        let available = group_pattern(&format!("available={region} Available,"));
+        assert_eq!(auto, available, "{region}");
+        let pattern = fancy_regex::Regex::new(auto).unwrap();
+        assert!(pattern.is_match(&format!("{flag} 01")).unwrap());
+        for removed in [english, abbreviation] {
+            assert!(!pattern.is_match(&format!("{removed} 01")).unwrap());
+        }
+        for label in ["fixture", "福利", "游戏", "直连", "港动"] {
+            assert!(pattern.is_match(&format!("{tag} {label}")).unwrap());
+        }
+        for label in ["EmBy", "免流", "免费"] {
+            assert!(!pattern.is_match(&format!("{tag} {label}")).unwrap());
+        }
+        if region == "EA" {
+            assert!(!pattern.is_match("香港 fixture").unwrap());
+        }
+    }
+    let tiktok = fancy_regex::Regex::new(group_pattern("static=TikTok,")).unwrap();
+    assert!(tiktok.is_match("🇸🇬 01").unwrap());
+    assert!(!tiktok.is_match("Singapore 01").unwrap());
+    let backup_parents: Vec<_> = groups
+        .iter()
+        .filter(|line| line.split(", ").any(|member| member == "Backup"))
+        .map(|line| {
+            line.strip_prefix("static=")
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        backup_parents,
+        if personal {
+            vec![global, overseas, "Audits", "IP Location"]
+        } else {
+            vec![]
+        }
+    );
+    if personal {
+        let maoxiong = fancy_regex::Regex::new(group_pattern("static=Maoxiong,")).unwrap();
+        assert!(maoxiong.is_match("EmBy 01").unwrap());
+        assert!(!maoxiong.is_match("Hong Kong 01").unwrap());
+        assert!(!maoxiong.is_match("HK 01").unwrap());
+        let backup = fancy_regex::Regex::new(group_pattern("available=Backup,")).unwrap();
+        for tag in ["韩国 | 专线", "德国 | 高级", "免费 01"] {
+            assert!(backup.is_match(tag).unwrap(), "{tag}");
+        }
+        for tag in ["韩国 01", "韩国 ✨", "德国 免流"] {
+            assert!(!backup.is_match(tag).unwrap(), "{tag}");
+        }
     }
     for removed in [
         "AI",
@@ -288,13 +344,17 @@ fn assert_native_quanx(output: &str, personal: bool) {
         "社交平台",
         "TikTokShop",
         "DouYin",
+        "Non-Main Select",
+        "Cheap Auto",
+        "Cheap Polling",
+        "Cheap Hash",
     ] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
     for removed in ["墙外", "海外", "墙内"] {
         assert!(!names.contains(&removed), "unwanted group: {removed}");
     }
-    for special in ["Taiwan", "Audits", "Maoxiong", "Cheap Auto", "BiliBili"] {
+    for special in ["Taiwan", "Audits", "Maoxiong", "Backup", "BiliBili"] {
         assert_eq!(names.contains(&special), personal, "{special}");
     }
     let filters = section(output, "filter_remote");
@@ -422,7 +482,26 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(login_position < resource_position("/Direct/"));
     let attribution_position = resource_position("tag=IP Attribution,");
     let attribution = filters[attribution_position];
-    assert!(attribution.contains("#pset=^IP$@IP%20Location"));
+    let attribution_url = url::Url::parse(attribution.split(',').next().unwrap()).unwrap();
+    let parameters: std::collections::HashMap<_, _> =
+        url::form_urlencoded::parse(attribution_url.fragment().unwrap().as_bytes()).collect();
+    assert_eq!(parameters["pset"], "^IP$@IP Location");
+    let regout = fancy_regex::Regex::new(&format!("(?i){}", parameters["regout"])).unwrap();
+    for rule in [
+        "DOMAIN-SUFFIX,akamaized.net,DIRECT",
+        "host-suffix, akamaized.net, direct",
+    ] {
+        assert!(regout.is_match(rule).unwrap(), "{rule}");
+    }
+    for rule in [
+        "DOMAIN-SUFFIX,bilivideo.com,DIRECT",
+        "DOMAIN-SUFFIX,akamaized.net,IP",
+        "DOMAIN,edge.akamaized.net,DIRECT",
+        "DOMAIN-SUFFIX,edge.akamaized.net,DIRECT",
+        "DOMAIN,httpdns.bilivideo.com,REJECT",
+    ] {
+        assert!(!regout.is_match(rule).unwrap(), "{rule}");
+    }
     assert!(attribution.contains("opt-parser=true"));
     assert!(!attribution.contains("force-policy="));
     assert!(attribution.ends_with("enabled=true"));
@@ -450,10 +529,13 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(resource_position("/BlockHttpDNS/") < resource_position("FILTER_REGION,"));
     let ad_rules = filters.iter().find(|line| line.contains("tag=AdRules,"));
     let privacy = filters.iter().find(|line| line.contains("tag=Privacy,"));
+    let bilibili = filters.iter().find(|line| line.contains("tag=BiliBili,"));
     assert_eq!(ad_rules.is_some(), personal);
     assert_eq!(privacy.is_some(), personal);
+    assert_eq!(bilibili.is_some(), personal);
     if personal {
         assert!(ad_rules.unwrap().ends_with("enabled=false"));
+        assert!(bilibili.unwrap().ends_with("enabled=false"));
         let privacy = privacy.unwrap();
         assert!(privacy.contains("force-policy=reject,"));
         assert!(privacy.ends_with("enabled=true"));
@@ -535,7 +617,9 @@ fn assert_native_quanx(output: &str, personal: bool) {
         let destination = fields[if fields[0] == "final" { 1 } else { 2 }];
         assert!(matches!(destination, "direct" | "reject") || names.contains(&destination));
     }
-    assert!(section(output, "general").contains(&"udp_drop_list = 443"));
+    assert!(!section(output, "general")
+        .iter()
+        .any(|line| line.starts_with("udp_drop_list")));
     let dns = section(output, "dns");
     assert!(dns.contains(&"no-system"));
     assert!(!dns.contains(&"no-ipv6"));
@@ -617,6 +701,25 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert_eq!(universal.tpl_args, main.tpl_args);
         assert_eq!(universal.enable_rule_generator, main.enable_rule_generator);
         assert!(main.excluded_proxy_groups.is_subset(excluded));
+        if target == "shadowrocket" {
+            for (profile, expected_parents) in [(&main, 7), (&universal, 5)] {
+                let output = export(profile, &[], &SubconverterTarget::Shadowrocket, true).await;
+                let yaml: Value = serde_yaml::from_str(&output).unwrap();
+                let mut proxy_parents = 0;
+                for group in yaml["proxy-groups"].as_sequence().unwrap() {
+                    assert_ne!(group["name"], "🔘 手动选择");
+                    let members = group["proxies"].as_sequence().unwrap();
+                    assert!(!members.iter().any(|member| member == "🔘 手动选择"));
+                    let proxy_members = members
+                        .iter()
+                        .filter(|member| member.as_str() == Some("PROXY"))
+                        .count();
+                    assert!(proxy_members <= 1, "{group:?}");
+                    proxy_parents += proxy_members;
+                }
+                assert_eq!(proxy_parents, expected_parents);
+            }
+        }
         for name in excluded.difference(&main.excluded_proxy_groups) {
             assert!(main
                 .custom_proxy_groups
@@ -934,6 +1037,9 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         let entry = entry.as_str().unwrap();
                         assert!(
                             matches!(entry, "DIRECT" | "REJECT")
+                                || (target == SubconverterTarget::Shadowrocket
+                                    && name == "main"
+                                    && entry == "PROXY")
                                 || entry == node().remark
                                 || group_names.iter().any(|name| name == entry),
                             "undefined group member {entry}"

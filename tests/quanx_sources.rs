@@ -12,7 +12,38 @@ const TLS_NODES: &str = concat!(
     "http = http.example:443, over-tls=true, tls-host=web.example, tag=HTTPS\n",
     "socks5 = socks.example:443, over-tls=true, tls-host=tls.example, tls-verification=true, tag=SOCKS",
 );
-const EMPTY_PROFILE: &str = "[general]\n[dns]\n[server_remote]\nhttps://remote.example/nodes, tag=Remote\n[server_local]\n[mitm]\n";
+const EMPTY_PROFILE: &str = r#"[general]
+dns_exclusion_list = *.cmpassport.com, *.jegotrip.com.cn, *.icitymobile.mobi, id6.me
+
+[dns]
+no-ipv6
+server = 223.5.5.5
+server = 114.114.114.114
+server = 119.29.29.29
+server = 8.8.8.8
+
+[policy]
+
+[filter_local]
+final, proxy
+
+[server_remote]
+;https://raw.githubusercontent.com/crossutility/Quantumult-X/master/server.snippet, tag=Sample-01
+
+[filter_remote]
+FILTER_REGION, tag=CN, force-policy=direct, inserted-resource=true, enabled=true
+FILTER_LAN, tag=LAN, force-policy=direct, inserted-resource=true, enabled=true
+
+[rewrite_remote]
+;https://raw.githubusercontent.com/crossutility/Quantumult-X/master/sample-import-rewrite.snippet, tag=Sample, enabled=true
+
+[rewrite_local]
+;^http://example\.com/resource1/1/ url reject
+
+[mitm]
+;hostname = *.example.com
+
+[server_local]"#;
 const QUANX_UA: &str = "Quantumult X";
 
 async fn variant(request: HttpRequest) -> HttpResponse {
@@ -72,7 +103,8 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
             )
             .route(
                 "/failed",
-                web::get().to(|| async { HttpResponse::ServiceUnavailable().finish() }),
+                web::get()
+                    .to(|| async { HttpResponse::ServiceUnavailable().body(EMPTY_PROFILE) }),
             )
     })
     .workers(1)
@@ -95,20 +127,26 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         passphrase: "alias-ca".into(),
         p12: "fixture".into(),
     };
-    let full = sub_process_with_quanx_mitm(
-        Some("https://sub.example/phone".into()),
-        query.clone(),
-        Some(&mitm),
-    )
-    .await
-    .unwrap();
-    assert_eq!(full.status_code, 200, "{}", full.content);
-    assert!(full
-        .content
-        .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
-    assert!(full.content.contains("passphrase=alias-ca"));
-    assert!(!full.content.contains("SOURCE_ONLY"));
-    assert!(!full.content.contains("remote.example"));
+    for profile in ["main", "universal"] {
+        let full = sub_process_with_quanx_mitm(
+            Some("https://sub.example/phone".into()),
+            SubconverterQuery {
+                config: Some(format!("embedded://base/config/{profile}.ini")),
+                ..query.clone()
+            },
+            Some(&mitm),
+        )
+        .await
+        .unwrap();
+        assert_eq!(full.status_code, 200, "{profile}: {}", full.content);
+        assert!(full
+            .content
+            .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
+        assert!(full.content.contains("passphrase=alias-ca"));
+        assert!(!full.content.contains("SOURCE_ONLY"));
+        assert!(!full.content.contains("remote.example"));
+        assert!(!full.content.contains("tag=Sample-01"));
+    }
 
     let list = sub_process(
         None,
@@ -199,12 +237,13 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
     assert_eq!(invalid.status_code, 500);
     assert!(invalid.content.contains("Invalid subscription"));
 
-    let all_empty = sub_process(
-        None,
+    let all_empty = sub_process_with_quanx_mitm(
+        Some("https://sub.example/phone".into()),
         SubconverterQuery {
-            url: Some(format!("{origin}/variant|{origin}/empty-profile")),
+            url: Some(format!("{origin}/empty-profile")),
             ..query
         },
+        Some(&mitm),
     )
     .await
     .unwrap();

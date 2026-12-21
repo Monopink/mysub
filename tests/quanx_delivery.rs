@@ -105,12 +105,12 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         "static=Taiwan,",
         "host-suffix, tw, Taiwan",
         "proxy_provider_block.list",
-        "tag=IP Attribution",
         "tag=BoxJS, path=^/",
     ] {
         assert!(full.content.contains(personal), "{personal}");
         assert!(!universal.content.contains(personal), "{personal}");
     }
+    assert!(universal.content.contains("tag=IP Attribution"));
 
     assert!(universal.content.contains("[http_backend]"));
 
