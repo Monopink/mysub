@@ -537,7 +537,7 @@ pub async fn proxy_to_surge(
         } else {
             ini.set_current("{NONAME}", &format!("{} = {}", remark, _proxy))
                 .unwrap_or(());
-            nodelist.push(node.clone());
+            nodelist.push(node.clone().set_remark(remark.clone()));
         }
 
         remarks_list.push(remark);
@@ -547,7 +547,14 @@ pub async fn proxy_to_surge(
         return Ok(output_nodelist);
     }
 
-    write_proxy_groups(&mut ini, &nodelist, extra_proxy_group, ext, dialect);
+    write_proxy_groups(
+        &mut ini,
+        &nodelist,
+        extra_proxy_group,
+        ruleset_content_array,
+        ext,
+        dialect,
+    )?;
 
     // Generate rules if enabled
     if ext.enable_rule_generator {

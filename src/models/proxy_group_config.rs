@@ -47,6 +47,8 @@ impl BalanceStrategy {
 pub struct ProxyGroupConfig {
     /// Name of the proxy group
     pub name: String,
+    pub icon: Option<String>,
+    pub omit_if_empty: bool,
     /// Type of the proxy group
     pub group_type: ProxyGroupType,
     /// List of proxy names in this group
@@ -77,6 +79,8 @@ impl Default for ProxyGroupConfig {
     fn default() -> Self {
         Self {
             name: String::new(),
+            icon: None,
+            omit_if_empty: false,
             group_type: ProxyGroupType::Select,
             proxies: Vec::new(),
             using_provider: Vec::new(),
@@ -127,6 +131,7 @@ impl Serialize for ProxyGroupConfig {
     {
         // Figure out how many fields we'll have based on the proxy group type
         let mut field_count = 2; // name and type always present
+        field_count += usize::from(self.icon.is_some());
 
         // Count conditional fields based on group type
         match self.group_type {
@@ -186,6 +191,9 @@ impl Serialize for ProxyGroupConfig {
             self.type_str()
         };
         state.serialize_field("type", &type_str)?;
+        if let Some(icon) = &self.icon {
+            state.serialize_field("icon", icon)?;
+        }
 
         // Add fields based on type
         match self.group_type {

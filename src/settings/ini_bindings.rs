@@ -96,6 +96,12 @@ impl FromIni<ProxyGroupConfigs> for ProxyGroupConfigs {
                     for provider in provider_list {
                         conf.using_provider.push(provider.to_string());
                     }
+                } else if v_array[i] == "!!OPTIONAL" {
+                    conf.omit_if_empty = true;
+                } else if let Some(icon) = v_array[i].strip_prefix("!!ICON=") {
+                    if !icon.is_empty() && !icon.contains([',', '\r', '\n']) {
+                        conf.icon = Some(icon.to_owned());
+                    }
                 } else {
                     conf.proxies.push(v_array[i].to_string());
                 }

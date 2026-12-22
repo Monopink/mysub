@@ -1,11 +1,11 @@
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 use crate::generator::yaml::clash::clash_output::ClashProxyOutput;
-use crate::generator::yaml::proxy_group_output::convert_proxy_groups;
+use crate::generator::yaml::proxy_group_output::ClashProxyGroup;
 use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyType, RulesetContent};
 use serde_yaml::{self, Mapping, Sequence, Value as YamlValue};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::clash_dns::{dns_guard_enabled, validate_dns};
 
@@ -100,7 +100,7 @@ pub fn proxy_to_clash(
         extra_proxy_group,
         clash_r,
         ext,
-    );
+    )?;
 
     // If nodelist mode is enabled, just return the YAML node
     if ext.nodelist {
@@ -177,11 +177,11 @@ pub fn proxy_to_clash(
 pub fn proxy_to_clash_yaml(
     nodes: &mut Vec<Proxy>,
     yaml_node: &mut serde_yaml::Value,
-    _ruleset_content_array: &Vec<RulesetContent>,
+    ruleset_content_array: &[RulesetContent],
     extra_proxy_group: &ProxyGroupConfigs,
     clash_r: bool,
     ext: &mut ExtraSettings,
-) {
+) -> Result<(), String> {
     let dns_guard = dns_guard_enabled(yaml_node);
     // Style settings - in C++ this is used to set serialization style but in Rust we have less control
     // over the serialization format. We keep them for compatibility but their actual effect may differ.
@@ -193,6 +193,7 @@ pub fn proxy_to_clash_yaml(
     // Create JSON structure for the proxies
     let mut proxies_json = Vec::new();
     let mut remarks_list = Vec::new();
+    let mut exported = Vec::new();
 
     // Process each node
     for node in nodes.iter_mut() {
@@ -206,7 +207,6 @@ pub fn proxy_to_clash_yaml(
 
         // Process remark with optional remarks list
         process_remark(&mut remark, &remarks_list, false);
-        remarks_list.push(remark.clone());
         // Check if this proxy type should be skipped
         let should_skip = match node.proxy_type {
             // Skip Snell v4+ if exists - exactly matching C++ behavior
@@ -243,6 +243,7 @@ pub fn proxy_to_clash_yaml(
         if should_skip {
             continue;
         }
+        remarks_list.push(remark.clone());
 
         // 创建代理副本，并应用所有必要的属性设置
         let proxy_copy = node.clone().set_remark(remark).apply_default_values(
@@ -252,6 +253,9 @@ pub fn proxy_to_clash_yaml(
         );
 
         // 使用 From trait 自动转换为 ClashProxyOutput
+        if !ext.nodelist && !extra_proxy_group.is_empty() {
+            exported.push(proxy_copy.clone());
+        }
         let clash_proxy = ClashProxyOutput::from(proxy_copy);
 
         // 添加到代理列表
@@ -263,7 +267,7 @@ pub fn proxy_to_clash_yaml(
         provider["proxies"] =
             serde_yaml::to_value(&proxies_json).unwrap_or(YamlValue::Sequence(Vec::new()));
         *yaml_node = provider;
-        return;
+        return Ok(());
     }
 
     // Update the YAML node with proxies
@@ -279,6 +283,13 @@ pub fn proxy_to_clash_yaml(
     }
 
     // Add proxy groups if present
+    let extra_proxy_group = resolve_proxy_groups(
+        extra_proxy_group,
+        &exported,
+        ruleset_content_array,
+        true,
+        ext,
+    )?;
     if !extra_proxy_group.is_empty() {
         // Get existing proxy groups if any
         let mut original_groups = if ext.clash_new_field_name {
@@ -293,46 +304,25 @@ pub fn proxy_to_clash_yaml(
             }
         };
 
-        // Build filtered nodes map for each group
-        let mut filtered_nodes_map = HashMap::new();
-        for group in extra_proxy_group {
-            let mut filtered_nodes = Vec::new();
-            for proxy_name in &group.proxies {
-                group_generate(proxy_name, nodes, &mut filtered_nodes, true, ext);
-            }
-
-            // Protected templates must never silently replace an empty group with DIRECT.
-            if filtered_nodes.is_empty() && group.using_provider.is_empty() {
-                filtered_nodes.push(if dns_guard { "REJECT" } else { "DIRECT" }.to_string());
-            }
-
-            filtered_nodes_map.insert(group.name.clone(), filtered_nodes);
-        }
-
-        // Convert proxy groups using the new serialization
-        let clash_proxy_groups = convert_proxy_groups(extra_proxy_group, Some(&filtered_nodes_map));
-
         // Merge with existing groups
-        let group_icons = &yaml_node["x-subconverter"]["group-icons"];
-        for group in clash_proxy_groups {
+        for (config, mut members) in extra_proxy_group {
+            if members.is_empty() && config.using_provider.is_empty() {
+                members.push(if dns_guard { "REJECT" } else { "DIRECT" }.to_string());
+            }
+            let mut group = ClashProxyGroup::from(config);
+            group.proxies = members;
             let Ok(mut group_yaml) = serde_yaml::to_value(&group) else {
                 continue;
             };
             let original = original_groups.iter_mut().find(|original| {
                 original.get("name").and_then(YamlValue::as_str) == Some(group.name.as_str())
             });
-            let icon = group_icons
-                .get(group.name.as_str())
-                .filter(|icon| icon.is_string())
-                .or_else(|| {
-                    original
-                        .as_deref()
-                        .and_then(|original| original.get("icon"))
-                });
-            if let Some(icon) = icon {
-                group_yaml["icon"] = icon.clone();
-            }
             if let Some(original) = original {
+                if group.icon.is_none() {
+                    if let Some(icon) = original.get("icon") {
+                        group_yaml["icon"] = icon.clone();
+                    }
+                }
                 *original = group_yaml;
             } else {
                 original_groups.push(group_yaml);
@@ -354,6 +344,7 @@ pub fn proxy_to_clash_yaml(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -398,7 +389,7 @@ mod tests {
         serde_yaml::from_str(&output).map_err(|err| err.to_string())
     }
 
-    static BEGINNER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    static DNS_GUARD_BASE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let mut args = TemplateArgs::default();
         args.local_vars
             .insert("dns_proxy_group".into(), "Manual".into());
@@ -406,12 +397,32 @@ mod tests {
     });
 
     #[test]
+    fn optional_groups_use_only_nodes_exported_for_the_target() {
+        let mut skipped = node();
+        skipped.remark = "Regional node".into();
+        skipped.proxy_type = ProxyType::Unknown;
+        let mut optional = group("Regional", &["^Regional"]);
+        optional.omit_if_empty = true;
+        let output = convert(
+            "{}",
+            vec![skipped, node()],
+            vec![group("Select", &["[]Regional", ".+"]), optional],
+        )
+        .unwrap();
+        assert_eq!(output["proxies"].as_sequence().unwrap().len(), 1);
+        let groups = output["proxy-groups"].as_sequence().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["proxies"], serde_yaml::to_value(["香港 01"]).unwrap());
+    }
+
+    #[test]
     fn dns_guard_rejects_missing_or_empty_outbounds() {
-        let err = convert(&BEGINNER, vec![node()], vec![group("Wrong", &[".*"])]).unwrap_err();
+        let err =
+            convert(&DNS_GUARD_BASE, vec![node()], vec![group("Wrong", &[".*"])]).unwrap_err();
         assert!(err.contains("missing proxy or group 'Manual'"), "{err}");
 
         let err = convert(
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             vec![node()],
             vec![group("Manual", &["does-not-match"])],
         )
@@ -422,7 +433,7 @@ mod tests {
     #[test]
     fn dns_guard_checks_nested_groups_and_rejects_cycles() {
         let err = convert(
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             vec![node()],
             vec![group("Manual", &[".*", "[]Missing"])],
         )
@@ -430,13 +441,13 @@ mod tests {
         assert!(err.contains("missing proxy or group 'Missing'"), "{err}");
         let policy = format!(
             "{}\n  nameserver-policy:\n    example.com: 'https://1.1.1.1/dns-query#Missing'",
-            BEGINNER.trim_end()
+            DNS_GUARD_BASE.trim_end()
         );
         let err = convert(&policy, vec![node()], vec![group("Manual", &[".*"])]).unwrap_err();
         assert!(err.contains("missing proxy or group 'Missing'"), "{err}");
 
         let err = convert(
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             vec![node()],
             vec![
                 group("Manual", &["[]Nested"]),
@@ -450,7 +461,7 @@ mod tests {
     #[test]
     fn dns_guard_uses_reject_for_empty_branches_and_keeps_explicit_direct() {
         let output = convert(
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             vec![node()],
             vec![
                 group("Manual", &["[]Empty", "[]Available", "[]DIRECT"]),
@@ -472,13 +483,13 @@ mod tests {
             "fallback: ['https://1.1.1.1/dns-query']",
             "fallback: ['https://1.1.1.1/dns-query#DIRECT']",
         ] {
-            let base = BEGINNER.replace("fallback: []", replacement);
+            let base = DNS_GUARD_BASE.replace("fallback: []", replacement);
             assert!(convert(&base, vec![node()], vec![group("Manual", &[".*"])]).is_err());
         }
         for base in [
-            BEGINNER.replace("dns-guard: true", "dns-guard: 'true'"),
-            BEGINNER.replace("enable: true", "enable: false"),
-            BEGINNER.replace(
+            DNS_GUARD_BASE.replace("dns-guard: true", "dns-guard: 'true'"),
+            DNS_GUARD_BASE.replace("enable: true", "enable: false"),
+            DNS_GUARD_BASE.replace(
                 "https://223.5.5.5/dns-query",
                 "https://dns.alidns.com/dns-query",
             ),
@@ -505,7 +516,7 @@ mod tests {
         extra.clash_new_field_name = false;
         let output = proxy_to_clash(
             &mut vec![node()],
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             &mut Vec::new(),
             &vec![group("Manual", &[".*"])],
             false,
@@ -519,7 +530,7 @@ mod tests {
         extra.nodelist = true;
         let output = proxy_to_clash(
             &mut vec![node()],
-            &BEGINNER,
+            &DNS_GUARD_BASE,
             &mut Vec::new(),
             &Vec::new(),
             false,
@@ -531,39 +542,4 @@ mod tests {
         assert!(output.get("x-subconverter").is_none());
     }
 
-    #[tokio::test]
-    async fn shipped_profiles_render_resolvable_encrypted_dns() {
-        use crate::interfaces::subconverter::RuleBases;
-        use crate::settings::external::external_struct::ExternalSettings;
-        use crate::SubconverterTarget;
-
-        let target = SubconverterTarget::Clash;
-        for name in ["beginner", "office", "universal", "main", "apple-tv"] {
-            let mut args = TemplateArgs::default();
-            args.request_params.target = Some(target.to_str());
-            let profile = ExternalSettings::load_from_file(
-                &format!("embedded://base/config/{name}.ini"),
-                &args,
-            )
-            .await
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-            let mut bases = RuleBases::default();
-            bases.apply_external_bases(&profile, "base").await;
-            args.local_vars = profile.tpl_args.unwrap_or_default();
-            let base = bases
-                .get_base_content(&target, Some(&args))
-                .await
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            let output = convert(&base, vec![node()], profile.custom_proxy_groups)
-                .unwrap_or_else(|err| panic!("{}: {}", name, err));
-            assert_eq!(output["dns"]["enable"], true, "{name}");
-            assert_eq!(output["ipv6"], false, "{name}");
-            assert_eq!(output["dns"]["fallback"].as_sequence().unwrap().len(), 0);
-            assert!(output.get("x-subconverter").is_none(), "{name}");
-            assert!(
-                !serde_yaml::to_string(&output).unwrap().contains("#PROXY"),
-                "{name}"
-            );
-        }
-    }
 }

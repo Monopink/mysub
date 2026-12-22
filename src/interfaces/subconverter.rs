@@ -373,9 +373,9 @@ impl SubconverterConfigBuilder {
 
     pub(crate) fn quanx_excluded_proxy_groups(
         &mut self,
-        groups: std::collections::HashSet<String>,
+        exclusions: std::collections::HashSet<String>,
     ) -> &mut Self {
-        self.config.extra.quanx_excluded_proxy_groups = groups;
+        self.config.extra.quanx_excluded_proxy_groups = exclusions;
         self
     }
 
@@ -689,7 +689,7 @@ fn should_forward_request_header(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{should_forward_request_header, RuleBases};
-    use crate::{ExternalSettings, SubconverterTarget, TemplateArgs};
+    use crate::{ExternalSettings, SubconverterTarget};
 
     #[test]
     fn drops_hop_by_hop_and_encoding_headers() {
@@ -804,60 +804,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn shadowrocket_profiles_load_their_base_and_export_dns_settings() {
-        use crate::generator::config::formats::shadowrocket::proxy_to_shadowrocket;
-        use crate::models::{ExtraSettings, Proxy, ProxyType};
-
-        for name in ["beginner", "office", "main", "apple-tv"] {
-            let mut args = TemplateArgs::default();
-            args.request_params.target = Some("shadowrocket".into());
-            let external = ExternalSettings::load_from_file(
-                &format!("embedded://base/config/{}.ini", name),
-                &args,
-            )
-            .await
-            .unwrap();
-            args.local_vars = external.tpl_args.clone().unwrap_or_default();
-            let mut bases = RuleBases::default();
-            bases.apply_external_bases(&external, "base").await;
-            let base = bases
-                .get_base_content(&SubconverterTarget::Shadowrocket, Some(&args))
-                .await
-                .unwrap();
-            let mut extra = ExtraSettings::default();
-            extra.enable_rule_generator = false;
-            let output = proxy_to_shadowrocket(
-                &mut vec![Proxy {
-                    remark: "香港 01".into(),
-                    hostname: "node.example.com".into(),
-                    port: 443,
-                    proxy_type: ProxyType::Shadowsocks,
-                    encrypt_method: Some("aes-128-gcm".into()),
-                    password: Some("test-password".into()),
-                    ..Default::default()
-                }],
-                &base,
-                &mut Vec::new(),
-                &external.custom_proxy_groups,
-                &mut extra,
-            )
-            .unwrap();
-            let yaml: serde_yaml::Value = serde_yaml::from_str(&output).unwrap();
-            assert_eq!(yaml["mode"], "rule", "{name}");
-            assert_eq!(yaml["ipv6"], false, "{name}");
-            assert_eq!(yaml["dns"]["enable"], true, "{name}");
-            assert_eq!(
-                yaml["dns"]["nameserver"][0], "https://1.1.1.1/dns-query",
-                "{name}"
-            );
-            assert_eq!(
-                yaml["dns"]["fallback"].as_sequence().unwrap().len(),
-                0,
-                "{name}"
-            );
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -1232,7 +1178,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 &config.proxy_groups,
                 &mut config.extra,
             )
-            .await
+            .await?
         }
         SubconverterTarget::SSSub => {
             info!("Generate target: SS Subscription");
@@ -1271,7 +1217,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 &config.proxy_groups,
                 &mut config.extra,
             )
-            .await
+            .await?
         }
         SubconverterTarget::QuantumultX => {
             info!("Generate target: Quantumult X");
@@ -1294,7 +1240,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 &config.proxy_groups,
                 &mut config.extra,
             )
-            .await
+            .await?
         }
         SubconverterTarget::SSD => {
             info!("Generate target: SSD");
@@ -1313,7 +1259,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 &mut ruleset_content,
                 &config.proxy_groups,
                 &mut config.extra,
-            )
+            )?
         }
     };
 

@@ -1,4 +1,4 @@
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
@@ -31,7 +31,7 @@ pub async fn proxy_to_mellow(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) -> String {
+) -> Result<String, String> {
     let mut ini = IniReader::new();
     ini.store_any_line = true;
 
@@ -41,7 +41,7 @@ pub async fn proxy_to_mellow(
             "Mellow base loader failed with error: {}",
             ini.get_last_error()
         );
-        return String::new();
+        return Ok(String::new());
     }
 
     // Process nodes and rules
@@ -52,10 +52,10 @@ pub async fn proxy_to_mellow(
         extra_proxy_group,
         ext,
     )
-    .await;
+    .await?;
 
     // Return the INI as a string
-    ini.to_string()
+    Ok(ini.to_string())
 }
 
 /// Internal function for converting proxies to Mellow format
@@ -74,7 +74,7 @@ async fn proxy_to_mellow_internal(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) {
+) -> Result<(), String> {
     let mut nodelist = Vec::new();
     let mut remarks_list = Vec::new();
 
@@ -230,21 +230,15 @@ async fn proxy_to_mellow_internal(
     // Process endpoint groups
     ini.set_current_section("EndpointGroup");
 
-    for group in extra_proxy_group {
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(extra_proxy_group, &nodelist, ruleset_content_array, false, ext)?
+    {
         // Only process certain group types
         match group.group_type {
             ProxyGroupType::Select
             | ProxyGroupType::URLTest
             | ProxyGroupType::Fallback
             | ProxyGroupType::LoadBalance => {
-                // Generate node list
-                let mut filtered_nodelist = Vec::new();
-
-                // Process each proxy in the group
-                for proxy_name in &group.proxies {
-                    group_generate(proxy_name, &nodelist, &mut filtered_nodelist, false, ext);
-                }
-
                 // Use default if filtered list is empty
                 if filtered_nodelist.is_empty() {
                     if remarks_list.is_empty() {
@@ -279,4 +273,5 @@ async fn proxy_to_mellow_internal(
         )
         .await;
     }
+    Ok(())
 }

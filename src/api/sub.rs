@@ -8,7 +8,7 @@ use crate::interfaces::subconverter::{
     subconverter_with_quanx_mitm, ConversionError, SubconverterConfigBuilder, UploadStatus,
 };
 use crate::models::ruleset::RulesetConfigs;
-use crate::models::{ProxyGroupConfigs, QuanxNodeDelivery, RegexMatchConfigs, SubconverterTarget};
+use crate::models::{ProxyGroupConfigs, RegexMatchConfigs, SubconverterTarget};
 use crate::settings::external::ExternalSettings;
 use crate::settings::settings::init_settings;
 use crate::settings::{refresh_configuration, FromIni, FromIniWithDelimiter};
@@ -237,23 +237,6 @@ pub struct SubconverterQuery {
 }
 
 impl SubconverterQuery {
-    pub fn bundled_rule_revision(&self, target: &SubconverterTarget) -> Option<&'static str> {
-        if target.is_simple() || self.list.unwrap_or_default() {
-            return None;
-        }
-        match (target, self.config.as_deref()) {
-            (_, Some("embedded://base/config/office.ini"))
-            | (
-                SubconverterTarget::QuantumultX,
-                Some(
-                    "embedded://base/config/main.ini"
-                    | "embedded://base/config/universal.ini"
-                    | "embedded://base/config/apple-tv.ini",
-                ),
-            ) => None,
-            _ => Some(crate::resources::rule_catalog::revision()),
-        }
-    }
     pub fn resolve_target(
         &self,
     ) -> Result<crate::utils::useragent::TargetResolution, crate::utils::useragent::TargetError>
@@ -383,7 +366,6 @@ pub async fn sub_process_with_quanx_mitm(
     let mut builder = SubconverterConfigBuilder::new();
 
     let target = selection.target.clone();
-    let bundled_rule_revision = query.bundled_rule_revision(&target);
     builder.target(target.clone());
 
     builder.update_interval(match query.interval {
@@ -561,24 +543,13 @@ pub async fn sub_process_with_quanx_mitm(
                             .await;
                         if target == SubconverterTarget::QuantumultX {
                             builder.quanx_node_delivery(extconf.quanx_node_delivery);
+                            builder.quanx_excluded_proxy_groups(extconf.excluded_proxy_groups);
                         }
                         if !extconf.custom_rulesets.is_empty() {
                             ruleset_configs = extconf.custom_rulesets;
                         }
-                        let native_quanx_policy = target == SubconverterTarget::QuantumultX
-                            && extconf.enable_rule_generator == Some(false)
-                            && !extconf.quanx_rule_base.is_empty();
                         if !extconf.custom_proxy_groups.is_empty() {
                             custom_group_configs = extconf.custom_proxy_groups;
-                        } else if native_quanx_policy
-                            && extconf.quanx_node_delivery == QuanxNodeDelivery::Remote
-                            && rule_bases.quanx_rule_base == extconf.quanx_rule_base
-                        {
-                            custom_group_configs.clear();
-                        }
-                        if native_quanx_policy && !extconf.excluded_proxy_groups.is_empty() {
-                            custom_group_configs.clear();
-                            builder.quanx_excluded_proxy_groups(extconf.excluded_proxy_groups);
                         }
                         if let Some(enable_rule_gen) = extconf.enable_rule_generator {
                             builder.enable_rule_generator(enable_rule_gen);
@@ -749,9 +720,6 @@ pub async fn sub_process_with_quanx_mitm(
 
             debug!("Subconverter completed successfully");
             let mut headers = result.headers;
-            if let Some(revision) = bundled_rule_revision {
-                headers.insert("x-sub-rule-revision".into(), revision.into());
-            }
             headers.insert("x-sub-target".into(), selection.target.to_str());
             headers.insert("vary".into(), "User-Agent".into());
             headers.insert("cache-control".into(), "private, no-store".into());

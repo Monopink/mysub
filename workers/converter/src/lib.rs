@@ -1,3 +1,4 @@
+use md5::{Digest, Md5};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use mysub::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
@@ -7,6 +8,7 @@ use mysub::SubconverterTarget;
 use worker::*;
 
 static PREF_READY: OnceLock<bool> = OnceLock::new();
+static CONVERSION_REVISION: OnceLock<String> = OnceLock::new();
 static DEFAULT_PREF_CONTENT: &str = include_str!("../../../base/config/my-sub-pref.ini");
 static SOURCE_UA_HEADER: &str = "x-source-user-agent";
 static SUBSCRIPTION_URL_HEADER: &str = "x-subscription-url";
@@ -27,23 +29,29 @@ fn build_upstream_request_headers(req: &Request) -> HashMap<String, String> {
     headers
 }
 
+fn pref_content(env: &Env) -> String {
+    env.var("SUBCONVERTER_PREF_CONTENT")
+        .ok()
+        .map(|value| value.to_string())
+        .filter(|content| !content.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_PREF_CONTENT.to_string())
+}
+
+fn conversion_revision(env: &Env) -> &str {
+    CONVERSION_REVISION.get_or_init(|| {
+        let mut digest = Md5::new();
+        digest.update(env!("MYSUB_BUILD_REVISION"));
+        digest.update(pref_content(env));
+        format!("{:x}", digest.finalize())
+    })
+}
+
 async fn ensure_pref_loaded(env: &Env) -> Result<(), String> {
     if PREF_READY.get().copied().unwrap_or(false) {
         return Ok(());
     }
 
-    // Prefer optional runtime override; otherwise use repo-embedded default.
-    let pref_content = match env.var("SUBCONVERTER_PREF_CONTENT") {
-        Ok(value) => {
-            let from_env = value.to_string();
-            if from_env.trim().is_empty() {
-                DEFAULT_PREF_CONTENT.to_string()
-            } else {
-                from_env
-            }
-        }
-        Err(_) => DEFAULT_PREF_CONTENT.to_string(),
-    };
+    let pref_content = pref_content(env);
     if pref_content.trim().is_empty() {
         return Err("embedded pref content is empty".to_string());
     }
@@ -98,8 +106,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         return match query.resolve_target() {
             Ok(selection) => {
                 let mut payload = serde_json::json!(selection);
-                payload["bundledRuleRevision"] =
-                    serde_json::json!(query.bundled_rule_revision(&selection.target));
+                payload["conversionRevision"] = serde_json::json!(conversion_revision(&env));
                 Response::from_json(&payload)
             }
             Err(error) => Ok(Response::from_json(&error)?.with_status(400)),
@@ -159,6 +166,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     for (key, value) in result.headers {
         let _ = response.headers_mut().set(&key, &value);
     }
+    response.headers_mut().set("x-sub-conversion-revision", conversion_revision(&env))?;
     if managed {
         response
             .headers_mut()

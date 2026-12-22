@@ -1,4 +1,4 @@
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
@@ -8,7 +8,6 @@ use crate::models::{
 use crate::utils::ini_reader::IniReader;
 use crate::utils::string::join;
 use log::error;
-use std::collections::HashMap;
 
 /// Convert proxies to Loon format
 ///
@@ -30,7 +29,7 @@ pub async fn proxy_to_loon(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) -> String {
+) -> Result<String, String> {
     let mut ini = IniReader::new();
     let mut output_nodelist = String::new();
     let mut nodelist = Vec::new();
@@ -46,7 +45,7 @@ pub async fn proxy_to_loon(
             "Loon base loader failed with error: {}",
             ini.get_last_error()
         );
-        return String::new();
+        return Ok(String::new());
     }
 
     // Prepare Proxy section
@@ -295,22 +294,22 @@ pub async fn proxy_to_loon(
         } else {
             ini.set_current("{NONAME}", &format!("{} = {}", remark, proxy))
                 .unwrap_or(());
-            nodelist.push(node.clone());
+            nodelist.push(node.clone().set_remark(remark.clone()));
             remarks_list.push(remark);
         }
     }
 
     if ext.nodelist {
-        return output_nodelist;
+        return Ok(output_nodelist);
     }
 
     // Process proxy groups
-    let original_groups: HashMap<String, Vec<String>> = HashMap::new();
     ini.set_current_section("Proxy Group");
     ini.erase_section();
 
-    for group in extra_proxy_group {
-        let mut filtered_nodelist = Vec::new();
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(extra_proxy_group, &nodelist, ruleset_content_array, true, ext)?
+    {
         let mut group_str;
 
         match group.group_type {
@@ -333,27 +332,8 @@ pub async fn proxy_to_loon(
             _ => continue,
         }
 
-        // Generate filtered proxy list
-        for proxy_name in &group.proxies {
-            group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-        }
-
         if filtered_nodelist.is_empty() {
             filtered_nodelist.push("DIRECT".to_string());
-        }
-
-        // Update original_groups handling to extract image URLs
-        // In C++ original_groups is loaded from the INI and checked for image-url values
-        // For each group, get the items from original_groups and check for img-url:
-        let mut img_url = String::new();
-        if let Some(values) = original_groups.get(&group.name) {
-            if !values.is_empty() {
-                // Check if the last element contains "img-url"
-                let last_item = &values[values.len() - 1];
-                if last_item.contains("img-url") {
-                    img_url = last_item.clone();
-                }
-            }
         }
 
         // Build group string
@@ -388,8 +368,8 @@ pub async fn proxy_to_loon(
         }
 
         // Add image URL if found
-        if !img_url.is_empty() {
-            group_str.push_str(&format!(",{}", img_url));
+        if let Some(icon) = &group.icon {
+            group_str.push_str(&format!(",img-url={icon}"));
         }
 
         ini.set_current("{NONAME}", &format!("{} = {}", group.name, group_str))
@@ -407,7 +387,7 @@ pub async fn proxy_to_loon(
         .await;
     }
 
-    ini.to_string()
+    Ok(ini.to_string())
 }
 
 /// Generate a WireGuard peer configuration string

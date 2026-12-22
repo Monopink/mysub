@@ -1,4 +1,4 @@
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
@@ -32,7 +32,7 @@ pub async fn proxy_to_quan(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) -> String {
+) -> Result<String, String> {
     let mut ini = IniReader::new();
     ini.store_any_line = true;
 
@@ -42,7 +42,7 @@ pub async fn proxy_to_quan(
             "Quantumult base loader failed with error: {}",
             ini.get_last_error()
         );
-        return String::new();
+        return Ok(String::new());
     }
 
     // Process nodes and rules
@@ -53,7 +53,7 @@ pub async fn proxy_to_quan(
         extra_proxy_group,
         ext,
     )
-    .await;
+    .await?;
 
     // Return result based on mode (nodelist or full config)
     if ext.nodelist {
@@ -64,13 +64,13 @@ pub async fn proxy_to_quan(
 
         if !all_nodes.is_empty() {
             let all_links = join(&all_nodes, "\n");
-            return base64_encode(&all_links);
+            return Ok(base64_encode(&all_links));
         }
 
-        return String::new();
+        return Ok(String::new());
     }
 
-    ini.to_string()
+    Ok(ini.to_string())
 }
 
 /// Internal function for converting proxies to Quantumult format
@@ -89,7 +89,7 @@ async fn proxy_to_quan_internal(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) {
+) -> Result<(), String> {
     let mut nodelist = Vec::new();
     let mut remarks_list = Vec::new();
 
@@ -321,25 +321,22 @@ async fn proxy_to_quan_internal(
 
     // Stop here if nodelist mode is enabled
     if ext.nodelist {
-        return;
+        return Ok(());
     }
 
     // Process proxy groups
     ini.set_current_section("POLICY");
     ini.erase_section();
 
-    for group in extra_proxy_group {
-        let mut filtered_nodelist = Vec::new();
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(extra_proxy_group, &nodelist, ruleset_content_array, true, ext)?
+    {
         let mut single_group;
 
         // Determine group type and format accordingly
         match group.group_type {
             ProxyGroupType::Select | ProxyGroupType::Fallback => {
                 // Process as static type
-                for proxy_name in &group.proxies {
-                    group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-                }
-
                 if filtered_nodelist.is_empty() {
                     filtered_nodelist.push("direct".to_string());
                 }
@@ -351,10 +348,6 @@ async fn proxy_to_quan_internal(
             }
             ProxyGroupType::URLTest => {
                 // Process as auto type
-                for proxy_name in &group.proxies {
-                    group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-                }
-
                 if filtered_nodelist.is_empty() {
                     filtered_nodelist.push("direct".to_string());
                 }
@@ -372,10 +365,6 @@ async fn proxy_to_quan_internal(
             }
             ProxyGroupType::LoadBalance => {
                 // Process as balance type
-                for proxy_name in &group.proxies {
-                    group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-                }
-
                 if filtered_nodelist.is_empty() {
                     filtered_nodelist.push("direct".to_string());
                 }
@@ -456,4 +445,5 @@ async fn proxy_to_quan_internal(
         )
         .await;
     }
+    Ok(())
 }

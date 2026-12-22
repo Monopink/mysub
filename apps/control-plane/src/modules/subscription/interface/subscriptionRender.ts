@@ -67,7 +67,6 @@ const SUB_CACHE_FRESH_SECONDS_DEFAULT = 300;
 const SUB_CACHE_STALE_SECONDS_DEFAULT = 3600;
 const SUB_CACHE_MIN_TTL_SECONDS = 60;
 // Bump when converter output changes without changing persisted inputs.
-const CONVERSION_REVISION = 6;
 const SOURCE_UA_HEADER = "x-source-user-agent";
 const SUBSCRIPTION_URL_HEADER = "x-subscription-url";
 const RULESET_HEADER_TOTAL = "x-sub-ruleset-total";
@@ -75,7 +74,7 @@ const RULESET_HEADER_INLINE = "x-sub-ruleset-inline";
 const RULESET_HEADER_FETCH_OK = "x-sub-ruleset-fetch-ok";
 const RULESET_HEADER_FETCH_FAIL = "x-sub-ruleset-fetch-fail";
 const RULESET_HEADER_FAIL_SAMPLE = "x-sub-ruleset-fail-sample";
-const RULESET_HEADER_REVISION = "x-sub-rule-revision";
+const CONVERSION_REVISION_HEADER = "x-sub-conversion-revision";
 
 type TargetResolution = {
   target: TargetType;
@@ -85,7 +84,7 @@ type TargetResolution = {
   surgeVersion: number | null;
   clashNewName: boolean | null;
   sourceUserAgent: string;
-  bundledRuleRevision: string | null;
+  conversionRevision: string;
 };
 
 function sanitizeHeaderValue(value: string | undefined | null): string | undefined {
@@ -471,8 +470,7 @@ function buildSignature(
     .join("||");
 
   return [
-    `conversionRevision=${CONVERSION_REVISION}`,
-    `bundledRuleRevision=${selection.bundledRuleRevision ?? ""}`,
+    `conversionRevision=${selection.conversionRevision}`,
     `alias=${resolved.alias.alias}`,
     `profile=${resolved.profile.id}`,
     `profileUpdatedAt=${resolved.profile.updatedAt}`,
@@ -496,10 +494,10 @@ function withCacheHeader(headers: Headers, state: CacheHitState): Headers {
   return nextHeaders;
 }
 
-function conversionFailure(upstream: Response, revision: string | null, rulesetDiag?: RulesetDiag): string | undefined {
+function conversionFailure(upstream: Response, revision: string, rulesetDiag?: RulesetDiag): string | undefined {
   if ((rulesetDiag?.fetchFail ?? 0) > 0) return "Required rulesets unavailable";
-  if (upstream.ok && upstream.headers.get(RULESET_HEADER_REVISION) !== revision) {
-    return "Converter rule revision changed during delivery";
+  if (upstream.ok && upstream.headers.get(CONVERSION_REVISION_HEADER) !== revision) {
+    return "Converter revision changed during delivery";
   }
   return undefined;
 }
@@ -530,7 +528,7 @@ async function refreshCacheInBackground(
   cache: SubscriptionCacheWrite,
   sourceUserAgent: string,
   upstreamUrl: URL,
-  ruleRevision: string | null
+  conversionRevision: string
 ): Promise<void> {
   try {
     const proxyHeaders = new Headers(request.headers);
@@ -543,7 +541,7 @@ async function refreshCacheInBackground(
     const status = upstream.status;
     const body = await upstream.text();
     const rulesetDiag = rulesetDiagFromUpstreamResponse(upstream);
-    if (!upstream.ok || !body || conversionFailure(upstream, ruleRevision, rulesetDiag)) {
+    if (!upstream.ok || !body || conversionFailure(upstream, conversionRevision, rulesetDiag)) {
       return;
     }
     const record: SubscriptionCacheRecord = {
@@ -570,7 +568,7 @@ async function fetchAndBuildResponse(
   request: Request,
   sourceUserAgent: string,
   upstreamUrl: URL,
-  ruleRevision: string | null,
+  conversionRevision: string,
   options: { cache: SubscriptionCacheWrite } | { mitm: QuanxMitm }
 ): Promise<{ response: NextResponse; status: number; resultBytes: number; rulesetDiag?: RulesetDiag }> {
   const proxyHeaders = new Headers(request.headers);
@@ -581,7 +579,7 @@ async function fetchAndBuildResponse(
   });
   const upstream = await proxyConverter(proxyRequest, upstreamUrl, "mitm" in options ? options.mitm : undefined);
   const rulesetDiag = rulesetDiagFromUpstreamResponse(upstream);
-  const failure = conversionFailure(upstream, ruleRevision, rulesetDiag);
+  const failure = conversionFailure(upstream, conversionRevision, rulesetDiag);
   if (failure) {
     const response = fail(failure, 502);
     writeRulesetDiagToHeaders(response.headers, rulesetDiag);
@@ -727,8 +725,8 @@ export async function renderAliasSubscription(
       typeof selectionBody.target !== "string" || selectionBody.target === "auto" ||
       !["user-agent", "fixed"].includes(selectionBody.targetSource) ||
       !sanitizeHeaderValue(selectionBody.sourceUserAgent) ||
-      !(selectionBody.bundledRuleRevision === null ||
-        (typeof selectionBody.bundledRuleRevision === "string" && /^[a-f0-9]{64}$/.test(selectionBody.bundledRuleRevision))) ||
+      typeof selectionBody.conversionRevision !== "string" ||
+      !/^[a-f0-9]{32}$/.test(selectionBody.conversionRevision) ||
       !(selectionBody.surgeVersion === null || (Number.isInteger(selectionBody.surgeVersion) && selectionBody.surgeVersion >= 0)) ||
       !(selectionBody.clashNewName === null || typeof selectionBody.clashNewName === "boolean")
     ) throw new Error("Converter returned invalid target resolution");
@@ -761,7 +759,7 @@ export async function renderAliasSubscription(
       containsMitm = true;
       const { passphrase, p12 } = storedMitm;
       const { response, status, resultBytes, rulesetDiag } = await fetchAndBuildResponse(
-        request, sourceUserAgent, upstreamUrl, selected.bundledRuleRevision, { mitm: { passphrase, p12 } },
+        request, sourceUserAgent, upstreamUrl, selected.conversionRevision, { mitm: { passphrase, p12 } },
       );
       await svc.appendPullLog({
         ...logContext,
@@ -826,7 +824,7 @@ export async function renderAliasSubscription(
               cacheWrite,
               sourceUserAgent,
               upstreamUrl,
-              selected.bundledRuleRevision
+              selected.conversionRevision
             )
           );
         } catch (error) {
@@ -837,7 +835,7 @@ export async function renderAliasSubscription(
           request,
           sourceUserAgent,
           upstreamUrl,
-          selected.bundledRuleRevision,
+          selected.conversionRevision,
           { cache: cacheWrite }
         );
         status = fetched.status;
@@ -850,7 +848,7 @@ export async function renderAliasSubscription(
         request,
         sourceUserAgent,
         upstreamUrl,
-        selected.bundledRuleRevision,
+        selected.conversionRevision,
         { cache: cacheWrite }
       );
       status = fetched.status;

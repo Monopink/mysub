@@ -7,7 +7,11 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+md-5 = "0.10.6"
 serde_urlencoded = "0.7.1"
 serde_json = "1.0.145"
 mysub = { path = "../..", package = "subconverter" }
 worker = "0.8.3"
+
+[build-dependencies]
+md-5 = "0.10.6"

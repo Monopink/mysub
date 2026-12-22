@@ -18,9 +18,11 @@ and the source-fetch UA also affect whether cached output is reusable.
 Cache full configurations and node lists separately. Resolve public overrides
 before building the cache signature, and include the delivery origin because
 native configurations may embed the alias URL.
-The signature includes a conversion revision. Advance it when output semantics
-change under unchanged Targets and stored inputs, so incompatible cached
-representations require conversion instead of being served as fresh or stale.
+The signature includes the conversion revision returned by the Worker. It
+fingerprints the converter's build inputs, embedded assets, and effective
+Worker preferences. This invalidates cached representations across a revision
+change, including node lists. Resolution returns the revision without
+loading a request's external configuration.
 
 Fresh responses can be reused; stale responses can be served within policy while
 refreshing in the background. A failed refresh must not replace usable content
@@ -33,14 +35,11 @@ to the cache signature. Publishing new converter assets and refreshing cached
 output are separate steps; resource deployment is described in
 [Configuration composition](configs.md).
 
-### Rule version and completeness
+### Response completeness
 
-The target resolver exposes the bundled rule revision for full configurations
-that can use the snapshots. The control plane includes it in the cache signature
-and checks the effective revision on the conversion response. The revision
-is absent for node lists, simple targets, Office and built-in native Quantumult X
-profiles. For custom full configurations, the resolver conservatively includes
-the revision because a template can reference a snapshot.
+The control plane compares the revision from target resolution with the
+conversion response. A revision mismatch during rollout makes the response
+ineligible for delivery and caching.
 
 Missing required rulesets fail conversion and appear in the pull diagnostics.
 The generated ruleset total includes forwarded URLs. Fetch counters track

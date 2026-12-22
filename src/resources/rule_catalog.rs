@@ -6,7 +6,6 @@ const LOCK: &str = include_str!("../../base/rules/rules.lock.json");
 
 #[derive(Deserialize)]
 struct RuleCatalog {
-    revision: String,
     sources: BTreeMap<String, RuleSource>,
 }
 
@@ -21,10 +20,6 @@ struct RuleSource {
 
 static CATALOG: LazyLock<RuleCatalog> =
     LazyLock::new(|| serde_json::from_str(LOCK).expect("invalid embedded rule catalog"));
-
-pub(crate) fn revision() -> &'static str {
-    &CATALOG.revision
-}
 
 pub(crate) fn snapshot_reference(id: &str) -> Option<String> {
     let upstream_path = CATALOG

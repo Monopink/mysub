@@ -3,13 +3,72 @@
 //! This module provides functionality for generating proxy groups.
 
 use crate::{
-    models::ExtraSettings,
-    utils::{
-        matcher::NodeSelector,
-        starts_with,
-    },
+    models::{ExtraSettings, ProxyGroupConfig, ProxyGroupType, RulesetContent},
+    utils::{matcher::NodeSelector, starts_with},
     Proxy,
 };
+use std::collections::{HashMap, HashSet};
+
+pub fn resolve_proxy_groups<'a>(
+    groups: &'a [ProxyGroupConfig],
+    nodes: &[Proxy],
+    rulesets: &[RulesetContent],
+    allow_literals: bool,
+    ext: &ExtraSettings,
+) -> Result<Vec<(&'a ProxyGroupConfig, Vec<String>)>, String> {
+    let mut matches = HashMap::<&str, Vec<String>>::new();
+    let mut resolved: Vec<_> = groups
+        .iter()
+        .map(|group| {
+            if group.group_type == ProxyGroupType::SSID {
+                return (group, group.proxies.clone());
+            }
+            let mut members = Vec::new();
+            for selector in &group.proxies {
+                let matched = matches.entry(selector).or_insert_with(|| {
+                    let mut matched = Vec::new();
+                    group_generate(selector, nodes, &mut matched, allow_literals, ext);
+                    matched
+                });
+                members.extend(matched.iter().cloned());
+            }
+            (group, members)
+        })
+        .collect();
+
+    let mut omitted = HashSet::new();
+    loop {
+        let previous = omitted.len();
+        for (group, members) in &resolved {
+            if group.omit_if_empty
+                && group.group_type != ProxyGroupType::SSID
+                && group.using_provider.is_empty()
+                && members.iter().all(|member| omitted.contains(member.as_str()))
+            {
+                omitted.insert(group.name.as_str());
+            }
+        }
+        if omitted.len() == previous {
+            break;
+        }
+    }
+
+    if !omitted.is_empty() {
+        if let Some(rule) = rulesets
+            .iter()
+            .find(|rule| omitted.contains(rule.group.as_str()))
+        {
+            return Err(format!("Ruleset targets empty optional group '{}'", rule.group));
+        }
+        resolved.retain(|(group, _)| !omitted.contains(group.name.as_str()));
+        for (group, members) in &mut resolved {
+            if group.group_type != ProxyGroupType::SSID {
+                members.retain(|member| !omitted.contains(member.as_str()));
+            }
+        }
+    }
+    Ok(resolved)
+}
 
 /// Generates a filtered list of nodes based on a rule and node list
 ///

@@ -116,7 +116,7 @@ https://rules.example/retained#policy=Other, opt-parser=true, enabled=false\n\
 }
 
 #[tokio::test]
-async fn generated_groups_replace_native_policies_and_inherit_only_icons() {
+async fn native_policies_are_preserved_without_generated_group_overrides() {
     let groups = vec![ProxyGroupConfig {
         name: "Select".into(),
         group_type: ProxyGroupType::Select,
@@ -132,9 +132,11 @@ async fn generated_groups_replace_native_policies_and_inherit_only_icons() {
     )
     .await
     .unwrap();
-    assert!(output.contains("static=Select, HK fixture, img-url=https://icons.example/select.png"));
-    assert!(!output.contains("static=Native Only"));
-    assert!(!output.contains("resource-tag-regex"));
+    assert!(output.contains(
+        "static=Select, resource-tag-regex=^Nodes$, img-url=https://icons.example/select.png"
+    ));
+    assert!(output.contains("static=Native Only, Select"));
+    assert!(!output.contains("static=Select, HK fixture"));
 }
 
 #[tokio::test]

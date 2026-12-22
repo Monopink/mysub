@@ -99,6 +99,8 @@ fn default_interval() -> Option<u32> {
 #[serde(default)]
 pub struct ProxyGroupConfigInToml {
     pub name: String,
+    pub icon: Option<String>,
+    pub omit_if_empty: bool,
     #[serde(rename = "type")]
     pub group_type: String,
     pub strategy: Option<String>,
@@ -147,6 +149,10 @@ impl Into<ProxyGroupConfig> for ProxyGroupConfigInToml {
         // 创建基本的 ProxyGroupConfig
         let mut config = ProxyGroupConfig {
             name: self.name,
+            omit_if_empty: self.omit_if_empty,
+            icon: self
+                .icon
+                .filter(|icon| !icon.is_empty() && !icon.contains([',', '\r', '\n'])),
             group_type,
             proxies: self.rule,
             url: self.url.unwrap_or_default(),

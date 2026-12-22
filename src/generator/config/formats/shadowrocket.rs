@@ -1,15 +1,14 @@
 //! Shadowrocket YAML supports configuration and node import from the same URL.
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 use crate::generator::yaml::clash::clash_output::ClashProxyOutput;
-use crate::generator::yaml::proxy_group_output::convert_proxy_groups;
+use crate::generator::yaml::proxy_group_output::ClashProxyGroup;
 use crate::models::proxy_node::combined::CombinedProxy;
 use crate::models::{
     ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, ProxyType, RulesetContent,
 };
 use serde_yaml::{Mapping, Value};
-use std::collections::HashMap;
 
 pub fn proxy_to_shadowrocket(
     nodes: &[Proxy],
@@ -57,25 +56,18 @@ pub fn proxy_to_shadowrocket(
         Some(Value::Sequence(groups)) => groups.clone(),
         _ => return Err("Shadowrocket proxy-groups must be a YAML sequence".into()),
     };
-    let mut members = HashMap::new();
-    for group in groups {
-        if group.group_type == ProxyGroupType::SSID {
+    for (config, mut members) in resolve_proxy_groups(groups, &exported, rulesets, true, ext)? {
+        if config.group_type == ProxyGroupType::SSID {
             return Err(format!(
                 "Shadowrocket YAML cannot represent SSID group '{}'",
-                group.name
+                config.name
             ));
         }
-        let mut filtered = Vec::new();
-        for pattern in &group.proxies {
-            group_generate(pattern, &exported, &mut filtered, true, ext);
+        if members.is_empty() && config.using_provider.is_empty() {
+            members.push("REJECT".into());
         }
-        // An unavailable regional group must not silently allow direct traffic.
-        if filtered.is_empty() && group.using_provider.is_empty() {
-            filtered.push("REJECT".into());
-        }
-        members.insert(group.name.clone(), filtered);
-    }
-    for group in convert_proxy_groups(groups, Some(&members)) {
+        let mut group = ClashProxyGroup::from(config);
+        group.proxies = members;
         let value = serde_yaml::to_value(&group).map_err(|error| error.to_string())?;
         if let Some(existing) = original_groups
             .iter_mut()

@@ -110,6 +110,8 @@ impl ToIni for TaskConfigInYaml {
 #[serde(default)]
 pub struct ProxyGroupConfigInYaml {
     pub name: String,
+    pub icon: Option<String>,
+    pub omit_if_empty: bool,
     #[serde(rename = "type")]
     pub group_type: String,
     pub rule: Vec<String>,
@@ -133,6 +135,10 @@ impl ToIni for ProxyGroupConfigInYaml {
 
         // Create initial array with name and type
         let mut temp_array = vec![self.name.clone(), self.group_type.clone()];
+
+        if self.omit_if_empty {
+            temp_array.push("!!OPTIONAL".into());
+        }
 
         // Add all rules
         for rule in &self.rule {
@@ -179,6 +185,13 @@ impl ToIni for ProxyGroupConfigInYaml {
         }
 
         // Join all elements with backtick
+        if let Some(icon) = self
+            .icon
+            .as_deref()
+            .filter(|icon| !icon.contains('`') && !icon.is_empty())
+        {
+            temp_array.insert(2, format!("!!ICON={icon}"));
+        }
         temp_array.join("`")
     }
 }

@@ -135,6 +135,9 @@ pub struct ClashProxyGroup {
     /// Name of the proxy group
     pub name: String,
 
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+
     /// Type of the proxy group (select, url-test, fallback, load-balance, etc.)
     #[serde(rename = "type")]
     pub group_type: String,
@@ -209,6 +212,7 @@ impl From<&ProxyGroupConfig> for ClashProxyGroup {
         // Create a basic proxy group with common fields
         let mut clash_group = ClashProxyGroup {
             name: config.name.clone(),
+            icon: config.icon.clone(),
             group_type: type_str,
             proxies: config.proxies.clone(),
             using_provider: config.using_provider.clone(),

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
@@ -74,12 +74,17 @@ pub(crate) async fn proxy_to_quanx_with_mitm(
     ini.add_direct_save_section("filter_local");
     ini.add_direct_save_section("filter_remote");
 
+    let mut base_has_native_policies = false;
     // Parse base configuration if not in nodelist mode
     if !ext.nodelist {
         if !base_conf.is_empty() {
             ini.parse(base_conf)
                 .map_err(|error| format!("Invalid Quantumult X base: {error}"))?;
         }
+        base_has_native_policies = ini
+            .get_items("policy")
+            .map(|items| !items.is_empty())
+            .unwrap_or(false);
         if !ext.quanx_excluded_proxy_groups.is_empty() {
             prune_native_policies(&mut ini, &ext.quanx_excluded_proxy_groups)?;
         }
@@ -114,8 +119,9 @@ pub(crate) async fn proxy_to_quanx_with_mitm(
         ruleset_content_array,
         extra_proxy_group,
         ext,
+        base_has_native_policies,
     )
-    .await;
+    .await?;
 
     // Return result based on mode (nodelist or full config)
     if ext.nodelist {
@@ -314,7 +320,8 @@ async fn proxy_to_quanx_internal(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) {
+    base_has_native_policies: bool,
+) -> Result<(), String> {
     let mut nodelist = Vec::new();
     let mut remarks_list = Vec::new();
 
@@ -614,22 +621,25 @@ async fn proxy_to_quanx_internal(
 
     // Stop here if nodelist mode is enabled
     if ext.nodelist {
-        return;
+        return Ok(());
     }
 
-    // Process policy section
+    let groups = if base_has_native_policies {
+        &[][..]
+    } else {
+        extra_proxy_group.as_slice()
+    };
     ini.set_current_section("policy");
     let original_groups = ini.get_items("policy").unwrap_or_default();
-    // Native policies own the section when no generated groups are requested.
-    // Otherwise retain upstream replacement and icon inheritance semantics.
-    if !extra_proxy_group.is_empty() {
+    if !groups.is_empty() {
         ini.erase_section();
     }
 
     // Process proxy groups
-    for group in extra_proxy_group {
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(groups, &nodelist, ruleset_content_array, true, ext)?
+    {
         let mut _type_str = String::new();
-        let mut filtered_nodelist = Vec::new();
 
         // Determine group type
         match group.group_type {
@@ -649,8 +659,8 @@ async fn proxy_to_quanx_internal(
                 _type_str = "ssid".to_string();
 
                 // Special handling for SSID groups
-                for proxy in &group.proxies {
-                    filtered_nodelist.push(replace_all_distinct(proxy, "=", ":"));
+                for proxy in &mut filtered_nodelist {
+                    *proxy = replace_all_distinct(proxy, "=", ":");
                 }
             }
             _ => continue,
@@ -658,10 +668,6 @@ async fn proxy_to_quanx_internal(
 
         // Generate node list for non-SSID groups
         if group.group_type != ProxyGroupType::SSID {
-            for proxy_name in &group.proxies {
-                group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-            }
-
             if filtered_nodelist.is_empty() {
                 filtered_nodelist.push("direct".to_string());
             }
@@ -680,15 +686,6 @@ async fn proxy_to_quanx_internal(
             }
         }
 
-        for (_, original) in &original_groups {
-            let fields: Vec<_> = original.split(',').map(str::trim).collect();
-            if fields.first() == Some(&group.name.as_str()) {
-                if let Some(icon) = fields.last().filter(|field| field.starts_with("img-url=")) {
-                    filtered_nodelist.push(icon.to_string());
-                }
-            }
-        }
-
         // Join proxies
         let proxies = join(&filtered_nodelist, ", ");
 
@@ -702,6 +699,19 @@ async fn proxy_to_quanx_internal(
             if group.tolerance > 0 {
                 single_group.push_str(&format!(", tolerance={}", group.tolerance));
             }
+        }
+
+        let icon = group.icon.as_deref().or_else(|| {
+            original_groups.iter().find_map(|(_, original)| {
+                let mut fields = original.split(',').map(str::trim);
+                if fields.next()? != group.name {
+                    return None;
+                }
+                fields.find_map(|field| field.strip_prefix("img-url="))
+            })
+        });
+        if let Some(icon) = icon {
+            single_group.push_str(&format!(", img-url={icon}"));
         }
 
         // Add to INI
@@ -719,4 +729,5 @@ async fn proxy_to_quanx_internal(
         )
         .await;
     }
+    Ok(())
 }

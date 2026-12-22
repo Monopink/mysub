@@ -1241,6 +1241,7 @@ dependencies = [
 name = "my-sub-converter-worker"
 version = "0.1.0"
 dependencies = [
+ "md-5",
  "serde_json",
  "serde_urlencoded",
  "subconverter",

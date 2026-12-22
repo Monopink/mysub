@@ -1,7 +1,7 @@
 //! Shared INI structure operations. Client field syntax stays in its adapter.
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::ruleconvert::ruleset_to_ini::IniDialect;
-use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType};
+use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyGroupType, RulesetContent};
 use crate::utils::ini_reader::IniReader;
 use crate::utils::string::{join, to_lower};
 
@@ -37,14 +37,16 @@ pub fn write_proxy_groups(
     ini: &mut IniReader,
     nodelist: &[Proxy],
     extra_proxy_group: &ProxyGroupConfigs,
+    rulesets: &[RulesetContent],
     ext: &ExtraSettings,
     dialect: IniDialect,
-) {
+) -> Result<(), String> {
     ini.set_current_section("Proxy Group");
     ini.erase_section();
 
-    for group in extra_proxy_group {
-        let mut filtered_nodelist = Vec::new();
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(extra_proxy_group, nodelist, rulesets, true, ext)?
+    {
         let mut _group_str = String::new();
 
         match group.group_type {
@@ -67,11 +69,6 @@ pub fn write_proxy_groups(
                 continue;
             }
             _ => continue,
-        }
-
-        // Generate filtered proxy list
-        for proxy_name in &group.proxies {
-            group_generate(proxy_name, nodelist, &mut filtered_nodelist, true, ext);
         }
 
         if filtered_nodelist.is_empty() {
@@ -126,4 +123,5 @@ pub fn write_proxy_groups(
         ini.set_current("{NONAME}", &format!("{} = {}", group.name, _group_str))
             .unwrap_or(());
     }
+    Ok(())
 }

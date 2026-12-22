@@ -1,4 +1,4 @@
-use crate::generator::config::group::group_generate;
+use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_sing_box::ruleset_to_sing_box;
 use crate::models::{
@@ -166,7 +166,7 @@ pub fn proxy_to_singbox(
     ruleset_content_array: &mut Vec<RulesetContent>,
     extra_proxy_group: &ProxyGroupConfigs,
     ext: &mut ExtraSettings,
-) -> String {
+) -> Result<String, String> {
     // Parse the base configuration
     let mut json: JsonValue = if ext.nodelist {
         json!({})
@@ -178,7 +178,7 @@ pub fn proxy_to_singbox(
                     "SingBox base loader failed with error: {}, base_conf: {}",
                     e, base_conf
                 );
-                return String::new();
+                return Ok(String::new());
             }
         }
     };
@@ -670,12 +670,13 @@ pub fn proxy_to_singbox(
             obj.insert("outbounds".to_string(), JsonValue::Array(outbounds));
         }
 
-        return serde_json::to_string_pretty(&json).unwrap_or_default();
+        return serde_json::to_string_pretty(&json).map_err(|error| error.to_string());
     }
 
     // Process proxy groups
-    for group in extra_proxy_group {
-        let mut filtered_nodelist = Vec::new();
+    for (group, mut filtered_nodelist) in
+        resolve_proxy_groups(extra_proxy_group, &nodelist, ruleset_content_array, true, ext)?
+    {
 
         // Determine group type
         let group_type = match group.group_type {
@@ -685,11 +686,6 @@ pub fn proxy_to_singbox(
             }
             _ => continue, // Skip unsupported types
         };
-
-        // Generate filtered proxy list
-        for proxy_name in &group.proxies {
-            group_generate(proxy_name, &nodelist, &mut filtered_nodelist, true, ext);
-        }
 
         // Add DIRECT if empty
         if filtered_nodelist.is_empty() {
@@ -760,7 +756,7 @@ pub fn proxy_to_singbox(
 
     // Handle rule generation
     if !ext.enable_rule_generator {
-        return serde_json::to_string_pretty(&json).unwrap_or_default();
+        return serde_json::to_string_pretty(&json).map_err(|error| error.to_string());
     }
 
     // Generate rules
@@ -770,7 +766,7 @@ pub fn proxy_to_singbox(
         ext.overwrite_original_rules,
     );
 
-    serde_json::to_string_pretty(&json).unwrap_or_default()
+    serde_json::to_string_pretty(&json).map_err(|error| error.to_string())
 }
 
 /// Generate a Sing-Box configuration
