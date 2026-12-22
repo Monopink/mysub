@@ -175,6 +175,20 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(resources[0].contains("tag=Nodes,"));
     assert!(resources[0].contains("opt-parser=false"));
     let groups = section(output, "policy");
+    let fallback_members = |policy: &str| {
+        groups
+            .iter()
+            .find_map(|line| {
+                let (name, members) = line.strip_prefix("static=")?.split_once(',')?;
+                (name == policy).then_some(members)
+            })
+            .unwrap()
+            .split(',')
+            .map(str::trim)
+            .filter(|member| member.ends_with(" Fallback"))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(fallback_members(overseas), fallback_members(global));
     let names: Vec<_> = groups
         .iter()
         .map(|line| {
