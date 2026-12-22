@@ -4,6 +4,28 @@ The converter packages rule snapshots and compiles node selectors ahead of the
 node loops. The deployment workflow verifies the snapshots and publishes the
 converter before the control plane. [Deploy Cloudflare](../.github/workflows/deploy-cloudflare.yml)
 
+## Standalone Converter
+
+From the repository root, run the native HTTP service with the converter
+preferences:
+
+```sh
+cargo run --locked --features web-api --bin subconverter -- --config base/config/my-sub-pref.ini --address 127.0.0.1 --port 25500
+```
+
+To write converted nodes to a file, supply an encoded source URL to `/sub`
+using `--url` and select an output file:
+
+```sh
+cargo run --locked --features web-api --bin subconverter -- --config base/config/my-sub-pref.ini \
+  --url '/sub?target=clash&list=true&url=https%3A%2F%2Fexample.com%2Fsubscription' \
+  --output nodes.yaml
+```
+
+Supply an external Config through the `config` query parameter for full
+policy output. A native Quantumult X template using a request-derived remote
+node URL needs a reachable HTTP service for later device updates.
+
 ## Rules and requests
 
 The Rust converter owns conversion. It resolves the effective output, loads the
@@ -17,7 +39,7 @@ resource loader. Each deployment has reproducible rule inputs, and target
 exporters use the existing normalizers to preserve source-specific behavior.
 Use rule-preparation timings and artifact size to evaluate a pre-parsed bundle.
 [Ruleset loader](../src/rulesets/ruleset.rs) · [Resource loader](../src/resources/mod.rs)
-· [Third-party rule management](configs.md#third-party-rule-management)
+· [Third-party rule maintenance](profiles/README.md#rule-maintenance)
 
 The snapshot supplies the source data. The scenario owns assignment, priority,
 and exclusions. Preserve rule type and matching options, including `no-resolve`,
@@ -29,8 +51,10 @@ covered by a broader rule. [Routing contracts](routing.md)
 
 After target and configuration selection, source filtering, renaming, and group
 generation prepare their selectors before their node loops. The compiled
-selector keeps the node-field condition and remark pattern together. Exporters
-evaluate group selectors against the node names they actually export.
+selector keeps the node-field condition and remark pattern together. Each
+exporter passes its available nodes to the shared group resolver. Repeated
+selectors reuse the same match result for that conversion. Exporters serialize
+resolved members and translate target-specific group types and options.
 [Matcher](../src/utils/matcher.rs) · [Node renaming](../src/utils/node_manip.rs)
 · [Group generation](../src/generator/config/group.rs)
 
@@ -43,16 +67,14 @@ tests.
 
 ## Validation
 
-- Compare routing and group output for the same inputs before and after the
-  change. Cover Main's service and download priorities, Office's allowlist,
-  exact exclusions, native Quantumult X, and node-list output. Verify
-  device-side rule precedence and DNS separately. [Main routing](../tests/main_routing.rs)
-  · [Office routing](../tests/office_routing.rs) · [Quantumult X](../tests/quanx_export.rs)
-  · [DNS verification](dns.md#verification-boundary)
+- Compare routing and group output for fixed inputs. Cover rule order, exact
+  exclusions, empty optional groups, target-specific node filtering, native
+  policies, and node-only output. Device behavior has a separate
+  [verification guide](profiles/routing.md#device-checks).
 - Generate a built-in configuration with the rule hosts unavailable and the
-  node source available. Check that a new rule revision requires conversion,
+  node source available. Check that a new conversion revision requires conversion,
   a response with an unexpected revision is ineligible for caching, and a
-  partial result cannot replace a complete entry. [Delivery contract](delivery.md#rule-version-and-completeness)
+  partial result cannot replace a complete entry. [Delivery contract](delivery.md#response-completeness)
 - The deployment workflow runs the native Rust suite, including integration
   tests and documentation examples, before publishing the converter.
 - Verify native and WASM builds. Measure cold conversion, warm conversion, and

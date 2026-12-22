@@ -3,33 +3,33 @@
 {% set reserve = ["traffic_fallback", "traffic_auto", "traffic_balance", "special_fallback", "special_auto", "special_balance",
     "backup_fallback", "backup_auto", "backup_balance"] %}
 {% set bulk = ["traffic_fallback", "traffic_auto", "traffic_balance", "special_fallback", "special_auto", "special_balance"] %}
-custom_proxy_group={{ policy.name("global") }}`select{{ policy.members(primary) }}{{ policy.members(reserve) }}`[]DIRECT`(LAN)
-custom_proxy_group={{ policy.name("overseas") }}`select{{ policy.members(["ea_fallback", "ea_auto", "ea_balance", "us_fallback", "us_auto",
+{{ policy.group("global", "select") }}{{ policy.members(primary) }}{{ policy.members(reserve) }}`[]DIRECT`(LAN)
+{{ policy.group("overseas", "select") }}{{ policy.members(["ea_fallback", "ea_auto", "ea_balance", "us_fallback", "us_auto",
     "jp_fallback", "jp_auto", "tw_fallback", "tw_auto", "sg_fallback", "sg_auto", "manual"]) }}{{ policy.members(reserve) }}`[]DIRECT`(LAN)
 
-custom_proxy_group={{ policy.name("tiktok_shop") }}`select{{ policy.members(["global", "domestic", "tiktok", "overseas"]) }}
-custom_proxy_group={{ policy.name("tiktok") }}`select{{ policy.members(["overseas"]) }}`(泰国|菲律宾|印度尼|印尼|马来|越南){{ policy.members([
+{{ policy.group("tiktok_shop", "select") }}{{ policy.members(["global", "domestic", "tiktok", "overseas"]) }}
+{{ policy.group("tiktok", "select") }}{{ policy.members(["overseas"]) }}`(泰国|菲律宾|印度尼|印尼|马来|越南){{ policy.members([
     "sg_fallback", "sg_auto", "ea_fallback", "ea_auto", "jp_fallback", "jp_auto", "tw_fallback", "tw_auto", "us_fallback", "us_auto", "manual"]) }}
-custom_proxy_group={{ policy.name("telegram") }}`select{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
-custom_proxy_group={{ policy.name("social") }}`select{{ policy.members(["overseas", "global", "domestic"]) }}`(泰国|菲律宾|印度尼|印尼|马来|越南|新加坡)
+{{ policy.group("telegram", "select") }}{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
+{{ policy.group("social", "select") }}{{ policy.members(["overseas", "global", "domestic"]) }}`(泰国|菲律宾|印度尼|印尼|马来|越南|新加坡)
 
-custom_proxy_group={{ policy.name("manual") }}`select`.*`[]DIRECT`[]REJECT
-custom_proxy_group={{ policy.name("google") }}`select{{ policy.members(["overseas", "global"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
-custom_proxy_group={{ policy.name("crypto_exchanges") }}`select{{ policy.members(["global", "domestic", "overseas"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
+{{ policy.group("manual", "select") }}`.*`[]DIRECT`[]REJECT
+{{ policy.group("google", "select") }}{{ policy.members(["overseas", "global"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
+{{ policy.group("crypto_exchanges", "select") }}{{ policy.members(["global", "domestic", "overseas"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
 
-custom_proxy_group={{ policy.name("spotify") }}`select{{ policy.members(["global", "domestic", "overseas", "hk_fallback", "hk_auto"]) }}
-custom_proxy_group={{ policy.name("youtube") }}`select{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
-custom_proxy_group={{ policy.name("onedrive") }}`select{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
-custom_proxy_group={{ policy.name("microsoft") }}`select{{ policy.members(["domestic", "global", "overseas"]) }}
-custom_proxy_group={{ policy.name("icloud_private_relay") }}`select{{ policy.members(["global", "domestic", "apple", "overseas"]) }}
-custom_proxy_group={{ policy.name("apple") }}`select{{ policy.members(["domestic", "global", "overseas"]) }}
-custom_proxy_group={{ policy.name("paypal") }}`select`[]DIRECT`.+{{ policy.members(["global", "domestic"]) }}
-custom_proxy_group={{ policy.name("taiwan") }}`select{{ policy.members(["global", "overseas"]) }}`(🇹🇼|台湾|TW|Taiwan){{ policy.members(["domestic"]) }}
-custom_proxy_group={{ policy.name("provider_restricted_sites") }}`select{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}{{ policy.members(["backup_fallback", "backup_auto", "manual"]) }}
-custom_proxy_group={{ policy.name("ip_attribution") }}`select{{ policy.members(["domestic", "global", "overseas", "manual"]) }}
-custom_proxy_group={{ policy.name("carrier_login") }}`select{{ policy.members(["domestic", "block", "global"]) }}
-custom_proxy_group={{ policy.name("domestic") }}`select`[]DIRECT{{ policy.members(["global", "overseas"]) }}
-custom_proxy_group={{ policy.name("block") }}`select`[]REJECT{{ policy.members(["global", "domestic"]) }}
+{{ policy.group("spotify", "select") }}{{ policy.members(["global", "domestic", "overseas", "hk_fallback", "hk_auto"]) }}
+{{ policy.group("youtube", "select") }}{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
+{{ policy.group("onedrive", "select") }}{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
+{{ policy.group("microsoft", "select") }}{{ policy.members(["domestic", "global", "overseas"]) }}
+{{ policy.group("icloud_private_relay", "select") }}{{ policy.members(["global", "domestic", "apple", "overseas"]) }}
+{{ policy.group("apple", "select") }}{{ policy.members(["domestic", "global", "overseas"]) }}
+{{ policy.group("paypal", "select") }}`[]DIRECT`.+{{ policy.members(["global", "domestic"]) }}
+{{ policy.group("taiwan", "select") }}{{ policy.members(["global", "overseas"]) }}`(🇹🇼|台湾|TW|Taiwan){{ policy.members(["domestic"]) }}
+{{ policy.group("provider_restricted_sites", "select") }}{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}{{ policy.members(["backup_fallback", "backup_auto", "manual"]) }}
+{{ policy.group("ip_attribution", "select") }}{{ policy.members(["domestic", "global", "overseas", "manual"]) }}
+{{ policy.group("carrier_login", "select") }}{{ policy.members(["domestic", "block", "global"]) }}
+{{ policy.group("domestic", "select") }}`[]DIRECT{{ policy.members(["global", "overseas"]) }}
+{{ policy.group("block", "select") }}`[]REJECT{{ policy.members(["global", "domestic"]) }}
 
 {% set probe = "https://i.ytimg.com/generate_204" %}
 {% set automatic_groups = [
@@ -60,5 +60,5 @@ custom_proxy_group={{ policy.name("block") }}`select`[]REJECT{{ policy.members([
     ("backup_balance", "load-balance", "(免费|\\| 专线|\\| 高级)", "600,,50")
 ] %}
 {% for key, kind, pattern, timing in automatic_groups %}
-custom_proxy_group={{ policy.name(key) }}`{{ kind }}`{{ pattern }}`{{ probe }}`{{ timing }}
+{{ policy.group(key, kind) }}`{{ pattern }}`{{ probe }}`{{ timing }}
 {% endfor %}

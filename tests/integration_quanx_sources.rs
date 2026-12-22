@@ -152,7 +152,12 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         assert!(!full.content.contains("SOURCE_ONLY"));
         assert!(!full.content.contains("remote.example"));
         assert!(!full.content.contains("tag=Sample-01"));
-        assert!(full.content.contains("available=Main Fallback,"));
+        let main_fallback = if profile == "universal" {
+            "available=主要轮换,"
+        } else {
+            "available=Main Fallback,"
+        };
+        assert!(full.content.contains(main_fallback), "{profile}");
         assert!(!full.content.contains("Inherited"));
         if profile == "apple-tv" {
             assert!(full.content.contains("available=69yun Emby,"));

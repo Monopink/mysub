@@ -53,21 +53,11 @@ export function TemplateForm({
         <Input
           id="ref"
           {...form.register("ref")}
-          placeholder="embedded://base/config/main.ini"
+          placeholder="https://example.com/config.ini"
         />
         <p className="mt-1 text-xs text-[var(--muted-foreground)]">
           Ref supports absolute HTTP(S) URLs or embedded internal files under
           <code> embedded://base/...</code>.
-        </p>
-        <p className="text-xs text-[var(--muted-foreground)]">
-          Embedded example:{" "}
-          <code>embedded://base/config/main.ini</code>
-        </p>
-        <p className="text-xs text-[var(--muted-foreground)]">
-          HTTP example:{" "}
-          <code>
-            https://raw.githubusercontent.com/Monopink/my-sub/main/base/config/main.ini
-          </code>
         </p>
       </div>
       <label className="flex items-center gap-2 text-sm">

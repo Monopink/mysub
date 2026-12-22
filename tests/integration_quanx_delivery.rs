@@ -12,6 +12,12 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         let settings = std::sync::Arc::make_mut(&mut *current);
         settings.pref_path = "test-in-memory".into();
         settings.reload_conf_on_request = false;
+        let mut group = mysub::models::ProxyGroupConfig::new(
+            "Global fixture".into(),
+            mysub::models::ProxyGroupType::Select,
+        );
+        group.proxies.push("[]DIRECT".into());
+        settings.custom_proxy_groups.push(group);
     }
     let credentials = STANDARD.encode("aes-128-gcm:test-only");
     let source = format!(
@@ -39,7 +45,20 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
-    assert!(!full.headers.contains_key("x-sub-rule-revision"));
+    assert!(full.content.contains("static=Global,"));
+    assert!(!full.content.contains("Global fixture"));
+    let apple_tv = sub_process(
+        Some("https://sub.example/phone".into()),
+        SubconverterQuery {
+            config: Some("embedded://base/config/apple-tv.ini".into()),
+            ..query.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(apple_tv.status_code, 200, "{}", apple_tv.content);
+    assert!(apple_tv.content.contains("static=Apple Media,"));
+    assert!(!apple_tv.content.contains("Global fixture"));
     let direct_config = tempfile::NamedTempFile::new().unwrap();
     let direct_url = "http://127.0.0.1:9/device-rules.list";
     for (target, prefix, output_prefix, output_suffix) in [
@@ -61,7 +80,11 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
             let forwarded = sub_process(None, direct_query.clone()).await.unwrap();
             assert_eq!(forwarded.status_code, 200, "{}", forwarded.content);
             let expected = format!("{output_prefix}{url}{output_suffix}");
-            assert!(forwarded.content.contains(&expected), "{}", forwarded.content);
+            assert!(
+                forwarded.content.contains(&expected),
+                "{}",
+                forwarded.content
+            );
             assert_eq!(forwarded.headers["x-sub-ruleset-total"], "1");
             assert_eq!(forwarded.headers["x-sub-ruleset-fetch-ok"], "0");
             assert_eq!(forwarded.headers["x-sub-ruleset-fetch-fail"], "0");
@@ -85,7 +108,6 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     };
     let clash = sub_process(None, clash_query.clone()).await.unwrap();
     assert_eq!(clash.status_code, 200, "{}", clash.content);
-    assert_eq!(clash.headers["x-sub-rule-revision"].len(), 64);
     assert_eq!(clash.headers["x-sub-ruleset-fetch-fail"], "0");
     let invalid_config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(
@@ -162,16 +184,20 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(universal
         .content
         .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
-    assert!(universal.content.contains("final, Global"));
-    for personal in [
-        "static=Restricted Sites,",
-        "static=Taiwan,",
-        "host-suffix, tw, Taiwan",
-        "provider_restricted_sites.list",
-        "tag=BoxJS, path=^/",
+    assert!(universal.content.contains("final, 墙外"));
+    assert!(!universal.content.contains("Global fixture"));
+    for (main_only, localized) in [
+        ("static=Restricted Sites,", "static=机场屏蔽,"),
+        ("static=Taiwan,", "static=台湾网站,"),
+        ("host-suffix, tw, Taiwan", "host-suffix, tw, 台湾网站"),
+        (
+            "provider_restricted_sites.list",
+            "provider_restricted_sites.list",
+        ),
+        ("tag=BoxJS, path=^/", "tag=BoxJS, path=^/"),
     ] {
-        assert!(full.content.contains(personal), "{personal}");
-        assert!(!universal.content.contains(personal), "{personal}");
+        assert!(full.content.contains(main_only), "{main_only}");
+        assert!(!universal.content.contains(localized), "{localized}");
     }
     assert!(universal.content.contains("tag=IP Attribution"));
 

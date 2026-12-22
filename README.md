@@ -4,85 +4,133 @@
 
 # MySub
 
-Self-hosted subscription aggregation and conversion, based on `subconverter-rs`.
-Manage subscription sources, routing configs, and client output from a web panel
-on Cloudflare Workers. Share one alias across devices and review downloads in
-Pull Logs.
+[English](#english) · [简体中文](#简体中文)
 
-## Deploy
+## English
+
+MySub is a self-hosted subscription conversion and delivery system based on
+`subconverter-rs`. It combines subscription sources and generates node lists or
+complete client configurations. Run the converter locally, or deploy the
+Cloudflare control plane for managed subscription URLs, response caching, and
+pull logs.
+
+### Capabilities
+
+- Aggregate subscription sources and filter, rename, or select nodes.
+- Generate node-only output or full client configurations with routing rules,
+  policy groups, and client base settings.
+- Select an output target explicitly or use `auto` to detect supported clients.
+- Use custom external Configs or optional built-in routing profiles.
+- Keep conversion stateless in the Rust core while the control plane manages
+  profiles, aliases, caching, and delivery logs.
+
+Output support depends on source protocols, target exporters, the selected
+Config, and client capabilities. See [client targets](docs/client-targets.md).
+
+### Built-in configurations
+
+The included profiles work with your own subscription sources. Lite provides a
+single manual node selector; other profiles cover general routing, office use,
+and media-device scenarios. Depending on profile and target, output can include
+DNS settings, automatic node selection and health checks, or native client
+resources refreshed by the device.
+
+Profiles cover Mihomo/Clash, Shadowrocket, Surge, Loon, Surfboard, and
+Quantumult X with target-specific differences. See the
+[configuration catalog](docs/profiles/README.md) for current entries and
+compatibility notes.
+
+### Deploy
 
 Use the [Deploy Cloudflare workflow](.github/workflows/deploy-cloudflare.yml):
 
-1. Fork the repository and provision the Cloudflare resources referenced in the
+1. Fork the repository and provision the Cloudflare resources referenced by the
    [control-plane settings](apps/control-plane/wrangler.jsonc) and
-   [converter settings](workers/converter/wrangler.toml). Update the bindings for
+   [converter settings](workers/converter/wrangler.toml). Update bindings for
    your account.
-2. Protect the admin UI and `/api/admin/*` with Cloudflare Access, leaving public
-   subscription URLs accessible to clients.
-3. Add the secrets referenced by the workflow to its GitHub `production`
-   environment, then run **Deploy Cloudflare** in Actions.
+2. Protect the admin UI and `/api/admin/*` with Cloudflare Access while keeping
+   public subscription URLs available to clients.
+3. Add the workflow secrets to the GitHub `production` environment and run
+   **Deploy Cloudflare** in Actions.
 
-The workflow builds and deploys both services.
+The workflow deploys the converter before the control plane. The native
+converter can also run as a local HTTP service or perform a one-off conversion;
+see [standalone converter](docs/conversion.md#standalone-converter).
 
-## Use
+### Quick use
 
-Open `/admin` and set up:
+In the control plane, create a **Source** for each upstream subscription. Add a
+**Config** with an embedded or HTTP(S) reference, combine the sources and Config
+in a **Profile**, then bind an **Alias** to that Profile. Import the Alias URL
+into the client. Choose `auto` for User-Agent detection or set a fixed target;
+unknown Auto clients receive HTTP 400.
 
-1. **Sources** — add upstream subscription URLs.
-2. **Configs** — choose routing settings with a Ref such as
-   `embedded://base/config/beginner.ini`, or an HTTP(S) config URL.
-3. **Profiles** — combine sources with a Config and select the output **Target**.
-4. **Aliases** — bind an alias to a Profile and import `https://<your-domain>/<alias>`
-   into your client.
+For example, set a Config's Ref to `embedded://base/config/lite.ini`, select it
+and a source in a Profile, and choose the `clash` target. Import the Alias URL in
+Mihomo to receive a complete configuration with a manual node selector. A node
+subscription contains nodes only; a full configuration also applies routing
+and client settings. With `auto` or `shadowrocket`, the same Alias can support
+Shadowrocket configuration import and its node-only Subscribe operation.
 
-Choose `auto` to select output from the client's User-Agent, or choose a fixed
-Target. Unrecognized Auto clients receive HTTP 400; use a fixed Target for them.
+Pull Logs show downloads, delivered formats, and errors. For Quantumult X full
+configurations, an Alias can preserve an existing MITM certificate; see
+[delivery details](docs/delivery.md#quantumult-x-mitm-settings).
 
-Use a full configuration to import routing and DNS settings; node subscriptions
-contain nodes only. With `auto` or `shadowrocket`, the same alias URL works for
-Shadowrocket configuration import and Subscribe. Subscribe imports nodes; import
-the configuration to apply routing. With beginner or office, keep routing on
-Configuration and select the node on the home screen. Main retains its groups.
+### Technical references
 
-Use **Pull Logs** to inspect downloads, delivered formats, and errors. Records
-retain the Profile and Config names from the time of the request.
+- [Converter design and examples](docs/conversion.md)
+- [Configuration format and resources](docs/configs.md)
+- [Configuration catalog](docs/profiles/README.md)
+- [Client targets](docs/client-targets.md)
+- [Subscription delivery](docs/delivery.md)
+- [Routing](docs/routing.md) and [DNS](docs/dns.md)
 
-### Preserve the Quantumult X MITM certificate
+## 简体中文
 
-Save your existing certificate on the Alias to keep it across full
-configuration updates.
+MySub 是基于 `subconverter-rs` 的自托管订阅转换与交付系统。它可以汇总多个订阅来源，按客户端生成节点列表或完整配置。你可以在本地运行转换器；也可以部署 Cloudflare 管理端，使用统一订阅地址、响应缓存和拉取日志。
 
-1. Use a Config whose Quantumult X base has a `[mitm]` section, such as
-   `embedded://base/config/main.ini`.
-2. In **Aliases**, open **Advanced** for the Alias. Under **Quantumult X
-   Configuration**, choose **Add Configuration**. Copy the matching
-   `passphrase` and `p12` values from `[mitm]` in your current Quantumult X
-   configuration, then choose **Save Configuration**.
-3. Import or update the full configuration in Quantumult X using
-   `https://<your-domain>/<alias>?target=quanx&list=false`.
+### 系统能力
 
-Use **Replace Configuration** to update the certificate or **Delete
-Configuration** to return to the template's MITM settings.
+- 汇总多个订阅来源，并按需筛选、重命名或选择节点。
+- 输出纯节点订阅，或包含分流规则、策略组和客户端底板的完整配置。
+- 手动指定输出客户端，也可通过 `auto` 根据客户端请求识别目标。
+- 使用自己的外部 Config；内置路由配置是可选项，不是转换系统的前提。
+- Rust 转换核心保持无状态；管理端负责 Profile、Alias、缓存与交付记录。
 
-The full configuration includes the CA private key. Keep the Alias URL private.
-See [Quantumult X MITM delivery](docs/delivery.md#quantumult-x-mitm-settings).
+实际输出取决于订阅协议、目标转换器、所选 Config 和客户端自身能力，详见[客户端目标说明](docs/client-targets.md)。
 
-## Rule updates
+### 内置配置
 
-Built-in server-generated configurations use third-party rules bundled with the
-converter. These rules update with converter releases, and devices receive them
-through their existing Alias URLs. Quantumult X native configurations update
-their remote rules on the device. [Configuration guide](docs/configs.md#third-party-rule-management)
+内置配置配合你自己的节点订阅使用。Lite 提供单一手动选节点分组；其他配置覆盖日常分流、办公和媒体设备等场景。根据配置与客户端的不同，生成结果还可以包含 DNS 设置、自动选点与健康检查，或交由客户端自行更新的原生资源。
 
-## Guides
+目前配置覆盖 Mihomo/Clash、Shadowrocket、Surge、Loon、Surfboard 和 Quantumult X 等客户端，但各配置支持的目标和功能并不完全相同。当前配置入口及适配说明见[配置目录](docs/profiles/README.md)。
 
-- [Configurations](docs/configs.md) — scenario selection, client templates, and
-  config reference updates.
-- [Office](docs/office.md) — lightweight proxy use and proxy exit checks.
-- [Routing](docs/routing.md) — service groups, downloads, and health checks.
-- [DNS](docs/dns.md) — client setup and verification.
-- [Client targets](docs/client-targets.md) — Auto behavior and full configuration
-  support.
+### 部署
+
+使用 [Deploy Cloudflare 工作流](.github/workflows/deploy-cloudflare.yml)：
+
+1. Fork 仓库，并创建[管理端设置](apps/control-plane/wrangler.jsonc)和[转换器设置](workers/converter/wrangler.toml)中引用的 Cloudflare 资源，将绑定改为自己的账户。
+2. 使用 Cloudflare Access 保护管理界面和 `/api/admin/*`；客户端使用的公开订阅地址保持可访问。
+3. 在 GitHub `production` 环境中配置工作流所需密钥，然后在 Actions 中运行 **Deploy Cloudflare**。
+
+工作流会先部署转换器，再部署管理端。也可以在本地运行原生转换器 HTTP 服务或执行单次转换，参见[独立转换器说明](docs/conversion.md#standalone-converter)。
+
+### 快速使用
+
+在管理端为上游订阅创建 **Source**；添加 **Config** 并填写内置或 HTTP(S) 配置引用；在 **Profile** 中组合来源与配置；最后创建指向该 Profile 的 **Alias**，把 Alias 地址导入客户端。可以选择固定目标，也可以选择 `auto` 按 User-Agent 识别；无法识别的 Auto 客户端会收到 HTTP 400。
+
+例如，将 Config 的 Ref 设为 `embedded://base/config/lite.ini`，在 Profile 中选它和一个订阅来源，再将目标设为 `clash`。把 Alias 地址导入 Mihomo，即可获得带手动选点分组的完整配置。纯节点订阅只包含节点；完整配置还会应用分流和客户端设置。目标为 `auto` 或 `shadowrocket` 时，同一个 Alias 也可用于 Shadowrocket 导入完整配置和单独订阅节点。
+
+**Pull Logs** 可查看客户端拉取、实际交付格式和错误。Quantumult X 完整配置可通过 Alias 保留已有 MITM 证书，详见[交付说明](docs/delivery.md#quantumult-x-mitm-settings)。
+
+### 技术文档
+
+- [转换器设计与示例](docs/conversion.md)
+- [配置格式与资源](docs/configs.md)
+- [配置目录](docs/profiles/README.md)
+- [客户端目标](docs/client-targets.md)
+- [订阅交付](docs/delivery.md)
+- [分流规则](docs/routing.md)与 [DNS](docs/dns.md)
 
 ## License
 

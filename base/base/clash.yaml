@@ -1,6 +1,5 @@
 # Shared Mihomo base. Business groups and rules come from the external Config.
-{% import "embedded://base/config/main-policies.tpl" as policy -%}
-{% import "embedded://base/config/qure-icons.tpl" as qure -%}
+{% import "embedded://base/policy/render.tpl" as policy -%}
 {% set dns_proxy_group = default(local.dns_proxy_group, policy.name("global")) -%}
 mixed-port: 7890
 socks-port: 7891
@@ -15,10 +14,6 @@ external-controller: '127.0.0.1:9090'
 # Converter-only validation; removed from the exported subscription.
 x-subconverter:
   dns-guard: true
-  group-icons:
-{% for key, group in policy.policies|items %}
-    "{{ policy.name(key) }}": {{ qure.root }}{{ group[1] }}
-{% endfor %}
 
 dns:
   enable: true

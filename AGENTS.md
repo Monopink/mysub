@@ -22,9 +22,37 @@ Read the relevant contract before changing behavior. Each topic has one owner:
 | Scenario composition, template scope, embedded resources | [Configuration composition](docs/configs.md) |
 | Target ownership, Auto compatibility, template inheritance | [Client targets](docs/client-targets.md) |
 | Rule order, download boundaries, exclusions, health checks | [Routing](docs/routing.md) |
-| Office proxy allowlist and exit checks | [Office policy](docs/office.md) |
+| Office profile routing policy | [Office profile](docs/profiles/office.md) |
 | DNS guarantees, client differences, device verification | [DNS boundaries](docs/dns.md) |
 | Cache identity, refresh behavior, request-time log snapshots | [Subscription delivery](docs/delivery.md) |
+
+## Configuration and Conversion Boundaries
+
+- Keep conversion behavior generic. The Rust core owns parsing, transformation,
+  target-format semantics, and serialization; it must not depend on business
+  profile names or profile-specific routing policy.
+- Keep profile names, policy group names, routing rules, icons, and profile
+  defaults in `base/config/`, `base/policy/`, and `base/rules/`. Profile
+  requirements belong to those configuration resources.
+- Target-specific code may implement client format semantics, such as native
+  policy handling or node delivery, when those semantics apply to the target
+  format generally. Do not add profile-specific behavior to target code.
+- Keep persistence, authentication, subscription delivery, and cache ownership
+  in the control plane. Keep the converter stateless.
+
+## Test Boundaries
+
+- Keep system tests independent of shipped profiles. Use inline or synthetic
+  configuration fixtures to test generic conversion, delivery, and target
+  behavior.
+- Keep tests that validate shipped profile contents and policy decisions in
+  profile-focused tests.
+- Put tests whose expected behavior depends on both a shipped profile and the
+  conversion or delivery system in explicitly named integration test files
+  (`tests/integration_*.rs`). Do not mix those cases into system-only tests.
+- When a profile can be validated without exercising conversion or delivery,
+  test its configuration directly; do not use a system integration test for a
+  configuration-only assertion.
 
 ## Working conventions
 
