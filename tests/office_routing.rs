@@ -83,7 +83,7 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         assert!(
             matches!(
                 parts.as_slice(),
-                ["DOMAIN" | "DOMAIN-SUFFIX", _, "Manual" | "DIRECT"]
+                ["DOMAIN" | "DOMAIN-SUFFIX", _, "节点选择" | "DIRECT"]
                     | ["IP-CIDR", _, "DIRECT", "no-resolve"]
             ),
             "unexpected office rule {rule:?}"
@@ -163,7 +163,7 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
         "workos.imgix.net",
         "challenges.cloudflare.com",
     ] {
-        assert_eq!(domain_group(rules, host), "Manual", "{host}");
+        assert_eq!(domain_group(rules, host), "节点选择", "{host}");
     }
     for host in [
         "onedrive.live.com",
@@ -254,7 +254,7 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
 
     let groups = yaml["proxy-groups"].as_sequence().unwrap();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0]["name"], "Manual");
+    assert_eq!(groups[0]["name"], "节点选择");
     assert_eq!(groups[0]["type"], "select");
     assert_eq!(groups[0]["proxies"][0], "香港 - test");
     assert!(groups[0].get("url").is_none());
@@ -268,7 +268,7 @@ async fn office_proxies_only_explicit_services_and_defaults_to_direct() {
     );
     assert_eq!(
         yaml["dns"]["nameserver"][0],
-        "https://1.1.1.1/dns-query#Manual"
+        "https://1.1.1.1/dns-query#节点选择"
     );
     assert!(yaml.get("x-subconverter").is_none());
 }

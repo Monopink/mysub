@@ -67,7 +67,7 @@ const SUB_CACHE_FRESH_SECONDS_DEFAULT = 300;
 const SUB_CACHE_STALE_SECONDS_DEFAULT = 3600;
 const SUB_CACHE_MIN_TTL_SECONDS = 60;
 // Bump when converter output changes without changing persisted inputs.
-const CONVERSION_REVISION = 5;
+const CONVERSION_REVISION = 6;
 const SOURCE_UA_HEADER = "x-source-user-agent";
 const SUBSCRIPTION_URL_HEADER = "x-subscription-url";
 const RULESET_HEADER_TOTAL = "x-sub-ruleset-total";

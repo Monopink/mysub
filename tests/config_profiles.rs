@@ -1063,6 +1063,11 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             }
             let home_selection =
                 target == SubconverterTarget::Shadowrocket && matches!(name, "beginner" | "office");
+            let single_group_policy = if home_selection {
+                "PROXY"
+            } else {
+                "节点选择"
+            };
             assert!(!output.is_empty(), "{name}/{}", target.to_str());
             assert!(!output.contains("{{"), "{output}");
             let rules: Vec<String>;
@@ -1095,8 +1100,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert_eq!(yaml["allow-lan"], name == "main");
                     assert_eq!(yaml.get("external-controller").is_some(), name == "main");
                     let dns_group = match name {
-                        "beginner" | "office" => "Manual",
-                        "apple-tv" => "Global",
+                        "beginner" | "office" => single_group_policy,
                         _ => "Global",
                     };
                     assert_eq!(
@@ -1211,11 +1215,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             }
             assert!(!rules.is_empty());
             let final_policy = if matches!(name, "beginner") {
-                if home_selection {
-                    "PROXY"
-                } else {
-                    "Manual"
-                }
+                single_group_policy
             } else if name == "office" {
                 if target == SubconverterTarget::QuantumultX {
                     "direct"
@@ -1238,15 +1238,23 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert!(rules.ends_with(&[
                         "GEOSITE,geolocation-cn,DIRECT".into(),
                         "GEOIP,CN,DIRECT,no-resolve".into(),
-                        "MATCH,Manual".into(),
+                        format!("MATCH,{single_group_policy}"),
                     ]));
                 }
             }
             if matches!(name, "beginner" | "office") {
                 let explicit_rules = &rules[..rules.len() - 1];
-                let proxy = if home_selection { "PROXY" } else { "Manual" };
+                if home_selection {
+                    assert!(group_names.is_empty());
+                } else {
+                    assert_eq!(group_names, [single_group_policy]);
+                }
                 for host in ["www.tiktok.com", "api.isnssdk.com"] {
-                    assert_eq!(policy(explicit_rules, host), proxy, "{name}/{host}");
+                    assert_eq!(
+                        policy(explicit_rules, host),
+                        single_group_policy,
+                        "{name}/{host}"
+                    );
                 }
                 for host in [
                     "nydus.battle.net",
@@ -1278,18 +1286,10 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     "api.ipify.org",
                     "chatgpt.com",
                 ] {
-                    assert_eq!(
-                        policy(&rules, host),
-                        if home_selection { "PROXY" } else { "Manual" }
-                    );
+                    assert_eq!(policy(&rules, host), single_group_policy);
                 }
                 for host in ["onedrive.live.com", "youtube.com", "ip.fm.evil.example"] {
                     assert_eq!(policy(&rules, host), final_policy);
-                }
-                if home_selection {
-                    assert!(group_names.is_empty());
-                } else {
-                    assert_eq!(group_names, ["Manual"]);
                 }
             }
             if name == "main" {
