@@ -137,7 +137,7 @@ pub fn explode_std_vmess(vmess: &str, node: &mut Proxy) -> bool {
     let caps = match re.captures(&url_without_fragment) {
         Some(c) => c,
         None => {
-            log::warn!("Failed to explode vmess link by regex: {}", vmess);
+            log::warn!("Failed to parse VMess link format");
             return false;
         }
     };
@@ -730,7 +730,7 @@ pub fn explode_std_vmess_new(vmess_str: &str, node: &mut Proxy) -> bool {
     let url = match Url::parse(vmess_str) {
         Ok(u) => u,
         Err(_) => {
-            log::debug!("Failed to parse VMess URL: {}", vmess_str);
+            log::debug!("Failed to parse VMess URL");
             return false;
         }
     };

@@ -39,8 +39,6 @@ pub fn explode(link: &str, node: &mut Proxy) -> bool {
             return true;
         }
 
-        log::warn!("Failed to explode link: {}", link);
-
         return false;
     } else if link.starts_with("ss://") {
         super::ss::explode_ss(link, node)

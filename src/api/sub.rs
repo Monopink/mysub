@@ -73,6 +73,10 @@ pub struct SubconverterQuery {
     pub new_name: Option<bool>,
     /// URLs to convert (pipe separated)
     pub url: Option<String>,
+    #[serde(skip)]
+    pub managed_source_urls: Vec<String>,
+    #[serde(skip)]
+    pub managed_source_names: Vec<Option<String>>,
     /// Custom group name
     pub group: Option<String>,
     /// Upload path (optional)
@@ -408,17 +412,22 @@ pub async fn sub_process_with_quanx_mitm(
         builder.prepend_insert(query.prepend.unwrap_or(global.prepend_insert));
     }
 
-    let urls = match query.url.as_deref() {
-        Some(query_url) => query_url.split('|').map(|s| s.to_owned()).collect(),
-        None => {
-            if authorized {
-                global.default_urls.clone()
-            } else {
-                vec![]
+    let urls = if !query.managed_source_urls.is_empty() {
+        query.managed_source_urls.clone()
+    } else {
+        match query.url.as_deref() {
+            Some(query_url) => query_url.split('|').map(|s| s.to_owned()).collect(),
+            None => {
+                if authorized {
+                    global.default_urls.clone()
+                } else {
+                    vec![]
+                }
             }
         }
     };
     builder.urls(urls);
+    builder.source_names(query.managed_source_names.clone());
 
     // TODO: what if urls still empty after insert?
 
@@ -520,7 +529,7 @@ pub async fn sub_process_with_quanx_mitm(
         None => global.default_ext_config.clone(),
     };
     if !ext_config.is_empty() {
-        debug!("Loading external config from {}", ext_config);
+        debug!("Loading external configuration");
 
         // In WebAssembly environment, we can't use std::thread::spawn
         // Instead, we use the async version directly
@@ -528,7 +537,7 @@ pub async fn sub_process_with_quanx_mitm(
 
         match extconf_result {
             Ok(extconf) => {
-                debug!("Successfully loaded external config from {}", ext_config);
+                debug!("Loaded external configuration");
                 if !nodelist {
                     if let Some(tpl_args) = &extconf.tpl_args {
                         template_args.local_vars = tpl_args.clone();
@@ -589,8 +598,8 @@ pub async fn sub_process_with_quanx_mitm(
                     builder.remove_emoji(extconf.remove_old_emoji.unwrap());
                 }
             }
-            Err(e) => {
-                error!("Failed to load external config from {}: {}", ext_config, e);
+            Err(_) => {
+                error!("Failed to load external configuration");
                 // Upstream retains global settings if an external config
                 // cannot be loaded; an invalid declared base is not another target.
             }
@@ -693,7 +702,7 @@ pub async fn sub_process_with_quanx_mitm(
     let config = match builder.build() {
         Ok(cfg) => cfg,
         Err(e) => {
-            error!("Failed to build subconverter config: {}", e);
+            error!("Failed to build subconverter config");
             return Ok(SubResponse::error(
                 format!("Configuration error: {}", e),
                 400,
@@ -703,7 +712,7 @@ pub async fn sub_process_with_quanx_mitm(
 
     // Run subconverter directly instead of spawning a thread
     // This is necessary for WebAssembly compatibility
-    debug!("Running subconverter with config: {:?}", config);
+    debug!("Running subconverter for {}", target.to_str());
     let subconverter_result = subconverter_with_quanx_mitm(config, mitm).await;
 
     match subconverter_result {
@@ -727,12 +736,46 @@ pub async fn sub_process_with_quanx_mitm(
                 .with_headers(headers)
                 .with_upload_status(result.upload_status))
         }
-        Err(ConversionError::Rulesets(headers)) => {
-            Ok(SubResponse::error("Required rulesets unavailable".into(), 502).with_headers(headers))
+        Err(ConversionError::Rulesets(mut headers)) => {
+            headers.insert(
+                "x-sub-error-code".into(),
+                "REQUIRED_RULESETS_UNAVAILABLE".into(),
+            );
+            headers.insert("x-sub-error-stage".into(), "convert".into());
+            Ok(
+                SubResponse::error("Required rulesets unavailable".into(), 502)
+                    .with_headers(headers),
+            )
         }
         Err(e) => {
-            error!("Subconverter error: {}", e);
-            Ok(SubResponse::error(format!("Conversion error: {}", e), 500))
+            error!("Subconverter conversion failed");
+            let mut response = SubResponse::error("Conversion failed".into(), e.status_code());
+            if let Some((code, stage, source_group, source_index, upstream_status)) = e.diagnostic()
+            {
+                response
+                    .headers
+                    .insert("x-sub-error-code".into(), code.into());
+                response
+                    .headers
+                    .insert("x-sub-error-stage".into(), stage.into());
+                if let Some(source_group) = source_group {
+                    response
+                        .headers
+                        .insert("x-sub-error-source-group".into(), source_group.into());
+                }
+                if let Some(source_index) = source_index {
+                    response
+                        .headers
+                        .insert("x-sub-error-source-index".into(), source_index.to_string());
+                }
+                if let Some(upstream_status) = upstream_status {
+                    response.headers.insert(
+                        "x-sub-error-upstream-status".into(),
+                        upstream_status.to_string(),
+                    );
+                }
+            }
+            Ok(response)
         }
     }
 }

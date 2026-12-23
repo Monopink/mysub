@@ -1,7 +1,5 @@
 use actix_web::{rt, web, App, HttpRequest, HttpResponse, HttpServer};
-use mysub::api::sub::{
-    sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery,
-};
+use mysub::api::sub::{sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
 use mysub::models::ProxyGroupConfig;
 use mysub::Settings;
 use std::net::TcpListener;
@@ -226,10 +224,12 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
     )
     .await
     .unwrap();
-    assert_eq!(clash_with_empty_source.status_code, 500);
-    assert!(clash_with_empty_source
-        .content
-        .contains("Invalid subscription"));
+    assert_eq!(clash_with_empty_source.status_code, 422);
+    assert_eq!(clash_with_empty_source.content, "Conversion failed");
+    assert_eq!(
+        clash_with_empty_source.headers["x-sub-error-code"],
+        "SOURCE_CONTENT_INVALID"
+    );
 
     let failing = sub_process(
         None,
@@ -240,8 +240,10 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
     )
     .await
     .unwrap();
-    assert_eq!(failing.status_code, 500);
-    assert!(failing.content.contains("HTTP 503"));
+    assert_eq!(failing.status_code, 502);
+    assert_eq!(failing.content, "Conversion failed");
+    assert_eq!(failing.headers["x-sub-error-code"], "SOURCE_HTTP_ERROR");
+    assert_eq!(failing.headers["x-sub-error-upstream-status"], "503");
 
     let invalid = sub_process(
         None,
@@ -252,8 +254,12 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
     )
     .await
     .unwrap();
-    assert_eq!(invalid.status_code, 500);
-    assert!(invalid.content.contains("Invalid subscription"));
+    assert_eq!(invalid.status_code, 422);
+    assert_eq!(invalid.content, "Conversion failed");
+    assert_eq!(
+        invalid.headers["x-sub-error-code"],
+        "SOURCE_CONTENT_INVALID"
+    );
 
     let all_empty = sub_process_with_quanx_mitm(
         Some("https://sub.example/phone".into()),
@@ -265,8 +271,9 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
     )
     .await
     .unwrap();
-    assert_eq!(all_empty.status_code, 500);
-    assert!(all_empty.content.contains("No nodes were found"));
+    assert_eq!(all_empty.status_code, 422);
+    assert_eq!(all_empty.content, "Conversion failed");
+    assert_eq!(all_empty.headers["x-sub-error-code"], "NO_NODES");
 
     handle.stop(true).await;
 }

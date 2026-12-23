@@ -8,7 +8,6 @@ use crate::utils::matcher::NodeSelector;
 use crate::utils::network::is_link;
 use crate::utils::url::url_decode;
 use crate::utils::web_get_async;
-use log::warn;
 
 /// Equivalent to ConfType enum in C++
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +21,32 @@ pub enum ConfType {
     Unknown,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum SourceParseError {
+    #[error("unsupported script source")]
+    ScriptUnsupported,
+    #[error("source request failed")]
+    FetchFailed,
+    #[error("source returned HTTP {0}")]
+    HttpStatus(u16),
+    #[error("source contains no proxy nodes")]
+    InvalidSubscription,
+    #[error("source response is empty")]
+    EmptySubscription,
+    #[error("local source access is not authorized")]
+    LocalUnauthorized,
+    #[error("local source is unavailable")]
+    LocalUnavailable,
+    #[error("local source is not a valid configuration")]
+    InvalidLocal,
+    #[error("embedded source is unavailable")]
+    EmbeddedUnavailable,
+    #[error("embedded source is not a valid configuration")]
+    InvalidEmbedded,
+    #[error("source link has an unsupported format")]
+    InvalidLink,
+}
+
 /// Transform of C++ addNodes function
 /// Adds nodes from a link to the provided vector
 ///
@@ -33,13 +58,13 @@ pub enum ConfType {
 ///
 /// # Returns
 /// * `Ok(())` on success
-/// * `Err(String)` with error message on failure
+/// * `Err(SourceParseError)` with a safe reason on failure
 pub async fn add_nodes(
     mut link: String,
     all_nodes: &mut Vec<Proxy>,
     group_id: i32,
     parse_settings: &mut ParseSettings,
-) -> Result<(), String> {
+) -> Result<(), SourceParseError> {
     // Extract references to settings for easier access
     let proxy = &parse_settings.proxy;
     let exclude_remarks = parse_settings.exclude_remarks.as_ref();
@@ -61,7 +86,7 @@ pub async fn add_nodes(
     #[cfg(feature = "js-runtime")]
     if authorized && link.starts_with("script:") {
         // Script processing would go here
-        return Err("Script processing not implemented".to_string());
+        return Err(SourceParseError::ScriptUnsupported);
     }
 
     // Handle tag: prefix for custom group
@@ -115,19 +140,15 @@ pub async fn add_nodes(
             }
 
             // Download subscription content
-            let response = match web_get_async(&link, proxy, request_header).await {
-                Ok(response) => response,
-                Err(e) => {
-                    warn!("Failed to get subscription content from {}: {}", link, e);
-                    return Err(format!("HTTP request failed: {}", e));
-                }
-            };
+            let response = web_get_async(&link, proxy, request_header)
+                .await
+                .map_err(|_| SourceParseError::FetchFailed)?;
 
             let sub_content = response.body;
             let headers = response.headers;
 
             if !(200..300).contains(&response.status) {
-                return Err(format!("Subscription returned HTTP {}", response.status));
+                return Err(SourceParseError::HttpStatus(response.status));
             }
 
             if !sub_content.is_empty() {
@@ -178,23 +199,23 @@ pub async fn add_nodes(
                     all_nodes.append(&mut nodes);
                     Ok(())
                 } else {
-                    Err("Invalid subscription: no proxy nodes found".to_string())
+                    Err(SourceParseError::InvalidSubscription)
                 }
             } else if parse_settings.allow_empty_subscription {
                 Ok(())
             } else {
-                Err("Cannot download subscription data".to_string())
+                Err(SourceParseError::EmptySubscription)
             }
         }
         ConfType::Local => {
             if !authorized {
-                return Err("Not authorized to access local files".to_string());
+                return Err(SourceParseError::LocalUnauthorized);
             }
 
             // Read and parse local file
             let content = match explode_conf(&link).await {
                 Ok(content) => content,
-                Err(e) => return Err(format!("Failed to load local file: {}", e)),
+                Err(_) => return Err(SourceParseError::LocalUnavailable),
             };
             let result = explode_conf_content(&content, &mut nodes);
             if result > 0 {
@@ -233,7 +254,7 @@ pub async fn add_nodes(
                 all_nodes.append(&mut nodes);
                 Ok(())
             } else {
-                Err("Invalid configuration file".to_string())
+                Err(SourceParseError::InvalidLocal)
             }
         }
         ConfType::Embedded => {
@@ -245,11 +266,11 @@ pub async fn add_nodes(
 
             let (parse_count, mut parsed_nodes) = match result {
                 Ok((count, parsed_nodes)) => (count, parsed_nodes),
-                Err(e) => return Err(format!("Failed to load embedded resource: {}", e)),
+                Err(_) => return Err(SourceParseError::EmbeddedUnavailable),
             };
 
             if parse_count <= 0 {
-                return Err("Invalid embedded configuration".to_string());
+                return Err(SourceParseError::InvalidEmbedded);
             }
 
             if let (Some(stream_rules_unwrapped), Some(time_rules_unwrapped)) =
@@ -283,7 +304,7 @@ pub async fn add_nodes(
             // Handle direct link to a single proxy
             if explode(&link, &mut node) {
                 if node.proxy_type == crate::models::ProxyType::Unknown {
-                    return Err("No valid link found".to_string());
+                    return Err(SourceParseError::InvalidLink);
                 }
                 node.group_id = group_id;
                 if !custom_group.is_empty() {
@@ -292,7 +313,7 @@ pub async fn add_nodes(
                 all_nodes.push(node);
                 Ok(())
             } else {
-                Err("No valid link found".to_string())
+                Err(SourceParseError::InvalidLink)
             }
         }
     }

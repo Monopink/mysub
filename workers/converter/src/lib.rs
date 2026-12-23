@@ -1,30 +1,43 @@
 use md5::{Digest, Md5};
-use std::collections::HashMap;
-use std::sync::OnceLock;
 use mysub::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
 use mysub::update_settings_from_content;
 use mysub::Settings;
 use mysub::SubconverterTarget;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 use worker::*;
 
 static PREF_READY: OnceLock<bool> = OnceLock::new();
 static CONVERSION_REVISION: OnceLock<String> = OnceLock::new();
 static DEFAULT_PREF_CONTENT: &str = include_str!("../../../base/config/my-sub-pref.ini");
-static SOURCE_UA_HEADER: &str = "x-source-user-agent";
 static SUBSCRIPTION_URL_HEADER: &str = "x-subscription-url";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedSource {
+    url: String,
+    node_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedConversionRequest {
+    query: String,
+    sources: Vec<ManagedSource>,
+    source_user_agent: String,
+    quanx_mitm: Option<QuanxMitm>,
+}
 
 fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({ "error": message }))?.with_status(status))
 }
 
-fn build_upstream_request_headers(req: &Request) -> HashMap<String, String> {
+fn build_upstream_request_headers(source_user_agent: &str) -> HashMap<String, String> {
     let mut headers = HashMap::new();
-    if let Ok(Some(source_ua)) = req.headers().get(SOURCE_UA_HEADER) {
-        let source_ua = source_ua.trim();
-        if !source_ua.is_empty() {
-            headers.insert("User-Agent".to_string(), source_ua.to_string());
-            return headers;
-        }
+    let source_user_agent = source_user_agent.trim();
+    if !source_user_agent.is_empty() {
+        headers.insert("User-Agent".to_string(), source_user_agent.to_string());
     }
     headers
 }
@@ -80,8 +93,12 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     if !matches!(url.path(), "/sub" | "/targets" | "/target/resolve") {
         return error_response("not found", 404);
     }
-    let managed = url.path() == "/sub" && req.method() == Method::Post;
-    if req.method() != Method::Get && !managed {
+    let valid_method = match url.path() {
+        "/sub" => req.method() == Method::Post,
+        "/targets" | "/target/resolve" => req.method() == Method::Get,
+        _ => false,
+    };
+    if !valid_method {
         return error_response("method not allowed", 405);
     }
 
@@ -117,43 +134,55 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         return error_response(&format!("converter settings unavailable: {err}"), 500);
     }
 
-    let (encoded_query, mitm) = if managed {
-        let mut body = match req.json::<serde_json::Value>().await {
+    let managed_request = {
+        let body = match req.json::<ManagedConversionRequest>().await {
             Ok(body) => body,
             Err(_) => return error_response("invalid conversion request", 400),
         };
-        let Some(encoded_query) = body["query"].as_str().map(str::to_owned) else {
+        if body.sources.is_empty()
+            || body.source_user_agent.trim().is_empty()
+            || body.source_user_agent.contains('\r')
+            || body.source_user_agent.contains('\n')
+        {
             return error_response("invalid conversion request", 400);
-        };
-        let mitm: QuanxMitm = match serde_json::from_value(body["quanxMitm"].take()) {
-            Ok(mitm) => mitm,
-            Err(_) => return error_response("invalid Quantumult X MITM credentials", 400),
-        };
-        (encoded_query, Some(mitm))
-    } else {
-        (url.query().unwrap_or("").to_owned(), None)
+        }
+        body
     };
-    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(&encoded_query) {
+    let mut query = match serde_urlencoded::from_str::<SubconverterQuery>(&managed_request.query) {
         Ok(q) => q,
-        Err(_) if managed => return error_response("invalid conversion request", 400),
-        Err(err) => return error_response(&format!("invalid query: {err}"), 400),
+        Err(_) => return error_response("invalid conversion request", 400),
     };
+    query.managed_source_urls = managed_request
+        .sources
+        .iter()
+        .map(|source| source.url.clone())
+        .collect();
+    query.managed_source_names = managed_request
+        .sources
+        .iter()
+        .map(|source| source.node_name.clone())
+        .collect();
 
     query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
-    if query.request_headers.is_none() {
-        let upstream_headers = build_upstream_request_headers(&req);
-        if !upstream_headers.is_empty() {
-            query.request_headers = Some(upstream_headers);
-        }
-    }
+    let mut upstream_headers = query.request_headers.take().unwrap_or_default();
+    upstream_headers.retain(|key, _| !key.eq_ignore_ascii_case("user-agent"));
+    upstream_headers.extend(build_upstream_request_headers(
+        &managed_request.source_user_agent,
+    ));
+    query.request_headers = Some(upstream_headers);
 
     let public_url = req
         .headers()
         .get(SUBSCRIPTION_URL_HEADER)?
         .unwrap_or_else(|| url.to_string());
-    let result = match sub_process_with_quanx_mitm(Some(public_url), query, mitm.as_ref()).await {
+    let result = match sub_process_with_quanx_mitm(
+        Some(public_url),
+        query,
+        managed_request.quanx_mitm.as_ref(),
+    )
+    .await
+    {
         Ok(resp) => resp,
-        Err(_) if managed => return error_response("Quantumult X conversion failed", 500),
         Err(err) => return error_response(&format!("conversion failed: {err}"), 500),
     };
 
@@ -166,12 +195,12 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     for (key, value) in result.headers {
         let _ = response.headers_mut().set(&key, &value);
     }
-    response.headers_mut().set("x-sub-conversion-revision", conversion_revision(&env))?;
-    if managed {
-        response
-            .headers_mut()
-            .set("cache-control", "private, no-store")?;
-    }
+    response
+        .headers_mut()
+        .set("x-sub-conversion-revision", conversion_revision(&env))?;
+    response
+        .headers_mut()
+        .set("cache-control", "private, no-store")?;
 
     Ok(response)
 }

@@ -1,5 +1,6 @@
 use crate::models::{Proxy, SOCKS_DEFAULT_GROUP};
-use crate::utils::base64::url_safe_base64_decode;
+use crate::utils::url::url_decode;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::HashMap;
 use url::Url;
 
@@ -18,80 +19,19 @@ pub fn explode_socks(link: &str, node: &mut Proxy) -> bool {
 }
 
 /// Parse a v2rayN style socks link
-/// Format: socks://BASE64(username:password@server:port)#remarks
+/// Format: socks://<Base64-encoded user-info>@server:port#remarks
 fn parse_v2rayn_socks(link: &str, node: &mut Proxy) -> bool {
-    // Extract remarks if present
-    let mut remarks = String::new();
-    let mut trimmed_link = link.to_string();
-    if let Some(pos) = link.find('#') {
-        remarks = link[pos + 1..].to_string();
-        trimmed_link = link[..pos].to_string();
-    }
-
-    // Decode the base64 part
-    let decoded = url_safe_base64_decode(&trimmed_link[8..]);
-    if decoded.is_empty() {
+    let Some((server, port, username, password, mut remark)) = parse_socks_uri(link) else {
         return false;
+    };
+    if remark.is_empty() {
+        remark = format!("{server} ({port})");
     }
-
-    // Parse the decoded content
-    let mut username = String::new();
-    let mut password = String::new();
-    let mut _server = String::new();
-    let mut _port = 0;
-
-    if decoded.contains('@') {
-        let parts: Vec<&str> = decoded.split('@').collect();
-        if parts.len() < 2 {
-            return false;
-        }
-
-        // Parse userinfo
-        let userinfo: Vec<&str> = parts[0].split(':').collect();
-        if userinfo.len() < 2 {
-            return false;
-        }
-        username = userinfo[0].to_string();
-        password = userinfo[1].to_string();
-
-        // Parse server and port
-        let server_port: Vec<&str> = parts[1].split(':').collect();
-        if server_port.len() < 2 {
-            return false;
-        }
-        _server = server_port[0].to_string();
-        _port = match server_port[1].parse::<u16>() {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-    } else {
-        // No authentication, just server and port
-        let server_port: Vec<&str> = decoded.split(':').collect();
-        if server_port.len() < 2 {
-            return false;
-        }
-        _server = server_port[0].to_string();
-        _port = match server_port[1].parse::<u16>() {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-    }
-
-    if _port == 0 {
-        return false;
-    }
-
-    // Use default remark if none provided
-    if remarks.is_empty() {
-        remarks = format!("{} ({})", _server, _port);
-    }
-
-    // Create the proxy object
     *node = Proxy::socks_construct(
         SOCKS_DEFAULT_GROUP,
-        &remarks,
-        &_server,
-        _port,
+        &remark,
+        &server,
+        port,
         &username,
         &password,
         None,
@@ -101,6 +41,51 @@ fn parse_v2rayn_socks(link: &str, node: &mut Proxy) -> bool {
     );
 
     true
+}
+
+fn parse_socks_uri(link: &str) -> Option<(String, u16, String, String, String)> {
+    let body = link.strip_prefix("socks://")?;
+    let (authority, encoded_remark) = body.split_once('#').unwrap_or((body, ""));
+    let remark = url_decode(encoded_remark);
+    let (encoded_credentials, address) = match authority.split_once('@') {
+        Some((credentials, address)) => (Some(credentials), address),
+        None => (None, authority),
+    };
+    if address.contains('@') {
+        return None;
+    }
+
+    let (username, secret) = match encoded_credentials {
+        Some(encoded) => {
+            let decoded = STANDARD.decode(encoded).ok()?;
+            let decoded = String::from_utf8(decoded).ok()?;
+            let (username, secret) = decoded.split_once(':')?;
+            if username.is_empty() || secret.is_empty() {
+                return None;
+            }
+            (username.to_string(), secret.to_string())
+        }
+        None => (String::new(), String::new()),
+    };
+
+    let (server, port) = parse_socks_address(address)?;
+    Some((server, port, username, secret, remark))
+}
+
+fn parse_socks_address(address: &str) -> Option<(String, u16)> {
+    let url = Url::parse(&format!("socks://{address}")).ok()?;
+    if (!url.path().is_empty() && url.path() != "/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?.to_string();
+    let port = url.port()?;
+    if host.is_empty() || port == 0 {
+        return None;
+    }
+    Some((host, port))
 }
 
 /// Parse a Telegram style socks link
@@ -161,4 +146,45 @@ fn parse_telegram_socks(link: &str, node: &mut Proxy) -> bool {
     );
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explode_socks;
+    use crate::models::Proxy;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    #[test]
+    fn parses_base64_encoded_credentials() {
+        let credentials = STANDARD.encode("username:secret");
+        let link = format!("socks://{credentials}@win.example:39054#Thailand-1");
+        let mut proxy = Proxy::default();
+
+        assert!(explode_socks(&link, &mut proxy));
+    }
+
+    #[test]
+    fn parses_unauthenticated_node() {
+        let mut proxy = Proxy::default();
+
+        assert!(explode_socks(
+            "socks://win.example:39054#Thailand-1",
+            &mut proxy
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_credentials_and_extra_at_signs() {
+        let credentials = STANDARD.encode("username:secret");
+        let mut proxy = Proxy::default();
+
+        assert!(!explode_socks(
+            "socks://not-encoded@win.example:39054#Thailand-1",
+            &mut proxy
+        ));
+        assert!(!explode_socks(
+            &format!("socks://{credentials}@extra@win.example:39054#Thailand-1"),
+            &mut proxy
+        ));
+    }
 }

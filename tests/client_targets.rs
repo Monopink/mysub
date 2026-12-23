@@ -309,7 +309,7 @@ async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
     std::fs::write(&override_base, "[General]\ndns-server = system").unwrap();
     let invalid = sub_process(None, query.clone()).await.unwrap();
     assert_eq!(invalid.status_code, 500);
-    assert!(invalid.content.contains("Shadowrocket"));
+    assert_eq!(invalid.content, "Conversion failed");
     std::fs::write(&override_base, "{% broken-template %}").unwrap();
     for target in ["shadowrocket", "auto"] {
         query.target = Some(target.into());
@@ -337,11 +337,7 @@ async fn client_delivery_uses_dedicated_targets_and_template_inheritance() {
         query.target = Some(target.into());
         let failed = sub_process(None, query.clone()).await.unwrap();
         assert_eq!(failed.status_code, 500, "{}", failed.content);
-        assert!(
-            failed.content.contains("shadowrocket rule base"),
-            "{}",
-            failed.content
-        );
+        assert_eq!(failed.content, "Conversion failed");
     }
     query.list = Some(true);
     for target in ["shadowrocket", "auto", "surge", "clash"] {

@@ -13,14 +13,14 @@ use crate::models::{
     ExtraSettings, Proxy, ProxyGroupConfigs, RegexMatchConfig, RulesetContent, SubconverterTarget,
 };
 use crate::parser::parse_settings::ParseSettings;
-use crate::parser::subparser::add_nodes;
+use crate::parser::subparser::{add_nodes, SourceParseError};
 use crate::resources::{load_text, resource_exists, ResourceLoadOptions};
 use crate::rulesets::ruleset::prepare_rulesets;
 use crate::utils::file_get_async;
 use crate::utils::http::parse_proxy;
 use crate::{Settings, TemplateArgs};
 use case_insensitive_string::CaseInsensitiveString;
-use log::{debug, error, info, warn};
+use log::{error, info, warn};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -46,6 +46,7 @@ pub struct SubconverterConfig {
     pub target: SubconverterTarget,
     /// URLs to parse
     pub urls: Vec<String>,
+    pub source_names: Vec<Option<String>>,
     /// URLs to insert
     pub insert_urls: Vec<String>,
     /// Whether to prepend inserted nodes
@@ -117,6 +118,7 @@ impl SubconverterConfigBuilder {
             config: SubconverterConfig {
                 target: SubconverterTarget::Clash,
                 urls: Vec::new(),
+                source_names: Vec::new(),
                 insert_urls: Vec::new(),
                 prepend_insert: false,
                 group_name: None,
@@ -177,6 +179,11 @@ impl SubconverterConfigBuilder {
     /// Set URLs to parse
     pub fn urls(&mut self, urls: Vec<String>) -> &mut Self {
         self.config.urls = urls;
+        self
+    }
+
+    pub fn source_names(&mut self, source_names: Vec<Option<String>>) -> &mut Self {
+        self.config.source_names = source_names;
         self
     }
 
@@ -579,8 +586,92 @@ pub struct SubconverterResult {
 pub(crate) enum ConversionError {
     #[error("{0}")]
     Failed(String),
+    #[error("source {position}: {reason}")]
+    Source {
+        group: SourceGroup,
+        position: usize,
+        reason: SourceParseError,
+    },
+    #[error("no nodes were found")]
+    NoNodes,
     #[error("required rulesets unavailable")]
     Rulesets(HashMap<String, String>),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SourceGroup {
+    Main,
+    Insert,
+}
+
+impl SourceGroup {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Insert => "insert",
+        }
+    }
+}
+
+impl ConversionError {
+    pub(crate) fn diagnostic(
+        &self,
+    ) -> Option<(
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        Option<usize>,
+        Option<u16>,
+    )> {
+        match self {
+            Self::Source {
+                group,
+                position,
+                reason,
+            } => {
+                let (code, stage, upstream_status) = match reason {
+                    SourceParseError::FetchFailed => ("SOURCE_FETCH_FAILED", "fetch", None),
+                    SourceParseError::HttpStatus(status) => {
+                        ("SOURCE_HTTP_ERROR", "fetch", Some(*status))
+                    }
+                    SourceParseError::InvalidSubscription => {
+                        ("SOURCE_CONTENT_INVALID", "parse", None)
+                    }
+                    SourceParseError::EmptySubscription => ("SOURCE_EMPTY", "parse", None),
+                    SourceParseError::LocalUnauthorized => ("SOURCE_UNAUTHORIZED", "load", None),
+                    SourceParseError::LocalUnavailable | SourceParseError::EmbeddedUnavailable => {
+                        ("SOURCE_UNAVAILABLE", "load", None)
+                    }
+                    SourceParseError::InvalidLocal | SourceParseError::InvalidEmbedded => {
+                        ("SOURCE_CONTENT_INVALID", "parse", None)
+                    }
+                    SourceParseError::ScriptUnsupported => ("SOURCE_UNSUPPORTED", "parse", None),
+                    SourceParseError::InvalidLink => ("INVALID_SOURCE_LINK", "parse", None),
+                };
+                Some((
+                    code,
+                    stage,
+                    Some(group.as_str()),
+                    Some(*position),
+                    upstream_status,
+                ))
+            }
+            Self::NoNodes => Some(("NO_NODES", "convert", None, None, None)),
+            Self::Failed(_) | Self::Rulesets(_) => None,
+        }
+    }
+
+    pub(crate) fn status_code(&self) -> u16 {
+        match self {
+            Self::Source {
+                reason: SourceParseError::FetchFailed | SourceParseError::HttpStatus(_),
+                ..
+            } => 502,
+            Self::Source { .. } | Self::NoNodes => 422,
+            Self::Failed(_) => 500,
+            Self::Rulesets(_) => 502,
+        }
+    }
 }
 
 impl From<String> for ConversionError {
@@ -622,13 +713,13 @@ impl Default for ParseOptions {
 ///
 /// # Returns
 /// * `Ok(Vec<Proxy>)` - The parsed proxies
-/// * `Err(String)` - Error message if parsing fails
+/// * `Err(SourceParseError)` - Safe reason if parsing fails
 pub async fn parse_subscription(
     url: &str,
     options: ParseOptions,
     group_id: i32,
     request_headers: &Option<HashMap<String, String>>,
-) -> Result<(Vec<Proxy>, Option<String>), String> {
+) -> Result<(Vec<Proxy>, Option<String>), SourceParseError> {
     // Create a new parse settings instance
     let mut parse_settings = ParseSettings::default();
 
@@ -803,7 +894,6 @@ mod tests {
                 .is_err());
         }
     }
-
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -940,17 +1030,21 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     if !config.insert_urls.is_empty() {
         let mut group_id = -1;
         info!("Fetching node data from insert URLs");
-        for url in &config.insert_urls {
-            debug!("Parsing insert URL: {}", url);
+        for (index, url) in config.insert_urls.iter().enumerate() {
             match parse_subscription(url, opts.clone(), group_id, &config.request_headers).await {
                 Ok((mut parsed_nodes, _sub_info)) => {
                     info!("Found {} nodes from insert URL", parsed_nodes.len());
                     insert_nodes.append(&mut parsed_nodes);
                 }
-                Err(e) => {
-                    warn!("Failed to parse insert URL '{}': {}", url, e);
+                Err(reason) => {
+                    let failure = ConversionError::Source {
+                        group: SourceGroup::Insert,
+                        position: index + 1,
+                        reason,
+                    };
+                    warn!("{failure}");
                     if !global.skip_failed_links {
-                        return Err(format!("Failed to parse insert URL '{}': {}", url, e).into());
+                        return Err(failure);
                     }
                 }
             }
@@ -961,18 +1055,27 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     let mut group_id = 0;
     // Parse main URLs
     info!("Fetching node data from main URLs");
-    for url in &config.urls {
-        debug!("Parsing URL: {}", url);
+    for (index, url) in config.urls.iter().enumerate() {
         match parse_subscription(url, opts.clone(), group_id, &config.request_headers).await {
             Ok((mut parsed_nodes, sub_info)) => {
+                if let Some(name) = config.source_names.get(index).and_then(Option::as_ref) {
+                    for node in &mut parsed_nodes {
+                        node.remark.clone_from(name);
+                    }
+                }
                 info!("Found {} nodes from URL", parsed_nodes.len());
                 nodes.append(&mut parsed_nodes);
                 main_source_sub_infos.push(sub_info);
             }
-            Err(e) => {
-                error!("Failed to parse URL '{}': {}", url, e);
+            Err(reason) => {
+                let failure = ConversionError::Source {
+                    group: SourceGroup::Main,
+                    position: index + 1,
+                    reason,
+                };
+                error!("{failure}");
                 if !global.skip_failed_links {
-                    return Err(format!("Failed to parse URL '{}': {}", url, e).into());
+                    return Err(failure);
                 }
             }
         }
@@ -981,7 +1084,7 @@ pub(crate) async fn subconverter_with_quanx_mitm(
 
     // Exit if found nothing
     if nodes.is_empty() && insert_nodes.is_empty() {
-        return Err("No nodes were found!".to_string().into());
+        return Err(ConversionError::NoNodes);
     }
 
     // Merge insert nodes and main nodes
