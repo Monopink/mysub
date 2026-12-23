@@ -46,7 +46,6 @@ pub struct SubconverterConfig {
     pub target: SubconverterTarget,
     /// URLs to parse
     pub urls: Vec<String>,
-    pub source_names: Vec<Option<String>>,
     /// URLs to insert
     pub insert_urls: Vec<String>,
     /// Whether to prepend inserted nodes
@@ -118,7 +117,6 @@ impl SubconverterConfigBuilder {
             config: SubconverterConfig {
                 target: SubconverterTarget::Clash,
                 urls: Vec::new(),
-                source_names: Vec::new(),
                 insert_urls: Vec::new(),
                 prepend_insert: false,
                 group_name: None,
@@ -179,11 +177,6 @@ impl SubconverterConfigBuilder {
     /// Set URLs to parse
     pub fn urls(&mut self, urls: Vec<String>) -> &mut Self {
         self.config.urls = urls;
-        self
-    }
-
-    pub fn source_names(&mut self, source_names: Vec<Option<String>>) -> &mut Self {
-        self.config.source_names = source_names;
         self
     }
 
@@ -1058,11 +1051,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     for (index, url) in config.urls.iter().enumerate() {
         match parse_subscription(url, opts.clone(), group_id, &config.request_headers).await {
             Ok((mut parsed_nodes, sub_info)) => {
-                if let Some(name) = config.source_names.get(index).and_then(Option::as_ref) {
-                    for node in &mut parsed_nodes {
-                        node.remark.clone_from(name);
-                    }
-                }
                 info!("Found {} nodes from URL", parsed_nodes.len());
                 nodes.append(&mut parsed_nodes);
                 main_source_sub_infos.push(sub_info);

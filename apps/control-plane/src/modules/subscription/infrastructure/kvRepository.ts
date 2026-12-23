@@ -129,7 +129,6 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
       name: input.name ?? current?.name ?? input.id,
       enabled: input.enabled ?? current?.enabled ?? true,
       url: input.url ?? current?.url ?? "",
-      tags: input.tags ?? current?.tags ?? [],
       updatedAt: nowIso(),
     };
     await kvSetJson(KV_KEYS.source(merged.id), merged);

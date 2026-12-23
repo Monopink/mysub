@@ -46,6 +46,8 @@ const loadKeys = await compileModule("../src/modules/subscription/infrastructure
 const loadHttp = await compileModule("../src/modules/subscription/interface/http.ts");
 const loadRepository = await compileModule("../src/modules/subscription/infrastructure/kvRepository.ts");
 const loadRenderer = await compileModule("../src/modules/subscription/interface/subscriptionRender.ts");
+const loadDiagnostics = await compileModule("../src/modules/subscription/interface/conversionDiagnostics.ts");
+const loadAliasRoute = await compileModule("../src/app/[alias]/route.ts");
 const loadMitmAdmin = await compileModule("../src/app/api/admin/aliases/[alias]/quantumult-x/route.ts");
 const loadQuery = await compileModule("../src/modules/subscription/application/pullLogs.ts");
 const rules = loadRules({
@@ -85,7 +87,6 @@ function createResolved() {
       name: "Airport",
       enabled: true,
       url: "https://source.example/sub",
-      tags: [],
       updatedAt: "2026-12-10T00:00:00.000Z",
     }],
   };
@@ -113,6 +114,7 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
     "@/modules/subscription/infrastructure/kvKeys": keys,
     "@/modules/subscription/infrastructure/kvClient": kv,
     "@/modules/subscription/interface/http": http,
+    "@/modules/subscription/interface/conversionDiagnostics": loadDiagnostics(),
     "@/modules/subscription/interface/container": {
       getSubscriptionService: () => ({
         resolveAlias: async () => {
@@ -127,7 +129,8 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
         env: {
           CONVERTER_SERVICE: {
             fetch: async (...args) => {
-              const url = new URL(args[0]);
+              const [input, init = {}] = args;
+              const url = new URL(input);
               if (url.pathname === "/target/resolve") {
                 if (select) return select(...args);
                 // Converter contract fixture; matching/version tests live in Rust.
@@ -149,8 +152,11 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
                 });
               }
               conversions += 1;
+              const managed = init.method === "POST" ? JSON.parse(init.body) : null;
+              const conversionUrl = new URL(url);
+              if (managed) conversionUrl.search = managed.query;
               const result = convert
-                ? await convert(...args)
+                ? await convert(conversionUrl.toString(), init, managed, url.toString())
                 : new Response("proxies: []\n", {
                     headers: { "content-type": "application/yaml" },
                   });
@@ -189,17 +195,17 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   let conversionFails = false;
   const fixture = setup({
     resolved,
-    convert: (url, init) => {
-      calls.push({ url, init });
+    convert: (url, init, managed, serviceUrl) => {
+      calls.push({ url: serviceUrl, init });
       if (conversionFails) return new Response(credentials.p12, { status: 500 });
-      if (init.method === "POST") return new Response(credentials.passphrase);
+      if (JSON.parse(init.body).quanxMitm) return new Response(credentials.passphrase);
       return new Response(new URL(url).searchParams.get("list") === "true" ? "node fixture" : "template fixture");
     },
   });
   const aliasUrl = "https://sub.example/phone";
   const fullUrl = `${aliasUrl}?target=quanx&list=false`;
   const initial = await fixture.request(undefined, fullUrl);
-  assert.equal(initial.headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(initial);
   assert.equal(await initial.text(), "template fixture");
   const fullCacheKey = keys.KV_KEYS.subCache("phone", "quanx", false);
   const originalCache = fixture.stored.get(fullCacheKey);
@@ -210,7 +216,7 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   assert.equal(response.status, 200);
   assert.equal(await response.text(), credentials.passphrase);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
-  assert.equal(response.headers.get("x-sub-cache"), null);
+  assertNoAliasDiagnostics(response);
   assert.equal(calls[1].url, "https://converter.internal/sub");
   assert.equal(calls[1].init.method, "POST");
   assert.equal(new Headers(calls[1].init.headers).get("x-subscription-url"), aliasUrl);
@@ -223,23 +229,22 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   assert.equal(calls[2].init.method, "POST");
   const nodes = await fixture.request(undefined, `${aliasUrl}?target=quanx&list=true`);
   assert.equal(await nodes.text(), "node fixture");
-  assert.equal(calls[3].init.method, "GET");
-  assert.equal(calls[3].init.body, undefined);
+  assert.equal(calls[3].init.method, "POST");
+  assert.equal(JSON.parse(calls[3].init.body).quanxMitm, undefined);
   const otherTarget = await fixture.request(undefined, `${aliasUrl}?target=clash&list=false`);
   assert.equal(await otherTarget.text(), "template fixture");
-  assert.equal(calls[4].init.method, "GET");
-  assert.equal(calls[4].init.body, undefined);
+  assert.equal(calls[4].init.method, "POST");
+  assert.equal(JSON.parse(calls[4].init.body).quanxMitm, undefined);
   assert.equal(fixture.stored.get(fullCacheKey), originalCache);
   assert.ok(![...fixture.stored.values()].join("").includes(credentials.passphrase));
   conversionFails = true;
   const failed = await fixture.request(undefined, fullUrl);
-  assert.equal(failed.status, 502);
-  assert.equal((await failed.json()).error, "Quantumult X configuration conversion failed");
+  await assertOpaqueFailure(failed);
   assert.equal(fixture.conversions, 6);
   assert.ok(!JSON.stringify(await fixture.logs()).includes(credentials.p12));
   delete resolved.alias.quanxMitm;
   const cleared = await fixture.request(undefined, fullUrl);
-  assert.equal(cleared.headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(cleared);
   assert.equal(await cleared.text(), "template fixture");
 });
 
@@ -299,6 +304,50 @@ function assertSnapshot(log, status) {
   assert.equal(log.nodeList, false);
 }
 
+function assertNoAliasDiagnostics(response) {
+  assert.equal(response.headers.get("x-request-id"), null);
+  assert.equal(response.headers.get("x-sub-cache"), null);
+  assert.equal(response.headers.get("subscription-userinfo"), null);
+  for (const name of [
+    "x-sub-error-code",
+    "x-sub-error-stage",
+    "x-sub-error-source-group",
+    "x-sub-error-source-index",
+    "x-sub-error-upstream-status",
+    "x-sub-ruleset-total",
+    "x-sub-ruleset-inline",
+    "x-sub-ruleset-fetch-ok",
+    "x-sub-ruleset-fetch-fail",
+    "x-sub-ruleset-fail-sample",
+    "x-sub-conversion-revision",
+    "x-sub-target",
+  ]) {
+    assert.equal(response.headers.get(name), null, `unexpected public header: ${name}`);
+  }
+}
+
+async function assertOpaqueFailure(response, status = 500, body = "") {
+  assert.equal(response.status, status);
+  assert.equal(await response.text(), body);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assertNoAliasDiagnostics(response);
+}
+
+test("unsupported alias methods use the same opaque failure response", async () => {
+  const route = loadAliasRoute({
+    "@/modules/subscription/interface/subscriptionRender": {
+      renderAliasSubscription: async () => new Response("subscription config"),
+      aliasFailureResponse: () => new Response(null, {
+        status: 500,
+        headers: { "cache-control": "no-store", "content-length": "0" },
+      }),
+    },
+  });
+  for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    await assertOpaqueFailure(await route[method]());
+  }
+});
+
 test("request target/list overrides Profile without exposing source or Config overrides", async () => {
   const resolved = createResolved();
   resolved.profile.target = "clash";
@@ -306,7 +355,11 @@ test("request target/list overrides Profile without exposing source or Config ov
   const calls = [];
   const app = setup({ resolved, convert: async (input, init) => {
     const url = new URL(input);
-    calls.push({ params: url.searchParams, headers: new Headers(init.headers) });
+    calls.push({
+      params: url.searchParams,
+      headers: new Headers(init.headers),
+      body: JSON.parse(init.body),
+    });
     return new Response(url.searchParams.get("list") === "true" ? "node list" : "full config");
   } });
   const url = "https://sub.example/phone?target=quanx&list=false&url=https://bad.example/sub&config=https://bad.example/config";
@@ -315,7 +368,11 @@ test("request target/list overrides Profile without exposing source or Config ov
   })).text(), "full config");
   assert.equal(calls[0].params.get("target"), "quanx");
   assert.equal(calls[0].params.get("list"), "false");
-  assert.equal(calls[0].params.get("url"), resolved.sources[0].url);
+  assert.equal(calls[0].params.has("url"), false);
+  assert.deepEqual(calls[0].body.sources, [{
+    url: resolved.sources[0].url,
+  }]);
+  assert.equal(calls[0].body.sourceUserAgent, "clash.meta");
   assert.equal(calls[0].params.get("config"), resolved.template.ref);
   assert.equal(calls[0].params.get("rename"), "HK@Hong Kong");
   assert.equal(calls[0].headers.get("x-subscription-url"), "https://sub.example/phone");
@@ -334,10 +391,10 @@ test("one alias isolates node-list and full-config caches and snapshots on hits"
   const app = setup({ resolved, convert: async (input) => {
     return new Response(new URL(input).searchParams.get("list") === "true" ? "nodes" : "config");
   } });
-  for (const [list, expected] of [[false, "miss"], [true, "miss"], [false, "hit"], [true, "hit"]]) {
+  for (const list of [false, true, false, true]) {
     const response = await app.request("unmapped-client", `https://sub.example/phone?target=quanx&list=${list}`);
     assert.equal(await response.text(), list ? "nodes" : "config");
-    assert.equal(response.headers.get("x-sub-cache"), expected);
+    assertNoAliasDiagnostics(response);
   }
   assert.equal(app.conversions, 2);
   assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "quanx", false)));
@@ -364,14 +421,18 @@ test("alias query supports Auto and inherits saved node-list mode when absent", 
   assert.equal(log.targetSource, "user-agent");
   assert.equal(log.target, "shadowrocket");
   assert.equal(log.nodeList, true);
-  assert.equal((await app.request("unknown-client", "https://sub.example/phone?target=auto")).status, 400);
+  await assertOpaqueFailure(
+    await app.request("unknown-client", "https://sub.example/phone?target=auto"),
+    400,
+    "Invalid target!"
+  );
   assert.equal(app.conversions, 1);
 });
 
 test("invalid or ambiguous public overrides fail before conversion", async () => {
   for (const query of ["list=maybe", "list=", "list=true&list=false", "target=quanx&target=clash"]) {
     const app = setup();
-    assert.equal((await app.request(undefined, `https://sub.example/phone?${query}`)).status, 400);
+    await assertOpaqueFailure(await app.request(undefined, `https://sub.example/phone?${query}`), 400);
     assert.equal(app.conversions, 0);
     const [log] = await app.logs();
     assert.equal(log.status, 400);
@@ -382,7 +443,11 @@ test("invalid or ambiguous public overrides fail before conversion", async () =>
     assert.equal(new URL(input).searchParams.get("target"), "unsupported");
     return Response.json({ error: "Invalid target!" }, { status: 400 });
   } });
-  assert.equal((await app.request(undefined, "https://sub.example/phone?target=unsupported")).status, 400);
+  await assertOpaqueFailure(
+    await app.request(undefined, "https://sub.example/phone?target=unsupported"),
+    400,
+    "Invalid target!"
+  );
   assert.equal(app.conversions, 0);
 });
 
@@ -393,9 +458,9 @@ test("origin-dependent output cannot reuse another host's cached node resource U
     return new Response(new Headers(init.headers).get("x-subscription-url"));
   } });
   assert.equal(await (await app.request()).text(), "https://sub.example/phone");
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request());
   const second = await app.request(undefined, "https://another.example/phone");
-  assert.equal(second.headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(second);
   assert.equal(await second.text(), "https://another.example/phone");
   assert.equal(app.conversions, 2);
 });
@@ -425,17 +490,17 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
   const app = setup({ convert: async (input, init) => {
     const url = new URL(input);
     calls.push({ target: url.searchParams.get("target"), version: url.searchParams.get("ver"),
-      sourceUa: new Headers(init.headers).get("x-source-user-agent") });
+      sourceUa: JSON.parse(init.body).sourceUserAgent });
     return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : SHADOWROCKET_CONFIG);
   }});
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(await app.request());
   const rocket = await app.request(SHADOWROCKET_UA);
-  assert.equal(rocket.headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(rocket);
   assert.equal(rocket.headers.get("vary"), "User-Agent");
   assert.match(rocket.headers.get("cache-control"), /no-store/);
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request());
   assert.equal(await rocket.text(), SHADOWROCKET_CONFIG);
-  assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
   assert.deepEqual(calls, [
     { target: "clash", version: null, sourceUa: "clash.meta" },
     { target: "shadowrocket", version: null, sourceUa: "clash.meta" },
@@ -501,8 +566,8 @@ test("fixed Surge defaults to version 3 and is never overridden by Shadowrocket 
   } });
   assert.equal(await (await app.request("Mozilla/5.0")).text(), "surge");
   assert.equal(await (await app.request(SHADOWROCKET_UA)).text(), "surge");
-  assert.equal((await app.request("Mozilla/5.0")).headers.get("x-sub-cache"), "hit");
-  assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request("Mozilla/5.0"));
+  assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
   assert.deepEqual(calls, [["surge", "3"]]);
   const logs = await app.logs();
   assert.ok(logs.every((log) => log.target === "surge" && log.targetSource === "fixed"));
@@ -511,7 +576,7 @@ test("fixed Surge defaults to version 3 and is never overridden by Shadowrocket 
 
 test("conversion errors retain the attempted target without changing formats", async () => {
   const app = setup({ convert: async () => new Response("base failed", { status: 500 }) });
-  assert.equal((await app.request(SHADOWROCKET_UA)).status, 500);
+  await assertOpaqueFailure(await app.request(SHADOWROCKET_UA));
   assert.equal(app.conversions, 1);
   const [log] = await app.logs();
   assert.equal(log.target, "shadowrocket");
@@ -529,7 +594,7 @@ test("Shadowrocket does not reuse alias-only or mixed caches", async () => {
     }));
   }
   const response = await app.request(SHADOWROCKET_UA);
-  assert.equal(response.headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(response);
   assert.equal(await response.text(), config);
   assert.equal(app.conversions, 1);
   assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
@@ -552,10 +617,10 @@ test("fixed and Auto Shadowrocket invalidate cached INI after the output contrac
     cache.body = "[General]\n[Proxy]\n[Rule]\n";
     app.stored.set(key, JSON.stringify(cache));
     const refreshed = await app.request(SHADOWROCKET_UA);
-    assert.equal(refreshed.headers.get("x-sub-cache"), "miss");
+    assertNoAliasDiagnostics(refreshed);
     assert.equal(await refreshed.text(), SHADOWROCKET_CONFIG);
     assert.equal(app.conversions, 2);
-    assert.equal((await app.request(SHADOWROCKET_UA)).headers.get("x-sub-cache"), "hit");
+    assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
     const logs = await app.logs();
     assert.ok(logs.every((log) => log.target === "shadowrocket" && log.requestedTarget === target));
   }
@@ -566,18 +631,44 @@ test("Config changes invalidate a previously cached representation", async () =>
   const app = setup({ resolved });
   await app.request();
   resolved.template.updatedAt = "2026-12-12T00:00:00.000Z";
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(await app.request());
   assert.equal(app.conversions, 2);
 });
 
 test("cache hits record the resolved Profile name and description", async () => {
   const app = setup();
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request());
+  assertNoAliasDiagnostics(await app.request());
   assert.equal(app.conversions, 1);
   const logs = await app.logs();
   assert.equal(logs.length, 2);
   logs.forEach((log) => assertSnapshot(log, 200));
+});
+
+test("successful alias responses only expose headers needed to deliver the config", async () => {
+  const app = setup({
+    convert: async () => new Response("profile config", {
+      headers: {
+        "content-type": "application/yaml",
+        "subscription-userinfo": "upload=123; download=456; total=789",
+        "x-request-id": "converter-request",
+        "x-sub-cache": "internal-cache-state",
+        "x-sub-ruleset-total": "4",
+        "x-sub-ruleset-fail-sample": "internal.example",
+      },
+    }),
+  });
+  const first = await app.request();
+  assert.equal(first.status, 200);
+  assert.equal(await first.text(), "profile config");
+  assert.equal(first.headers.get("content-type"), "application/yaml");
+  assert.equal(first.headers.get("vary"), "User-Agent");
+  assertNoAliasDiagnostics(first);
+  const second = await app.request();
+  assert.equal(second.status, 200);
+  assert.equal(await second.text(), "profile config");
+  assertNoAliasDiagnostics(second);
+  assert.equal(app.conversions, 1);
 });
 
 test("stale cache responses retain snapshots while refreshing in the background", async () => {
@@ -587,7 +678,7 @@ test("stale cache responses retain snapshots while refreshing in the background"
   const cache = JSON.parse(app.stored.get(cacheKey));
   cache.updatedAtMs = Date.now() - 600_000;
   app.stored.set(cacheKey, JSON.stringify(cache));
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "stale");
+  assertNoAliasDiagnostics(await app.request());
   await Promise.all(app.background);
   assert.equal(app.background.length, 1);
   const logs = await app.logs();
@@ -599,12 +690,13 @@ test("converter revisions invalidate full configurations and node lists", async 
   let revision = "a".repeat(32);
   const app = setup({ revision: () => revision });
   const nodes = "https://sub.example/phone?list=true";
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request(undefined, nodes)).headers.get("x-sub-cache"), "miss");
+  assertNoAliasDiagnostics(await app.request());
+  assertNoAliasDiagnostics(await app.request(undefined, nodes));
   revision = "b".repeat(32);
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request(undefined, nodes)).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request(undefined, nodes)).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request());
+  assertNoAliasDiagnostics(await app.request(undefined, nodes));
+  assertNoAliasDiagnostics(await app.request(undefined, nodes));
+  assert.equal(app.conversions, 4);
 });
 
 test("partial results and revision mismatches never replace a complete configuration", async () => {
@@ -621,14 +713,14 @@ test("partial results and revision mismatches never replace a complete configura
   const previous = JSON.stringify(entry);
   app.stored.set(key, previous);
   headers = { "x-sub-conversion-revision": revision, "x-sub-ruleset-fetch-fail": "1" };
-  assert.equal((await app.request()).headers.get("x-sub-cache"), "stale");
+  assertNoAliasDiagnostics(await app.request());
   await Promise.all(app.background);
   assert.equal(app.stored.get(key), previous);
   app.stored.delete(key);
-  assert.equal((await app.request()).status, 502);
+  await assertOpaqueFailure(await app.request());
   assert.equal(app.stored.has(key), false);
   headers = { "x-sub-conversion-revision": "b".repeat(32) };
-  assert.equal((await app.request()).status, 502);
+  await assertOpaqueFailure(await app.request());
   assert.equal(app.stored.has(key), false);
 });
 
@@ -636,7 +728,7 @@ test("missing sources still record the resolved identity", async () => {
   const resolved = createResolved();
   resolved.sources = [];
   const app = setup({ resolved });
-  assert.equal((await app.request()).status, 400);
+  await assertOpaqueFailure(await app.request(), 400);
   assert.equal(app.conversions, 0);
   const logs = await app.logs();
   assert.equal(logs.length, 1);
@@ -644,11 +736,71 @@ test("missing sources still record the resolved identity", async () => {
 });
 
 test("converter HTTP errors retain the resolved identity", async () => {
-  const app = setup({ convert: async () => new Response("conversion failed", { status: 502 }) });
-  assert.equal((await app.request()).status, 502);
+  const app = setup({ convert: async () => new Response("conversion failed", {
+    status: 502,
+    headers: {
+      "x-sub-error-code": "SOURCE_HTTP_ERROR",
+      "x-sub-error-stage": "fetch",
+      "x-sub-error-source-group": "main",
+      "x-sub-error-source-index": "1",
+      "x-sub-error-upstream-status": "500",
+    },
+  }) });
+  const response = await app.request();
+  await assertOpaqueFailure(response);
   const [log] = await app.logs();
-  assertSnapshot(log, 502);
-  assert.match(log.error, /upstream status 502/);
+  assertSnapshot(log, 500);
+  assert.equal(log.error, "Source returned an HTTP error (500)");
+  assert.equal(log.diagnostic.code, "SOURCE_HTTP_ERROR");
+  assert.equal(log.diagnostic.converterStatus, 502);
+  assert.equal(log.diagnostic.upstreamStatus, 500);
+  assert.equal(log.diagnostic.sourceId, "airport");
+  assert.equal(log.diagnostic.sourceName, "Airport");
+  assert.equal(log.diagnostic.sourceHost, "source.example");
+  assert.equal(log.diagnostic.sourcePort, undefined);
+  assert.ok(log.requestId);
+});
+
+test("converter 4xx statuses are preserved while only Invalid target text is exposed", async () => {
+  const invalidTargetApp = setup({
+    convert: async () => new Response("Invalid target!", { status: 400 }),
+  });
+  await assertOpaqueFailure(await invalidTargetApp.request(), 400, "Invalid target!");
+  assertSnapshot((await invalidTargetApp.logs())[0], 400);
+
+  const otherClientErrorApp = setup({
+    convert: async () => new Response("internal converter details", { status: 422 }),
+  });
+  await assertOpaqueFailure(await otherClientErrorApp.request(), 422);
+  assertSnapshot((await otherClientErrorApp.logs())[0], 422);
+});
+
+test("diagnostic headers preserve only validated fields", () => {
+  const { conversionFailureFromHeaders } = loadDiagnostics();
+  const sources = createResolved().sources;
+  const missingStatus = conversionFailureFromHeaders(new Headers({
+    "x-sub-error-code": "SOURCE_HTTP_ERROR",
+    "x-sub-error-stage": "fetch",
+    "x-sub-error-source-group": "main",
+    "x-sub-error-source-index": "1",
+  }), sources);
+  assert.equal(missingStatus.pullDiagnostic.code, "SOURCE_HTTP_ERROR");
+  assert.equal(missingStatus.pullDiagnostic.sourceId, "airport");
+  assert.equal(missingStatus.pullDiagnostic.upstreamStatus, undefined);
+
+  const invalidFields = conversionFailureFromHeaders(new Headers({
+    "x-sub-error-code": "UNRECOGNIZED_ERROR",
+    "x-sub-error-stage": "unknown-stage",
+    "x-sub-error-source-group": "unknown-group",
+    "x-sub-error-source-index": "0",
+    "x-sub-error-upstream-status": "not-a-status",
+  }), sources);
+  assert.equal(invalidFields.pullDiagnostic.code, "CONVERSION_FAILED");
+  assert.equal(invalidFields.pullDiagnostic.stage, "convert");
+  assert.equal(invalidFields.pullDiagnostic.sourceId, undefined);
+  assert.equal(invalidFields.pullDiagnostic.sourceIndex, undefined);
+  assert.equal(invalidFields.pullDiagnostic.sourceGroup, undefined);
+  assert.equal(invalidFields.pullDiagnostic.upstreamStatus, undefined);
 });
 
 test("converter timeouts retain the Profile and description instead of unknown", async () => {
@@ -657,17 +809,33 @@ test("converter timeouts retain the Profile and description instead of unknown",
       throw Object.assign(new Error("request aborted"), { name: "AbortError" });
     },
   });
-  assert.equal((await app.request()).status, 504);
+  await assertOpaqueFailure(await app.request());
   const [log] = await app.logs();
-  assertSnapshot(log, 504);
-  assert.match(log.error, /converter request timeout/);
+  assertSnapshot(log, 500);
+  assert.equal(log.error, "Alias conversion timed out");
+});
+
+test("pull-log error messages use alias terminology", () => {
+  const { conversionMessage } = loadDiagnostics();
+  const messages = [
+    conversionMessage("INVALID_REQUEST"),
+    conversionMessage("ALIAS_NOT_FOUND"),
+    conversionMessage("CONVERSION_FAILED"),
+    conversionMessage("CONVERTER_TIMEOUT"),
+    conversionMessage("DELIVERY_FAILED"),
+  ];
+
+  assert.equal(messages[1], "Alias was not found");
+  for (const message of messages) {
+    assert.doesNotMatch(message, /subscription/i);
+  }
 });
 
 test("unexpected errors after resolution retain the known identity", async () => {
   const app = setup({
     convert: async () => { throw new Error("unexpected converter failure"); },
   });
-  assert.equal((await app.request()).status, 500);
+  await assertOpaqueFailure(await app.request());
   const [log] = await app.logs();
   assertSnapshot(log, 500);
 });
@@ -679,8 +847,10 @@ test("unresolved requests explicitly record empty snapshots", async () => {
   ]) {
     const app = setup(options);
     const response = await app.request();
-    assert.equal(response.status, options.resolveError ? 500 : 404);
+    const status = options.resolved === null ? 404 : 500;
+    await assertOpaqueFailure(response, status, status === 404 ? "Not Found" : "");
     const [log] = await app.logs();
+    assert.equal(log.status, status);
     assert.equal(log.profileId, "unknown");
     assert.equal(log.profileName, null);
     assert.equal(log.aliasDescription, null);
@@ -716,14 +886,14 @@ test("a fixed target ignores recognized UA while still recording client identity
 test("Auto rejects unknown UA before cache lookup", async () => {
   const app = setup();
   assert.equal((await app.request()).status, 200);
-  assert.equal((await app.request("Mozilla/5.0")).status, 400);
+  await assertOpaqueFailure(await app.request("Mozilla/5.0"), 400, "Invalid target!");
   assert.equal(app.conversions, 1);
   const log = (await app.logs()).find((log) => log.status === 400);
   assert.equal(log.target, null);
   assert.equal(log.targetSource, null);
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.configName, "Office config");
-  assert.equal(log.error, "Invalid target!");
+  assert.equal(log.error, "Target resolution failed");
   assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
 });
 
@@ -739,9 +909,9 @@ test("control plane honors Rust resolution and isolates detected Surge versions"
     },
     convert: async (input) => { versions.push(new URL(input).searchParams.get("ver")); return new Response("surge config"); },
   });
-  assert.equal((await app.request("opaque-client-v3")).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request("opaque-client-v4")).headers.get("x-sub-cache"), "miss");
-  assert.equal((await app.request("opaque-client-v4")).headers.get("x-sub-cache"), "hit");
+  assertNoAliasDiagnostics(await app.request("opaque-client-v3"));
+  assertNoAliasDiagnostics(await app.request("opaque-client-v4"));
+  assertNoAliasDiagnostics(await app.request("opaque-client-v4"));
   assert.deepEqual(versions, ["3", "4"]);
   assert.ok((await app.logs()).every((log) => log.target === "surge" && log.clientName === "Server identified"));
 });

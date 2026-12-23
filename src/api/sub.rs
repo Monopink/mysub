@@ -75,8 +75,6 @@ pub struct SubconverterQuery {
     pub url: Option<String>,
     #[serde(skip)]
     pub managed_source_urls: Vec<String>,
-    #[serde(skip)]
-    pub managed_source_names: Vec<Option<String>>,
     /// Custom group name
     pub group: Option<String>,
     /// Upload path (optional)
@@ -427,7 +425,6 @@ pub async fn sub_process_with_quanx_mitm(
         }
     };
     builder.urls(urls);
-    builder.source_names(query.managed_source_names.clone());
 
     // TODO: what if urls still empty after insert?
 
@@ -805,7 +802,7 @@ pub fn sub_process_wasm(query_json: &str) -> Promise {
                 }
             }
             Err(e) => Err(JsValue::from_str(&format!(
-                "Subscription processing error: {}",
+                "Conversion processing error: {}",
                 e
             ))),
         }

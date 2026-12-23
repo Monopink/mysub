@@ -10,10 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 const schema = z.object({
-  name: z.string().min(1, "name is required"),
-  url: z.string().url("url must be valid"),
+  name: z.string().trim().min(1, "name is required"),
+  url: z.string().trim().url("url must be valid"),
   enabled: z.boolean(),
-  tagsCsv: z.string(),
 });
 
 export type SourceFormValue = z.infer<typeof schema>;
@@ -35,7 +34,6 @@ export function SourceForm({
       name: initial?.name ?? "",
       url: initial?.url ?? "",
       enabled: initial?.enabled ?? true,
-      tagsCsv: initial ? initial.tags.join(", ") : "",
     },
   });
 
@@ -53,10 +51,6 @@ export function SourceForm({
       <div>
         <Label htmlFor="url">URL</Label>
         <Input id="url" {...form.register("url")} />
-      </div>
-      <div>
-        <Label htmlFor="tagsCsv">Tags (comma separated)</Label>
-        <Input id="tagsCsv" {...form.register("tagsCsv")} />
       </div>
       <label className="flex items-center gap-2 text-sm">
         <Checkbox {...form.register("enabled")} />

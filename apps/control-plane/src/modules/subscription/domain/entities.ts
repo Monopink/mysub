@@ -47,8 +47,62 @@ export interface Source {
   name: string;
   enabled: boolean;
   url: string;
-  tags: string[];
   updatedAt: string;
+}
+
+export type SourceWrite = Pick<Source, "name" | "enabled" | "url">;
+
+export type SubscriptionErrorCode =
+  | "INVALID_REQUEST"
+  | "ALIAS_NOT_FOUND"
+  | "TARGET_RESOLUTION_FAILED"
+  | "NO_ENABLED_SOURCES"
+  | "INVALID_SOURCE_LINK"
+  | "SOURCE_FETCH_FAILED"
+  | "SOURCE_HTTP_ERROR"
+  | "SOURCE_CONTENT_INVALID"
+  | "SOURCE_EMPTY"
+  | "SOURCE_UNAUTHORIZED"
+  | "SOURCE_UNAVAILABLE"
+  | "SOURCE_UNSUPPORTED"
+  | "NO_NODES"
+  | "REQUIRED_RULESETS_UNAVAILABLE"
+  | "CONVERTER_REVISION_MISMATCH"
+  | "CONVERSION_FAILED"
+  | "CONVERTER_TIMEOUT"
+  | "DELIVERY_FAILED";
+
+export type DiagnosticStage =
+  | "request"
+  | "resolve"
+  | "fetch"
+  | "parse"
+  | "load"
+  | "convert"
+  | "delivery";
+
+export interface ConversionDiagnostic {
+  stage: DiagnosticStage;
+  sourceIndex?: number;
+  sourceGroup?: "main" | "insert";
+  upstreamStatus?: number;
+  rulesets?: {
+    total?: number;
+    inline?: number;
+    fetchOk?: number;
+    fetchFail?: number;
+    failSample?: string;
+  };
+}
+
+export interface PullDiagnostic extends ConversionDiagnostic {
+  code: SubscriptionErrorCode;
+  converterStatus?: number;
+  sourceId?: string;
+  sourceName?: string;
+  sourceProtocol?: string;
+  sourceHost?: string;
+  sourcePort?: number;
 }
 
 export interface Template {
@@ -78,6 +132,7 @@ export interface StoredAlias extends AliasMapping {
 
 export interface PullLog {
   ts: string;
+  requestId?: string;
   alias: string;
   profileId: string;
   // Request-time snapshots. Older stored logs may omit these fields.
@@ -97,6 +152,7 @@ export interface PullLog {
   latencyMs: number;
   resultBytes: number;
   error: string | null;
+  diagnostic?: PullDiagnostic | null;
 }
 
 export interface PullLogEntry extends PullLog {

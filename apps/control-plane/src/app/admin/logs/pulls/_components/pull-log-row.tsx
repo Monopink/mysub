@@ -290,6 +290,54 @@ export function PullLogRow({
                       : "Not recorded"
                 }
               />
+              <DetailField label="Request ID" value={item.requestId || "Not recorded"} monospace />
+              {item.diagnostic && (
+                <>
+                  <DetailField label="Error code" value={item.diagnostic.code} monospace />
+                  <DetailField label="Error stage" value={item.diagnostic.stage} monospace />
+                  <DetailField
+                    label="Source position"
+                    value={
+                      item.diagnostic.sourceIndex === undefined
+                        ? "Not recorded"
+                        : `${item.diagnostic.sourceGroup || "source"} #${item.diagnostic.sourceIndex}`
+                    }
+                  />
+                  <DetailField label="Source ID" value={item.diagnostic.sourceId || ""} monospace />
+                  <DetailField label="Source name" value={item.diagnostic.sourceName || ""} />
+                  <DetailField label="Source protocol" value={item.diagnostic.sourceProtocol || ""} monospace />
+                  <DetailField label="Source host" value={item.diagnostic.sourceHost || ""} monospace />
+                  <DetailField
+                    label="Source port"
+                    value={item.diagnostic.sourcePort?.toString() || ""}
+                    monospace
+                  />
+                  <DetailField
+                    label="Upstream status"
+                    value={item.diagnostic.upstreamStatus?.toString() || ""}
+                    monospace
+                  />
+                  <DetailField
+                    label="Converter status"
+                    value={item.diagnostic.converterStatus?.toString() || ""}
+                    monospace
+                  />
+                  {item.diagnostic.rulesets && (
+                    <>
+                      <DetailField
+                        label="Rulesets"
+                        value={`${item.diagnostic.rulesets.fetchOk ?? 0} loaded, ${item.diagnostic.rulesets.fetchFail ?? 0} failed, ${item.diagnostic.rulesets.total ?? "?"} total`}
+                      />
+                      <DetailField
+                        label="Ruleset failure sample"
+                        value={item.diagnostic.rulesets.failSample || ""}
+                        monospace
+                        wide
+                      />
+                    </>
+                  )}
+                </>
+              )}
               <DetailField label="Alias at download" value={aliasAtDownload} />
               <DetailField label="IP" value={item.ip} copy monospace />
               <DetailField label="Timestamp" value={item.ts} monospace />

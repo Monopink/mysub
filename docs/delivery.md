@@ -62,6 +62,35 @@ Historical values remain snapshots after entity edits or deletion. Missing
 values stay unknown; current entity lookups or newer UA rules must not invent
 historical information.
 
+## Managed sources and conversion errors
+
+The admin Source list and editor show the saved Source URL. Pull logs may
+include request-time source metadata and safe diagnostics, but never the full
+URL, source credentials, or raw parser errors.
+
+For a direct SOCKS source, use
+`socks://<standard-base64(username:secret)>@host:port#remark`. Omit the
+credentials and `@` for an unauthenticated node. The URL fragment supplies the
+node remark before Profile rename, emoji, and sorting rules apply.
+
+Alias responses preserve 4xx status codes and map every 5xx failure to HTTP
+500. Error responses use `Cache-Control: no-store`. A missing Alias returns
+404 with `Not Found`; the exact target validation error returns 400 with
+`Invalid target!`. Other error bodies are empty. Converter error codes,
+messages, and diagnostic headers are never returned to Alias clients. Failures
+before a request reaches the alias route are controlled by the hosting and
+edge layers.
+
+Successful alias responses contain the generated client configuration and
+only the headers needed to deliver it. They do not expose quota metadata,
+cache state, converter revisions, ruleset diagnostics, or request IDs.
+
+The converter sends internal diagnostic headers to the control plane over
+the Service Binding. The control plane keeps validated codes, stages, source
+identity, source status, and converter status in PullLog. Converter 5xx
+statuses are recorded there as diagnostics while the Alias response uses 500.
+Request IDs remain available in PullLog and are not returned to alias clients.
+
 ## Quantumult X MITM settings
 
 From the Aliases list, select **Advanced** for the Alias to add, replace, or

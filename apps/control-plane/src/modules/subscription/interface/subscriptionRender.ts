@@ -2,10 +2,13 @@ import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type {
   AliasMapping,
+  ConversionDiagnostic,
   Profile,
+  PullDiagnostic,
   PullLog,
   QuanxMitm,
   Source,
+  SubscriptionErrorCode,
   TargetType,
   Template,
 } from "@/modules/subscription/domain/entities";
@@ -14,6 +17,10 @@ import { kvGetJson, kvSetJson } from "@/modules/subscription/infrastructure/kvCl
 import { KV_KEYS } from "@/modules/subscription/infrastructure/kvKeys";
 import { clientIpFromHeaders } from "@/modules/subscription/interface/http";
 import { getSubscriptionService } from "@/modules/subscription/interface/container";
+import {
+  conversionFailureFromHeaders,
+  conversionMessage,
+} from "@/modules/subscription/interface/conversionDiagnostics";
 
 const RESERVED_ALIASES = new Set([
   "api",
@@ -24,12 +31,20 @@ const RESERVED_ALIASES = new Set([
   "sitemap.xml",
 ]);
 
-function fail(message: string, status = 400, details: unknown = null): NextResponse {
-  return NextResponse.json({ error: message, details }, { status });
+type AliasFailureBody = "Not Found" | "Invalid target!" | null;
+
+function aliasErrorStatus(status: number): number {
+  return status >= 400 && status < 500 ? status : 500;
 }
 
-function notFoundResponse(): NextResponse {
-  return new NextResponse("Not Found", { status: 404 });
+export function aliasFailureResponse(
+  status = 500,
+  body: AliasFailureBody = null
+): NextResponse {
+  const response = new NextResponse(body, { status });
+  response.headers.set("cache-control", "no-store");
+  if (body === null) response.headers.set("content-length", "0");
+  return response;
 }
 
 type ResolvedAlias = {
@@ -45,16 +60,9 @@ type SubscriptionCacheRecord = {
   body: string;
   status: number;
   contentType: string;
-  subscriptionUserinfo?: string;
-  rulesetTotal?: number;
-  rulesetInline?: number;
-  rulesetFetchOk?: number;
-  rulesetFetchFail?: number;
-  rulesetFailSample?: string;
   updatedAtMs: number;
 };
 
-type CacheHitState = "miss" | "hit" | "stale";
 type RulesetDiag = {
   total?: number;
   inline?: number;
@@ -67,7 +75,6 @@ const SUB_CACHE_FRESH_SECONDS_DEFAULT = 300;
 const SUB_CACHE_STALE_SECONDS_DEFAULT = 3600;
 const SUB_CACHE_MIN_TTL_SECONDS = 60;
 // Bump when converter output changes without changing persisted inputs.
-const SOURCE_UA_HEADER = "x-source-user-agent";
 const SUBSCRIPTION_URL_HEADER = "x-subscription-url";
 const RULESET_HEADER_TOTAL = "x-sub-ruleset-total";
 const RULESET_HEADER_INLINE = "x-sub-ruleset-inline";
@@ -75,6 +82,20 @@ const RULESET_HEADER_FETCH_OK = "x-sub-ruleset-fetch-ok";
 const RULESET_HEADER_FETCH_FAIL = "x-sub-ruleset-fetch-fail";
 const RULESET_HEADER_FAIL_SAMPLE = "x-sub-ruleset-fail-sample";
 const CONVERSION_REVISION_HEADER = "x-sub-conversion-revision";
+
+type ManagedConverterSource = {
+  id: string;
+  name: string;
+  url: string;
+};
+
+type ManagedConversion = {
+  sources: ManagedConverterSource[];
+  sourceUserAgent: string;
+  mitm?: QuanxMitm;
+};
+
+class ConverterTimeoutError extends Error {}
 
 type TargetResolution = {
   target: TargetType;
@@ -170,12 +191,10 @@ function buildConverterUrl(
   alias: string,
   profile: Profile,
   template: Template,
-  sourceUrls: string[],
   selection: TargetResolution
 ): URL {
   const upstream = new URL("https://converter.internal/sub");
   upstream.searchParams.set("target", selection.target);
-  upstream.searchParams.set("url", sourceUrls.join("|"));
   upstream.searchParams.set("config", resolveTemplateRef(template.ref));
 
   const options = profile.converterOptions;
@@ -252,7 +271,7 @@ function isAbortError(error: unknown): boolean {
 async function proxyConverter(
   request: Request,
   url: URL,
-  mitm?: QuanxMitm
+  managed?: ManagedConversion
 ): Promise<Response> {
   const ctx = await getCloudflareContext({ async: true });
   const service = ctx.env.CONVERTER_SERVICE;
@@ -268,20 +287,21 @@ async function proxyConverter(
   if (ua) {
     passthroughHeaders.set("user-agent", ua);
   }
-  const sourceUa = sanitizeHeaderValue(request.headers.get(SOURCE_UA_HEADER));
-  if (sourceUa) {
-    passthroughHeaders.set(SOURCE_UA_HEADER, sourceUa);
-  }
   let body: string | undefined;
   passthroughHeaders.set(SUBSCRIPTION_URL_HEADER, subscriptionUrl(request));
-  if (mitm) {
+  if (managed) {
     passthroughHeaders.set("content-type", "application/json");
-    body = JSON.stringify({ query: url.searchParams.toString(), quanxMitm: mitm });
+    body = JSON.stringify({
+      query: url.searchParams.toString(),
+      sources: managed.sources.map(({ url: sourceUrl }) => ({ url: sourceUrl })),
+      sourceUserAgent: managed.sourceUserAgent,
+      quanxMitm: managed.mitm,
+    });
     url = new URL(url.pathname, url.origin);
   }
   try {
     return await service.fetch(url.toString(), {
-      method: mitm ? "POST" : "GET",
+      method: managed ? "POST" : "GET",
       body,
       headers: passthroughHeaders,
       signal: controller.signal,
@@ -289,7 +309,7 @@ async function proxyConverter(
     });
   } catch (error) {
     if (isAbortError(error)) {
-      throw new Error(`converter request timeout after ${effectiveTimeoutMs}ms`);
+      throw new ConverterTimeoutError(`converter request timeout after ${effectiveTimeoutMs}ms`);
     }
     throw error;
   } finally {
@@ -299,30 +319,14 @@ async function proxyConverter(
 
 function copyResponseHeaders(upstream: Response, body: string): Headers {
   const contentType = upstream.headers.get("content-type");
-  const subscriptionUserinfo = upstream.headers.get("subscription-userinfo");
-  const rulesetDiag = readRulesetDiagFromHeaders(upstream.headers);
-  return createSubscriptionHeaders(
-    body,
-    contentType ?? "text/plain; charset=utf-8",
-    subscriptionUserinfo,
-    rulesetDiag
-  );
+  return createSubscriptionHeaders(body, contentType ?? "text/plain; charset=utf-8");
 }
 
-function createSubscriptionHeaders(
-  body: string,
-  contentType: string,
-  subscriptionUserinfo?: string | null,
-  rulesetDiag?: RulesetDiag
-): Headers {
+function createSubscriptionHeaders(body: string, contentType: string): Headers {
   const headers = new Headers();
   headers.set("content-type", contentType);
   headers.set("vary", "User-Agent");
   headers.set("cache-control", "private, no-store");
-  if (subscriptionUserinfo && subscriptionUserinfo.trim()) {
-    headers.set("subscription-userinfo", subscriptionUserinfo);
-  }
-  writeRulesetDiagToHeaders(headers, rulesetDiag);
   headers.set("content-length", new TextEncoder().encode(body).length.toString());
   return headers;
 }
@@ -356,63 +360,8 @@ function readRulesetDiagFromHeaders(headers: Headers): RulesetDiag | undefined {
   return { total, inline, fetchOk, fetchFail, failSample };
 }
 
-function readRulesetDiagFromCache(cache: SubscriptionCacheRecord): RulesetDiag | undefined {
-  if (
-    cache.rulesetTotal === undefined &&
-    cache.rulesetInline === undefined &&
-    cache.rulesetFetchOk === undefined &&
-    cache.rulesetFetchFail === undefined &&
-    !cache.rulesetFailSample
-  ) {
-    return undefined;
-  }
-  return {
-    total: cache.rulesetTotal,
-    inline: cache.rulesetInline,
-    fetchOk: cache.rulesetFetchOk,
-    fetchFail: cache.rulesetFetchFail,
-    failSample: cache.rulesetFailSample,
-  };
-}
-
-function writeRulesetDiagToHeaders(headers: Headers, rulesetDiag?: RulesetDiag): void {
-  if (!rulesetDiag) {
-    return;
-  }
-  if (rulesetDiag.total !== undefined) {
-    headers.set(RULESET_HEADER_TOTAL, String(rulesetDiag.total));
-  }
-  if (rulesetDiag.inline !== undefined) {
-    headers.set(RULESET_HEADER_INLINE, String(rulesetDiag.inline));
-  }
-  if (rulesetDiag.fetchOk !== undefined) {
-    headers.set(RULESET_HEADER_FETCH_OK, String(rulesetDiag.fetchOk));
-  }
-  if (rulesetDiag.fetchFail !== undefined) {
-    headers.set(RULESET_HEADER_FETCH_FAIL, String(rulesetDiag.fetchFail));
-  }
-  if (rulesetDiag.failSample) {
-    headers.set(RULESET_HEADER_FAIL_SAMPLE, rulesetDiag.failSample);
-  }
-}
-
 function rulesetDiagFromUpstreamResponse(upstream: Response): RulesetDiag | undefined {
   return readRulesetDiagFromHeaders(upstream.headers);
-}
-
-function buildPullLogError(status: number, rulesetDiag?: RulesetDiag): string | null {
-  const fetchFail = rulesetDiag?.fetchFail ?? 0;
-  if (fetchFail > 0) {
-    const total = rulesetDiag?.total;
-    const totalLabel = typeof total === "number" ? String(total) : "?";
-    const sample = rulesetDiag?.failSample ? ` sample=${rulesetDiag.failSample}` : "";
-    const diag = `ruleset partial failure: fail=${fetchFail}/${totalLabel}${sample}`;
-    if (status >= 400) {
-      return `upstream status ${status}; ${diag}`;
-    }
-    return diag;
-  }
-  return status >= 400 ? `upstream status ${status}` : null;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -488,21 +437,27 @@ function buildSignature(
   ].join("\n");
 }
 
-function withCacheHeader(headers: Headers, state: CacheHitState): Headers {
-  const nextHeaders = new Headers(headers);
-  nextHeaders.set("x-sub-cache", state);
-  return nextHeaders;
-}
-
-function conversionFailure(upstream: Response, revision: string, rulesetDiag?: RulesetDiag): string | undefined {
-  if ((rulesetDiag?.fetchFail ?? 0) > 0) return "Required rulesets unavailable";
+function conversionFailure(
+  upstream: Response,
+  revision: string,
+  rulesetDiag?: RulesetDiag
+): SubscriptionErrorCode | undefined {
+  if ((rulesetDiag?.fetchFail ?? 0) > 0) return "REQUIRED_RULESETS_UNAVAILABLE";
   if (upstream.ok && upstream.headers.get(CONVERSION_REVISION_HEADER) !== revision) {
-    return "Converter revision changed during delivery";
+    return "CONVERTER_REVISION_MISMATCH";
   }
   return undefined;
 }
 
 type SubscriptionCacheWrite = { key: string; signature: string; ttlSeconds: number };
+
+type SubscriptionDelivery = {
+  response: NextResponse;
+  status: number;
+  resultBytes: number;
+  error: string | null;
+  diagnostic: PullDiagnostic | null;
+};
 
 async function readCache(cacheKey: string): Promise<SubscriptionCacheRecord | null> {
   const cached = await kvGetJson<SubscriptionCacheRecord>(cacheKey);
@@ -528,16 +483,14 @@ async function refreshCacheInBackground(
   cache: SubscriptionCacheWrite,
   sourceUserAgent: string,
   upstreamUrl: URL,
-  conversionRevision: string
+  conversionRevision: string,
+  sources: ManagedConverterSource[]
 ): Promise<void> {
   try {
-    const proxyHeaders = new Headers(request.headers);
-    proxyHeaders.set(SOURCE_UA_HEADER, sourceUserAgent);
-    const proxyRequest = new Request(request.url, {
-      method: request.method,
-      headers: proxyHeaders,
+    const upstream = await proxyConverter(request, upstreamUrl, {
+      sources,
+      sourceUserAgent,
     });
-    const upstream = await proxyConverter(proxyRequest, upstreamUrl);
     const status = upstream.status;
     const body = await upstream.text();
     const rulesetDiag = rulesetDiagFromUpstreamResponse(upstream);
@@ -550,17 +503,11 @@ async function refreshCacheInBackground(
       body,
       status,
       contentType: upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
-      subscriptionUserinfo: upstream.headers.get("subscription-userinfo") ?? undefined,
-      rulesetTotal: rulesetDiag?.total,
-      rulesetInline: rulesetDiag?.inline,
-      rulesetFetchOk: rulesetDiag?.fetchOk,
-      rulesetFetchFail: rulesetDiag?.fetchFail,
-      rulesetFailSample: rulesetDiag?.failSample,
       updatedAtMs: Date.now(),
     };
     await writeCache(cache.key, record, cache.ttlSeconds);
-  } catch (error) {
-    console.error("[sub-cache] background refresh failed", cache.key, error);
+  } catch {
+    console.error("[sub-cache] background refresh failed");
   }
 }
 
@@ -569,45 +516,63 @@ async function fetchAndBuildResponse(
   sourceUserAgent: string,
   upstreamUrl: URL,
   conversionRevision: string,
+  sources: ManagedConverterSource[],
   options: { cache: SubscriptionCacheWrite } | { mitm: QuanxMitm }
-): Promise<{ response: NextResponse; status: number; resultBytes: number; rulesetDiag?: RulesetDiag }> {
-  const proxyHeaders = new Headers(request.headers);
-  proxyHeaders.set(SOURCE_UA_HEADER, sourceUserAgent);
-  const proxyRequest = new Request(request.url, {
-    method: request.method,
-    headers: proxyHeaders,
+): Promise<SubscriptionDelivery> {
+  const upstream = await proxyConverter(request, upstreamUrl, {
+    sources,
+    sourceUserAgent,
+    ...("mitm" in options ? { mitm: options.mitm } : {}),
   });
-  const upstream = await proxyConverter(proxyRequest, upstreamUrl, "mitm" in options ? options.mitm : undefined);
+  const upstreamBody = await upstream.text();
   const rulesetDiag = rulesetDiagFromUpstreamResponse(upstream);
-  const failure = conversionFailure(upstream, conversionRevision, rulesetDiag);
-  if (failure) {
-    const response = fail(failure, 502);
-    writeRulesetDiagToHeaders(response.headers, rulesetDiag);
-    return { response, status: 502, resultBytes: 0, rulesetDiag };
+  const failureCode = conversionFailure(upstream, conversionRevision, rulesetDiag);
+  if (failureCode || !upstream.ok) {
+    const parsed = upstream.ok
+      ? undefined
+      : conversionFailureFromHeaders(upstream.headers, sources);
+    const code = failureCode ?? parsed?.pullDiagnostic.code ?? "CONVERSION_FAILED";
+    const rulesets = rulesetDiag
+      ? { rulesets: rulesetDiag }
+      : {};
+    const diagnostic: ConversionDiagnostic = {
+      ...(parsed?.diagnostic ?? { stage: "convert" }),
+      ...rulesets,
+    };
+    const pullDiagnostic: PullDiagnostic = {
+      code,
+      ...(parsed?.pullDiagnostic ?? diagnostic),
+      converterStatus: upstream.status,
+      ...rulesets,
+    };
+    const message = conversionMessage(code, diagnostic);
+    const status = failureCode ? 500 : aliasErrorStatus(upstream.status);
+    const responseBody = !failureCode &&
+      status === 400 &&
+      upstreamBody.trim() === "Invalid target!"
+      ? "Invalid target!"
+      : null;
+    const response = aliasFailureResponse(status, responseBody);
+    return {
+      response,
+      status,
+      resultBytes: 0,
+      error: message,
+      diagnostic: pullDiagnostic,
+    };
   }
-  if ("mitm" in options && !upstream.ok) {
-    const status = 502;
-    return { response: fail("Quantumult X configuration conversion failed", status), status, resultBytes: 0 };
-  }
-  const body = await upstream.text();
+  const body = upstreamBody;
   const status = upstream.status;
   const resultBytes = new TextEncoder().encode(body).length;
   const headers = copyResponseHeaders(upstream, body);
   if ("mitm" in options) headers.set("Referrer-Policy", "no-referrer");
-  else headers.set("x-sub-cache", "miss");
-  if ("cache" in options && upstream.ok && body) {
+  if ("cache" in options && body) {
     const record: SubscriptionCacheRecord = {
       schemaVersion: 1,
       signature: options.cache.signature,
       body,
       status,
       contentType: upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
-      subscriptionUserinfo: upstream.headers.get("subscription-userinfo") ?? undefined,
-      rulesetTotal: rulesetDiag?.total,
-      rulesetInline: rulesetDiag?.inline,
-      rulesetFetchOk: rulesetDiag?.fetchOk,
-      rulesetFetchFail: rulesetDiag?.fetchFail,
-      rulesetFailSample: rulesetDiag?.failSample,
       updatedAtMs: Date.now(),
     };
     await writeCache(options.cache.key, record, options.cache.ttlSeconds);
@@ -616,7 +581,8 @@ async function fetchAndBuildResponse(
     response: new NextResponse(body, { status, headers }),
     status,
     resultBytes,
-    rulesetDiag,
+    error: null,
+    diagnostic: null,
   };
 }
 
@@ -624,13 +590,14 @@ export async function renderAliasSubscription(
   request: Request,
   alias: string
 ): Promise<NextResponse> {
+  const requestId = crypto.randomUUID();
   if (RESERVED_ALIASES.has(alias)) {
-    return notFoundResponse();
+    return aliasFailureResponse(404, "Not Found");
   }
   try {
     assertAlias(alias);
-  } catch (error) {
-    return notFoundResponse();
+  } catch {
+    return aliasFailureResponse(404, "Not Found");
   }
 
   const startedAt = Date.now();
@@ -639,9 +606,10 @@ export async function renderAliasSubscription(
   const ua = request.headers.get("user-agent") ?? "";
   let logContext: Pick<
     PullLog,
-    "alias" | "profileId" | "profileName" | "aliasDescription" |
+    "requestId" | "alias" | "profileId" | "profileName" | "aliasDescription" |
     "configId" | "configName" | "requestedTarget" | "target" | "targetSource" | "clientName" | "clientVersion" | "nodeList"
   > = {
+    requestId,
     alias,
     profileId: "unknown",
     profileName: null,
@@ -656,7 +624,6 @@ export async function renderAliasSubscription(
     nodeList: null,
   };
 
-  let containsMitm = false;
   try {
     const resolved = await svc.resolveAlias(alias);
     if (!resolved) {
@@ -667,14 +634,16 @@ export async function renderAliasSubscription(
         status: 404,
         latencyMs: Date.now() - startedAt,
         resultBytes: 0,
-        error: "alias or profile not found",
+        error: conversionMessage("ALIAS_NOT_FOUND"),
+        diagnostic: { code: "ALIAS_NOT_FOUND", stage: "resolve" },
       });
-      return notFoundResponse();
+      return aliasFailureResponse(404, "Not Found");
     }
 
     // Capture names before conversion/cache access so subsequent failures retain
     // the resolved identity and later edits cannot alter this request's log.
     logContext = {
+      requestId,
       alias: resolved.alias.alias,
       profileId: resolved.profile.id,
       profileName: resolved.profile.name,
@@ -693,11 +662,14 @@ export async function renderAliasSubscription(
     let profile: Profile;
     try {
       profile = requestProfile(resolved.profile, params);
-    } catch (error) {
-      const message = (error as Error).message;
-      await svc.appendPullLog({ ...logContext, ip, ua, status: 400,
-        latencyMs: Date.now() - startedAt, resultBytes: 0, error: message });
-      return fail(message, 400);
+    } catch {
+      const code: SubscriptionErrorCode = "INVALID_REQUEST";
+      const diagnostic: ConversionDiagnostic = { stage: "request" };
+      const status = 400;
+      await svc.appendPullLog({ ...logContext, ip, ua, status,
+        latencyMs: Date.now() - startedAt, resultBytes: 0,
+        error: conversionMessage(code), diagnostic: { code, ...diagnostic } });
+      return aliasFailureResponse(status);
     }
     logContext.nodeList = profile.converterOptions.list!;
     const selectionUrl = new URL("https://converter.internal/target/resolve");
@@ -715,11 +687,19 @@ export async function renderAliasSubscription(
     logContext.clientName = selectionBody.clientName ?? null;
     logContext.clientVersion = selectionBody.clientVersion ?? null;
     if (!selectionResponse.ok) {
-      const status = selectionResponse.status === 400 ? 400 : 502;
-      const message = selectionBody.error || "Target resolution failed";
+      const status = aliasErrorStatus(selectionResponse.status);
+      const code: SubscriptionErrorCode = "TARGET_RESOLUTION_FAILED";
+      const diagnostic: ConversionDiagnostic = { stage: "resolve" };
       await svc.appendPullLog({ ...logContext, ip, ua, status,
-        latencyMs: Date.now() - startedAt, resultBytes: 0, error: message });
-      return fail(message, status);
+        latencyMs: Date.now() - startedAt, resultBytes: 0,
+        error: conversionMessage(code), diagnostic: {
+          code, ...diagnostic, converterStatus: selectionResponse.status,
+        } });
+      const body = selectionResponse.status === 400 &&
+        selectionBody.error === "Invalid target!"
+        ? "Invalid target!"
+        : null;
+      return aliasFailureResponse(status, body);
     }
     if (
       typeof selectionBody.target !== "string" || selectionBody.target === "auto" ||
@@ -741,37 +721,46 @@ export async function renderAliasSubscription(
         status: 400,
         latencyMs: Date.now() - startedAt,
         resultBytes: 0,
-        error: "no enabled source",
+        error: conversionMessage("NO_ENABLED_SOURCES"),
+        diagnostic: { code: "NO_ENABLED_SOURCES", stage: "resolve" },
       });
-      return fail("no enabled source", 400);
+      return aliasFailureResponse(400);
     }
 
     const upstreamUrl = buildConverterUrl(
       resolved.alias.alias,
       profile,
       resolved.template,
-      resolved.sources.map((s) => s.url),
       selected
     );
+    const managedSources = resolved.sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      url: source.url,
+    }));
     const sourceUserAgent = resolveSourceUserAgent(selected);
     const storedMitm = resolved.alias.quanxMitm;
     if (storedMitm && selected.target === "quanx" && profile.converterOptions.list === false) {
-      containsMitm = true;
       const { passphrase, p12 } = storedMitm;
-      const { response, status, resultBytes, rulesetDiag } = await fetchAndBuildResponse(
-        request, sourceUserAgent, upstreamUrl, selected.conversionRevision, { mitm: { passphrase, p12 } },
+      const delivery = await fetchAndBuildResponse(
+        request,
+        sourceUserAgent,
+        upstreamUrl,
+        selected.conversionRevision,
+        managedSources,
+        { mitm: { passphrase, p12 } },
       );
       await svc.appendPullLog({
         ...logContext,
         ip,
         ua,
-        status,
+        status: delivery.status,
         latencyMs: Date.now() - startedAt,
-        resultBytes,
-        error: rulesetDiag ? buildPullLogError(status, rulesetDiag) :
-          status === 502 ? "Quantumult X configuration conversion failed" : null,
+        resultBytes: delivery.resultBytes,
+        error: delivery.error,
+        diagnostic: delivery.diagnostic,
       });
-      return response;
+      return delivery.response;
     }
     const signature = buildSignature(
       { ...resolved, profile }, selected, sourceUserAgent, subscriptionUrl(request)
@@ -784,35 +773,18 @@ export async function renderAliasSubscription(
     let status: number;
     let resultBytes: number;
     let response: NextResponse;
-    let rulesetDiag: RulesetDiag | undefined;
+    let error: string | null = null;
+    let diagnostic: PullDiagnostic | null = null;
 
     if (cache && cache.signature === signature) {
       const ageMs = nowMs - cache.updatedAtMs;
       if (ageMs <= cachePolicy.freshMs) {
-        rulesetDiag = readRulesetDiagFromCache(cache);
-        const headers = withCacheHeader(
-          createSubscriptionHeaders(
-            cache.body,
-            cache.contentType,
-            cache.subscriptionUserinfo,
-            rulesetDiag
-          ),
-          "hit"
-        );
+        const headers = createSubscriptionHeaders(cache.body, cache.contentType);
         status = cache.status;
         resultBytes = new TextEncoder().encode(cache.body).length;
         response = new NextResponse(cache.body, { status, headers });
       } else if (ageMs <= cachePolicy.staleMs) {
-        rulesetDiag = readRulesetDiagFromCache(cache);
-        const headers = withCacheHeader(
-          createSubscriptionHeaders(
-            cache.body,
-            cache.contentType,
-            cache.subscriptionUserinfo,
-            rulesetDiag
-          ),
-          "stale"
-        );
+        const headers = createSubscriptionHeaders(cache.body, cache.contentType);
         status = cache.status;
         resultBytes = new TextEncoder().encode(cache.body).length;
         response = new NextResponse(cache.body, { status, headers });
@@ -824,7 +796,8 @@ export async function renderAliasSubscription(
               cacheWrite,
               sourceUserAgent,
               upstreamUrl,
-              selected.conversionRevision
+              selected.conversionRevision,
+              managedSources
             )
           );
         } catch (error) {
@@ -836,12 +809,10 @@ export async function renderAliasSubscription(
           sourceUserAgent,
           upstreamUrl,
           selected.conversionRevision,
+          managedSources,
           { cache: cacheWrite }
         );
-        status = fetched.status;
-        resultBytes = fetched.resultBytes;
-        response = fetched.response;
-        rulesetDiag = fetched.rulesetDiag;
+        ({ status, resultBytes, response, error, diagnostic } = fetched);
       }
     } else {
       const fetched = await fetchAndBuildResponse(
@@ -849,12 +820,10 @@ export async function renderAliasSubscription(
         sourceUserAgent,
         upstreamUrl,
         selected.conversionRevision,
+        managedSources,
         { cache: cacheWrite }
       );
-      status = fetched.status;
-      resultBytes = fetched.resultBytes;
-      response = fetched.response;
-      rulesetDiag = fetched.rulesetDiag;
+      ({ status, resultBytes, response, error, diagnostic } = fetched);
     }
 
     await svc.appendPullLog({
@@ -864,13 +833,20 @@ export async function renderAliasSubscription(
       status,
       latencyMs: Date.now() - startedAt,
       resultBytes,
-      error: buildPullLogError(status, rulesetDiag),
+      error,
+      diagnostic,
     });
 
     return response;
-  } catch (error) {
-    const timeoutError = error instanceof Error && error.message.includes("converter request timeout");
-    const status = timeoutError ? 504 : 500;
+  } catch (caught) {
+    const code: SubscriptionErrorCode = caught instanceof ConverterTimeoutError
+      ? "CONVERTER_TIMEOUT"
+      : "DELIVERY_FAILED";
+    const status = 500;
+    const diagnostic: ConversionDiagnostic = {
+      stage: code === "CONVERTER_TIMEOUT" ? "fetch" : "delivery",
+    };
+    const message = conversionMessage(code);
     await svc.appendPullLog({
       ...logContext,
       ip,
@@ -878,12 +854,9 @@ export async function renderAliasSubscription(
       status,
       latencyMs: Date.now() - startedAt,
       resultBytes: 0,
-      error: containsMitm ? "Quantumult X configuration unavailable" : String(error),
+      error: message,
+      diagnostic: { code, ...diagnostic },
     });
-    if (containsMitm) return fail("Quantumult X configuration unavailable", status);
-    if (timeoutError) {
-      return fail("upstream timeout", 504, String(error));
-    }
-    return fail("internal error", 500, String(error));
+    return aliasFailureResponse();
   }
 }

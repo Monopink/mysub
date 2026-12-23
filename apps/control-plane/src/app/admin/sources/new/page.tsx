@@ -22,10 +22,6 @@ export default function NewSourcePage() {
         name: value.name.trim(),
         url: value.url.trim(),
         enabled: value.enabled,
-        tags: value.tagsCsv
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean),
       });
       toast.success("Source created");
       router.replace("/admin/sources");

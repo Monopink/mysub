@@ -5,6 +5,7 @@ import type {
   Profile,
   PullLogEntry,
   Source,
+  SourceWrite,
   Template,
 } from "@/modules/subscription/domain/entities";
 
@@ -114,7 +115,7 @@ export async function getSource(sourceId: string): Promise<Source> {
   return requestJson(`/api/admin/sources/${encodeURIComponent(sourceId)}`);
 }
 
-export async function createSource(payload: Omit<Source, "id" | "updatedAt">): Promise<Source> {
+export async function createSource(payload: SourceWrite): Promise<Source> {
   return requestJson("/api/admin/sources", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -123,7 +124,7 @@ export async function createSource(payload: Omit<Source, "id" | "updatedAt">): P
 
 export async function updateSource(
   sourceId: string,
-  payload: Partial<Omit<Source, "id" | "updatedAt">>
+  payload: SourceWrite
 ): Promise<Source> {
   return requestJson(`/api/admin/sources/${encodeURIComponent(sourceId)}`, {
     method: "PUT",

@@ -48,10 +48,6 @@ export default function EditSourcePage() {
         name: value.name.trim(),
         url: value.url.trim(),
         enabled: value.enabled,
-        tags: value.tagsCsv
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean),
       });
       setSource(updated);
       toast.success("Source saved");

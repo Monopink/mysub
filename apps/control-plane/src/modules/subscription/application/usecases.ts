@@ -44,13 +44,7 @@ export class SubscriptionService {
   }
 
   upsertSource(input: Partial<Source> & { id: string }): Promise<Source> {
-    const normalizedTags = input.tags
-      ? Array.from(new Set(input.tags.map((tag) => tag.trim()).filter(Boolean)))
-      : undefined;
-    return this.repository.upsertSource({
-      ...input,
-      tags: normalizedTags,
-    });
+    return this.repository.upsertSource(input);
   }
 
   deleteSource(id: string): Promise<void> {

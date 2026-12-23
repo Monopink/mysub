@@ -17,7 +17,6 @@ static SUBSCRIPTION_URL_HEADER: &str = "x-subscription-url";
 #[serde(rename_all = "camelCase")]
 struct ManagedSource {
     url: String,
-    node_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -156,11 +155,6 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         .sources
         .iter()
         .map(|source| source.url.clone())
-        .collect();
-    query.managed_source_names = managed_request
-        .sources
-        .iter()
-        .map(|source| source.node_name.clone())
         .collect();
 
     query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());

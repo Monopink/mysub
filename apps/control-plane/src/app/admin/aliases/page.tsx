@@ -115,13 +115,13 @@ export default function AliasesPage() {
     setError("");
   }
 
-  async function copySubscriptionLink(alias: string) {
+  async function copyAliasLink(alias: string) {
     const url = new URL(`/${encodeURIComponent(alias)}`, window.location.origin);
     try {
       await navigator.clipboard.writeText(url.href);
-      toast.success("Subscription link copied");
+      toast.success("Alias link copied");
     } catch {
-      toast.error("Failed to copy subscription link");
+      toast.error("Failed to copy alias link");
     }
   }
 
@@ -229,9 +229,9 @@ export default function AliasesPage() {
                           <Button
                             variant="outline"
                             className="w-9 px-0"
-                            aria-label="Copy subscription link"
-                            title="Copy subscription link"
-                            onClick={() => void copySubscriptionLink(item.alias)}
+                            aria-label="Copy alias link"
+                            title="Copy alias link"
+                            onClick={() => void copyAliasLink(item.alias)}
                           >
                             <svg
                               aria-hidden="true"

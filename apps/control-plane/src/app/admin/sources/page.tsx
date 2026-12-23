@@ -80,7 +80,6 @@ export default function SourcesPage() {
                 <TR>
                   <TH>Name</TH>
                   <TH>URL</TH>
-                  <TH>Tags</TH>
                   <TH>Enabled</TH>
                   <TH>Updated At</TH>
                   <TH className="w-px">Actions</TH>
@@ -94,7 +93,6 @@ export default function SourcesPage() {
                       <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
                     </TD>
                     <TD className="max-w-sm break-all">{item.url}</TD>
-                    <TD>{item.tags.join(", ")}</TD>
                     <TD>{item.enabled ? "yes" : "no"}</TD>
                     <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                     <TD>
