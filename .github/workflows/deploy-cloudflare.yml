@@ -45,7 +45,7 @@ jobs:
             workers/converter -> workers/converter/target
 
       - name: Test Rust Converter
-        run: cargo test --locked
+        run: cargo test --locked --features web-api
 
       - name: Setup Node
         uses: actions/setup-node@v6
