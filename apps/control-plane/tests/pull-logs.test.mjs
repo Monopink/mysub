@@ -126,6 +126,24 @@ test("applies the offset to filtered results and detects the last page", () => {
   );
 });
 
+test("sorts before pagination and keeps time descending by default", () => {
+  const result = queryPullLogs(logs, aliases, {
+    ...defaults,
+    sortBy: "alias",
+    sortDirection: "asc",
+    limit: 2,
+    offset: 2,
+  });
+  assert.deepEqual(
+    result.items.map((item) => item.alias),
+    ["phone", "phone"]
+  );
+  assert.deepEqual(
+    queryPullLogs(logs, aliases, defaults).items.map((item) => item.ts),
+    [...logs].map((item) => item.ts).sort((a, b) => b.localeCompare(a))
+  );
+});
+
 test("combines alias, status, and unmatched-request filters", () => {
   const result = queryPullLogs(logs, aliases, {
     ...defaults,
@@ -280,6 +298,8 @@ test("the API client sends the filter together with existing query parameters", 
     hideUnmatched: true,
     limit: 20,
     offset: 40,
+    sortBy: "status",
+    sortDirection: "asc",
   });
   assert.equal(requestedUrl.pathname, "/api/admin/logs/pulls");
   assert.deepEqual(Object.fromEntries(requestedUrl.searchParams), {
@@ -290,6 +310,8 @@ test("the API client sends the filter together with existing query parameters", 
     hideUnmatched: "true",
     limit: "20",
     offset: "40",
+    sortBy: "status",
+    sortDirection: "asc",
   });
 });
 

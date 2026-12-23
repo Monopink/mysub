@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Source } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listSources,
@@ -16,12 +16,23 @@ import {
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
+import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
+
+type SourceSortKey = "name" | "url" | "enabled" | "updatedAt";
 
 export default function SourcesPage() {
   const [items, setItems] = useState<Source[]>([]);
+  const [sort, setSort] = useState<TableSortState<SourceSortKey>>({
+    key: "name",
+    direction: "asc",
+  });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const sortedItems = useMemo(
+    () => sortTableRows(items, sort.direction, (item) => item[sort.key]),
+    [items, sort]
+  );
 
   async function refresh() {
     try {
@@ -78,15 +89,15 @@ export default function SourcesPage() {
             <Table>
               <THead>
                 <TR>
-                  <TH>Name</TH>
-                  <TH>URL</TH>
-                  <TH>Enabled</TH>
-                  <TH>Updated At</TH>
-                  <TH className="w-px">Actions</TH>
+                  <SortableTH direction={sort.key === "name" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "name"))}>Name</SortableTH>
+                  <SortableTH direction={sort.key === "url" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "url"))}>URL</SortableTH>
+                  <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
+                  <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
+                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
                 </TR>
               </THead>
               <TBody>
-                {items.map((item) => (
+                {sortedItems.map((item) => (
                   <TR key={item.id}>
                     <TD>
                       <div className="font-medium">{item.name}</div>

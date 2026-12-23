@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   createAlias,
   formatApiError,
@@ -22,12 +22,14 @@ import {
   updateAlias,
 } from "@/app/admin/_lib/api";
 import { Modal } from "@/app/admin/_components/modal";
-import { formatAlias } from "@/app/admin/_lib/format-alias";
 import {
   InlineError,
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
+import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
+
+type AliasSortKey = "alias" | "description" | "profile" | "updatedAt";
 
 const schema = z.object({
   alias: z.string().regex(/^[a-z0-9-_]+$/, "alias must match [a-z0-9-_]"),
@@ -45,6 +47,10 @@ const EMPTY_FORM: FormValue = {
 
 export default function AliasesPage() {
   const [items, setItems] = useState<AliasMapping[]>([]);
+  const [sort, setSort] = useState<TableSortState<AliasSortKey>>({
+    key: "alias",
+    direction: "asc",
+  });
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState("");
@@ -52,7 +58,6 @@ export default function AliasesPage() {
   const [deletingAlias, setDeletingAlias] = useState("");
   const [open, setOpen] = useState(false);
   const [editingAlias, setEditingAlias] = useState<string | null>(null);
-
   const form = useForm<FormValue>({
     resolver: zodResolver(schema),
     defaultValues: EMPTY_FORM,
@@ -65,6 +70,20 @@ export default function AliasesPage() {
   const profilesById = useMemo(
     () => new Map(profiles.map((item) => [item.id, item])),
     [profiles]
+  );
+  const sortedItems = useMemo(
+    () =>
+      sortTableRows(items, sort.direction, (item) => {
+        switch (sort.key) {
+          case "description":
+            return item.description?.trim() || null;
+          case "profile":
+            return profilesById.get(item.profileId)?.name ?? item.profileId;
+          default:
+            return item[sort.key];
+        }
+      }),
+    [items, profilesById, sort]
   );
   const configNamesById = useMemo(
     () => new Map(templates.map((item) => [item.id, item.name])),
@@ -198,21 +217,21 @@ export default function AliasesPage() {
             <Table>
               <THead>
                 <TR>
-                  <TH>Alias</TH>
-                  <TH>Profile</TH>
-                  <TH>Updated At</TH>
-                  <TH className="w-px">Actions</TH>
+                  <SortableTH direction={sort.key === "alias" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "alias"))}>Alias</SortableTH>
+                  <SortableTH direction={sort.key === "description" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "description"))}>Description</SortableTH>
+                  <SortableTH direction={sort.key === "profile" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "profile"))}>Profile</SortableTH>
+                  <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
+                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
                 </TR>
               </THead>
               <TBody>
-                {items.map((item) => {
+                {sortedItems.map((item) => {
                   const profile = profilesById.get(item.profileId);
 
                   return (
                     <TR key={item.alias}>
-                      <TD className="max-w-xs [overflow-wrap:anywhere]">
-                        {formatAlias(item.alias, item.description)}
-                      </TD>
+                      <TD className="max-w-xs [overflow-wrap:anywhere]">{item.alias}</TD>
+                      <TD className="max-w-xs [overflow-wrap:anywhere]">{item.description || "—"}</TD>
                       <TD>
                         <div className="font-medium">{profile?.name ?? item.profileId}</div>
                         {profile ? (
@@ -258,7 +277,7 @@ export default function AliasesPage() {
                               href={`/admin/profiles/${encodeURIComponent(profile.id)}/edit`}
                               variant="outline"
                             >
-                              Edit Profile
+                              Profile
                             </LinkButton>
                           ) : null}
                           <Button

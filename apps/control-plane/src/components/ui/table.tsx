@@ -43,6 +43,44 @@ export function TH({
   );
 }
 
+export type TableSortDirection = "asc" | "desc";
+
+export function SortableTH({
+  children,
+  direction,
+  onSort,
+  className,
+  ...props
+}: React.ThHTMLAttributes<HTMLTableCellElement> & {
+  direction: TableSortDirection | null;
+  onSort: () => void;
+}) {
+  return (
+    <TH
+      aria-sort={
+        direction === "asc"
+          ? "ascending"
+          : direction === "desc"
+            ? "descending"
+            : "none"
+      }
+      className={className}
+      {...props}
+    >
+      <button
+        type="button"
+        onClick={onSort}
+        className="inline-flex items-center gap-1 text-left hover:text-[var(--foreground)] focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+      >
+        {children}
+        <span aria-hidden="true" className="text-[10px]">
+          {direction === "asc" ? "▲" : direction === "desc" ? "▼" : "↕"}
+        </span>
+      </button>
+    </TH>
+  );
+}
+
 export function TD({
   className,
   ...props

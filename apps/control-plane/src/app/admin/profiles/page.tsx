@@ -6,7 +6,7 @@ import type { AliasMapping, Profile, Template } from "@/modules/subscription/dom
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listAliases,
@@ -20,6 +20,9 @@ import {
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
+import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
+
+type ProfileSortKey = "name" | "target" | "config" | "sources" | "enabled" | "updatedAt";
 
 function templateNameById(templates: Template[], templateId: string): string {
   const found = templates.find((item) => item.id === templateId);
@@ -28,11 +31,29 @@ function templateNameById(templates: Template[], templateId: string): string {
 
 export default function ProfilesPage() {
   const [items, setItems] = useState<Profile[]>([]);
+  const [sort, setSort] = useState<TableSortState<ProfileSortKey>>({
+    key: "name",
+    direction: "asc",
+  });
   const [templates, setTemplates] = useState<Template[]>([]);
   const [aliases, setAliases] = useState<AliasMapping[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const sortedItems = useMemo(
+    () =>
+      sortTableRows(items, sort.direction, (item) => {
+        switch (sort.key) {
+          case "config":
+            return templateNameById(templates, item.templateId);
+          case "sources":
+            return item.sourceIds.length;
+          default:
+            return item[sort.key];
+        }
+      }),
+    [items, sort, templates]
+  );
 
   const aliasesByProfileId = useMemo(() => {
     const grouped = new Map<string, AliasMapping[]>();
@@ -107,17 +128,17 @@ export default function ProfilesPage() {
             <Table>
               <THead>
                 <TR>
-                  <TH>Name</TH>
-                  <TH>Target</TH>
-                  <TH>Config</TH>
-                  <TH>Sources</TH>
-                  <TH>Enabled</TH>
-                  <TH>Updated At</TH>
-                  <TH className="w-px">Actions</TH>
+                  <SortableTH direction={sort.key === "name" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "name"))}>Name</SortableTH>
+                  <SortableTH direction={sort.key === "target" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "target"))}>Target</SortableTH>
+                  <SortableTH direction={sort.key === "config" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "config"))}>Config</SortableTH>
+                  <SortableTH direction={sort.key === "sources" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "sources"))}>Sources</SortableTH>
+                  <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
+                  <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
+                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
                 </TR>
               </THead>
               <TBody>
-                {items.map((item) => {
+                {sortedItems.map((item) => {
                   const profileAliases = aliasesByProfileId.get(item.id);
 
                   return (

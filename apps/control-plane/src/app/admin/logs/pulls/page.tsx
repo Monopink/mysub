@@ -10,12 +10,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listPullLogs,
   type PullLogsResponse,
+  type PullLogSortField,
 } from "@/app/admin/_lib/api";
+import { nextTableSort, type TableSortState } from "@/app/admin/_lib/table-sort";
 import { InlineError, PageTitle } from "@/app/admin/_components/common";
 import { PullLogRow } from "./_components/pull-log-row";
 
@@ -52,13 +54,21 @@ export default function PullLogsPage() {
   const [offset, setOffset] = useState(0);
   const [appliedFilter, setAppliedFilter] = useState<FormValue>(DEFAULT_FORM);
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const [sort, setSort] = useState<TableSortState<PullLogSortField>>({
+    key: "ts",
+    direction: "desc",
+  });
 
   const form = useForm<FormValue>({
     resolver: zodResolver(schema),
     defaultValues: DEFAULT_FORM,
   });
 
-  async function load(nextOffset = 0, filters = form.getValues()) {
+  async function load(
+    nextOffset = 0,
+    filters = form.getValues(),
+    nextSort = sort
+  ) {
     try {
       setLoading(true);
       setError("");
@@ -71,10 +81,13 @@ export default function PullLogsPage() {
         hideUnmatched: value.hideUnmatched,
         limit: value.limit,
         offset: nextOffset,
+        sortBy: nextSort.key,
+        sortDirection: nextSort.direction,
       });
       setOffset(nextOffset);
       setAppliedFilter(value);
       setResult(response);
+      setSort(nextSort);
       setExpandedIndex(null);
     } catch (err) {
       setError(formatApiError(err));
@@ -231,12 +244,12 @@ export default function PullLogsPage() {
               </colgroup>
               <THead>
                 <TR>
-                  <TH scope="col">Time</TH>
-                  <TH scope="col">Description / Alias</TH>
-                  <TH scope="col">Client / UA</TH>
-                  <TH scope="col">Status</TH>
-                  <TH scope="col">Latency / Size</TH>
-                  <TH scope="col">IP</TH>
+                  <SortableTH scope="col" direction={sort.key === "ts" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "ts", "desc"); void load(0, appliedFilter, next); }}>Time</SortableTH>
+                  <SortableTH scope="col" direction={sort.key === "alias" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "alias"); void load(0, appliedFilter, next); }}>Description / Alias</SortableTH>
+                  <SortableTH scope="col" direction={sort.key === "clientName" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "clientName"); void load(0, appliedFilter, next); }}>Client / UA</SortableTH>
+                  <SortableTH scope="col" direction={sort.key === "status" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "status"); void load(0, appliedFilter, next); }}>Status</SortableTH>
+                  <SortableTH scope="col" direction={sort.key === "latencyMs" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "latencyMs"); void load(0, appliedFilter, next); }}>Latency / Size</SortableTH>
+                  <SortableTH scope="col" direction={sort.key === "ip" ? sort.direction : null} onSort={() => { const next = nextTableSort(sort, "ip"); void load(0, appliedFilter, next); }}>IP</SortableTH>
                   <TH scope="col">Details</TH>
                 </TR>
               </THead>

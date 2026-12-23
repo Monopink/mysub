@@ -209,10 +209,14 @@ export type PullLogsResponse = {
   limit: number;
   offset: number;
   hideUnmatched: boolean;
+  sortBy: PullLogSortField;
+  sortDirection: "asc" | "desc";
   total: number;
   hasMore: boolean;
   items: PullLogEntry[];
 };
+
+export type PullLogSortField = "ts" | "alias" | "clientName" | "status" | "latencyMs" | "resultBytes" | "ip";
 
 export async function listPullLogs(params: {
   dateFrom: string;
@@ -222,6 +226,8 @@ export async function listPullLogs(params: {
   hideUnmatched?: boolean;
   limit?: number;
   offset?: number;
+  sortBy?: PullLogSortField;
+  sortDirection?: "asc" | "desc";
 }): Promise<PullLogsResponse> {
   const query = new URLSearchParams();
   query.set("dateFrom", params.dateFrom);
@@ -237,6 +243,8 @@ export async function listPullLogs(params: {
   }
   query.set("limit", `${params.limit ?? 50}`);
   query.set("offset", `${params.offset ?? 0}`);
+  query.set("sortBy", params.sortBy ?? "ts");
+  query.set("sortDirection", params.sortDirection ?? "desc");
   return requestJson(`/api/admin/logs/pulls?${query.toString()}`);
 }
 

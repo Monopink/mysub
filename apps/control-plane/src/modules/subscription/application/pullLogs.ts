@@ -10,7 +10,11 @@ type PullLogQuery = {
   hideUnmatched: boolean;
   limit: number;
   offset: number;
+  sortBy?: PullLogSortField;
+  sortDirection?: "asc" | "desc";
 };
+
+export type PullLogSortField = "ts" | "alias" | "clientName" | "status" | "latencyMs" | "resultBytes" | "ip";
 
 export function queryPullLogs(
   logs: PullLog[],
@@ -31,7 +35,20 @@ export function queryPullLogs(
       }
       return true;
     })
-    .sort((a, b) => b.ts.localeCompare(a.ts));
+    .sort((a, b) => {
+      const field = query.sortBy ?? "ts";
+      const direction = query.sortDirection ?? "desc";
+      const left = field === "clientName" ? a.clientName ?? a.ua : a[field];
+      const right = field === "clientName" ? b.clientName ?? b.ua : b[field];
+      const compared =
+        typeof left === "number" && typeof right === "number"
+          ? left - right
+          : String(left ?? "").localeCompare(String(right ?? ""), undefined, {
+              numeric: true,
+              sensitivity: "base",
+            });
+      return compared * (direction === "asc" ? 1 : -1);
+    });
 
   const items = filtered
     .slice(query.offset, query.offset + query.limit)

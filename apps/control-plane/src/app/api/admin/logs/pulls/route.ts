@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { dateOnlyIso } from "@/modules/subscription/domain/rules";
-import { queryPullLogs } from "@/modules/subscription/application/pullLogs";
+import { queryPullLogs, type PullLogSortField } from "@/modules/subscription/application/pullLogs";
 import { getSubscriptionService } from "@/modules/subscription/interface/container";
 import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
 
@@ -69,6 +69,23 @@ export async function GET(request: Request) {
     const alias = url.searchParams.get("alias");
     const statusRaw = url.searchParams.get("status");
     const hideUnmatchedRaw = url.searchParams.get("hideUnmatched");
+    const sortByRaw = url.searchParams.get("sortBy") ?? "ts";
+    const sortDirectionRaw = url.searchParams.get("sortDirection") ?? "desc";
+    const sortFields: PullLogSortField[] = [
+      "ts",
+      "alias",
+      "clientName",
+      "status",
+      "latencyMs",
+      "resultBytes",
+      "ip",
+    ];
+    if (!sortFields.includes(sortByRaw as PullLogSortField)) {
+      return fail("invalid sort field", 400, "sortBy is not supported");
+    }
+    if (sortDirectionRaw !== "asc" && sortDirectionRaw !== "desc") {
+      return fail("invalid sort direction", 400, "sortDirection must be asc or desc");
+    }
     if (
       hideUnmatchedRaw !== null &&
       hideUnmatchedRaw !== "true" &&
@@ -119,6 +136,8 @@ export async function GET(request: Request) {
       hideUnmatched,
       limit,
       offset,
+      sortBy: sortByRaw as PullLogSortField,
+      sortDirection: sortDirectionRaw,
     });
 
     return NextResponse.json({
@@ -127,6 +146,8 @@ export async function GET(request: Request) {
       limit,
       offset,
       hideUnmatched,
+      sortBy: sortByRaw,
+      sortDirection: sortDirectionRaw,
       ...page,
     });
   } catch (error) {
