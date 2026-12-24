@@ -123,6 +123,10 @@
         "name": "Apple",
         "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Apple/Apple.list"
     },
+    "apple-push": {
+        "name": "Apple Push",
+        "url": "https://raw.githubusercontent.com/ttyyss2233/Tool/refs/heads/main/shadowrocket/rules/apns.list"
+    },
     "telegram": {
         "name": "Telegram",
         "url": "https://raw.githubusercontent.com/Monopink/mysub/main/public/rules/telegram-classical.list",

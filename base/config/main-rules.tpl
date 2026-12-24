@@ -4,6 +4,7 @@ ruleset={{ policy.name("carrier_login") }},{{ rule_resources.url("carrier-login"
 ruleset={{ policy.name("block") }},{{ rule_resources.url("block-httpdns") }}
 ruleset=DIRECT,{{ rule_resources.url("lan") }}
 ruleset={{ policy.name("block") }},{{ rule_resources.url("anti-ip-attribution-reject") }}
+ruleset={{ policy.name("global") }},{{ rule_resources.url("apple-push") }}
 
 ; Game download payloads precede application and shared-CDN rules.
 ruleset={{ policy.name("domestic") }},{{ rule_resources.url("game-download") }}
