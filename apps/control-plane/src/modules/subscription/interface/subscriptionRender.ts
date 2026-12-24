@@ -55,11 +55,12 @@ type ResolvedAlias = {
 };
 
 type SubscriptionCacheRecord = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   signature: string;
   body: string;
   status: number;
   contentType: string;
+  subscriptionUserInfo: string | null;
   updatedAtMs: number;
 };
 
@@ -319,15 +320,26 @@ async function proxyConverter(
 
 function copyResponseHeaders(upstream: Response, body: string): Headers {
   const contentType = upstream.headers.get("content-type");
-  return createSubscriptionHeaders(body, contentType ?? "text/plain; charset=utf-8");
+  return createSubscriptionHeaders(
+    body,
+    contentType ?? "text/plain; charset=utf-8",
+    upstream.headers.get("subscription-userinfo")
+  );
 }
 
-function createSubscriptionHeaders(body: string, contentType: string): Headers {
+function createSubscriptionHeaders(
+  body: string,
+  contentType: string,
+  subscriptionUserInfo: string | null = null
+): Headers {
   const headers = new Headers();
   headers.set("content-type", contentType);
   headers.set("vary", "User-Agent");
   headers.set("cache-control", "private, no-store");
   headers.set("content-length", new TextEncoder().encode(body).length.toString());
+  if (subscriptionUserInfo) {
+    headers.set("subscription-userinfo", subscriptionUserInfo);
+  }
   return headers;
 }
 
@@ -461,7 +473,12 @@ type SubscriptionDelivery = {
 
 async function readCache(cacheKey: string): Promise<SubscriptionCacheRecord | null> {
   const cached = await kvGetJson<SubscriptionCacheRecord>(cacheKey);
-  if (!cached || cached.schemaVersion !== 1 || !cached.body) {
+  if (
+    !cached ||
+    cached.schemaVersion !== 2 ||
+    !cached.body ||
+    (cached.subscriptionUserInfo !== null && typeof cached.subscriptionUserInfo !== "string")
+  ) {
     return null;
   }
   if (typeof cached.updatedAtMs !== "number" || !Number.isFinite(cached.updatedAtMs)) {
@@ -498,11 +515,12 @@ async function refreshCacheInBackground(
       return;
     }
     const record: SubscriptionCacheRecord = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       signature: cache.signature,
       body,
       status,
       contentType: upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
+      subscriptionUserInfo: upstream.headers.get("subscription-userinfo"),
       updatedAtMs: Date.now(),
     };
     await writeCache(cache.key, record, cache.ttlSeconds);
@@ -568,11 +586,12 @@ async function fetchAndBuildResponse(
   if ("mitm" in options) headers.set("Referrer-Policy", "no-referrer");
   if ("cache" in options && body) {
     const record: SubscriptionCacheRecord = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       signature: options.cache.signature,
       body,
       status,
       contentType: upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
+      subscriptionUserInfo: upstream.headers.get("subscription-userinfo"),
       updatedAtMs: Date.now(),
     };
     await writeCache(options.cache.key, record, options.cache.ttlSeconds);
@@ -779,12 +798,20 @@ export async function renderAliasSubscription(
     if (cache && cache.signature === signature) {
       const ageMs = nowMs - cache.updatedAtMs;
       if (ageMs <= cachePolicy.freshMs) {
-        const headers = createSubscriptionHeaders(cache.body, cache.contentType);
+        const headers = createSubscriptionHeaders(
+          cache.body,
+          cache.contentType,
+          cache.subscriptionUserInfo
+        );
         status = cache.status;
         resultBytes = new TextEncoder().encode(cache.body).length;
         response = new NextResponse(cache.body, { status, headers });
       } else if (ageMs <= cachePolicy.staleMs) {
-        const headers = createSubscriptionHeaders(cache.body, cache.contentType);
+        const headers = createSubscriptionHeaders(
+          cache.body,
+          cache.contentType,
+          cache.subscriptionUserInfo
+        );
         status = cache.status;
         resultBytes = new TextEncoder().encode(cache.body).length;
         response = new NextResponse(cache.body, { status, headers });

@@ -1,13 +1,9 @@
-use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
-use mysub::interfaces::subconverter::RuleBases;
-use mysub::models::ExtraSettings;
-use mysub::rulesets::ruleset::refresh_rulesets;
+use mysub::interfaces::subconverter::{subconverter, RuleBases, SubconverterConfigBuilder};
 use mysub::settings::external::external_struct::ExternalSettings;
-use mysub::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use mysub::{SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
 
-// Domain-only request: no destination IP has been supplied. Core configuration
-// validation is separate; this assertion checks ordered hostname policy.
+// Remote provider payloads stay remote; only inline rules are evaluated here.
 fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
     for rule in rules {
         let parts: Vec<_> = rule.as_str().unwrap().split(',').collect();
@@ -25,124 +21,121 @@ fn domain_group<'a>(rules: &'a [Value], host: &str) -> &'a str {
     panic!("No rule matches {host}")
 }
 
+fn provider_rule_index(rules: &[Value], providers: &serde_yaml::Mapping, url: &str) -> usize {
+    rules
+        .iter()
+        .position(|rule| {
+            let Some(rule) = rule.as_str() else {
+                return false;
+            };
+            let parts: Vec<_> = rule.split(',').collect();
+            if parts.len() < 3 || parts[0] != "RULE-SET" {
+                return false;
+            }
+            providers
+                .get(Value::String(parts[1].to_owned()))
+                .and_then(|provider| provider["url"].as_str())
+                == Some(url)
+        })
+        .unwrap_or_else(|| panic!("No provider rule references {url}"))
+}
+
 #[tokio::test]
-async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
+async fn main_delivers_remote_providers_in_order_and_preserves_local_policy() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("clash".into());
     let profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
         .await
         .unwrap();
-    assert!(profile.custom_rulesets.iter().all(|source| !source.url.contains("https://")));
-    let mut content = Vec::new();
-    let report = refresh_rulesets(&profile.custom_rulesets, &mut content).await;
-    assert_eq!(report.fetch_fail, 0, "{:?}", report.failed_urls);
-    assert_eq!(
-        report.fetch_ok + report.inline,
-        profile.custom_rulesets.len()
-    );
-
-    args.local_vars = profile.tpl_args.unwrap_or_default();
-    let base = RuleBases {
-        clash_rule_base: profile.clash_rule_base,
-        ..Default::default()
-    }
-    .get_base_content(&SubconverterTarget::Clash, Some(&args))
-    .await
-    .unwrap();
-    let mut extra = ExtraSettings::default();
-    extra.enable_rule_generator = true;
-    extra.overwrite_original_rules = true;
-    let output = proxy_to_clash(
-        &mut vec![Proxy {
-            remark: "香港 - test".into(),
-            hostname: "127.0.0.1".into(),
-            port: 65534,
-            proxy_type: ProxyType::Shadowsocks,
-            encrypt_method: Some("aes-128-gcm".into()),
-            password: Some("test-only".into()),
+    let remote_sources: Vec<_> = profile
+        .custom_rulesets
+        .iter()
+        .filter_map(|source| {
+            let url = source
+                .url
+                .strip_prefix("clash-classic:")
+                .unwrap_or(&source.url);
+            url.starts_with("https://")
+                .then(|| (url.to_owned(), source.group.clone()))
+        })
+        .collect();
+    args.local_vars = profile.tpl_args.clone().unwrap_or_default();
+    let mut builder = SubconverterConfigBuilder::new();
+    builder
+        .target(SubconverterTarget::Clash)
+        .urls_from_str("ss://YWVzLTEyOC1nY206Zml4dHVyZQ@node.example:443#fixture")
+        .ruleset_configs(profile.custom_rulesets.clone())
+        .proxy_groups(profile.custom_proxy_groups.clone())
+        .enable_rule_generator(true)
+        .overwrite_original_rules(true)
+        .clash_new_field_name(true)
+        .rule_bases(RuleBases {
+            clash_rule_base: profile.clash_rule_base.clone(),
             ..Default::default()
-        }],
-        &base,
-        &mut content,
-        &profile.custom_proxy_groups,
-        false,
-        &mut extra,
-    )
-    .unwrap();
-    let yaml: Value = serde_yaml::from_str(&output).unwrap();
+        })
+        .template_args(args)
+        .append_info(false);
+    let result = subconverter(builder.build().unwrap()).await.unwrap();
+    let yaml: Value = serde_yaml::from_str(&result.content).unwrap();
     let rules = yaml["rules"].as_sequence().unwrap();
-    for host in [
-        "steampipe.akamaized.net",
-        "epicgames-download1.akamaized.net",
-        "gog-cdn-lumen.secure2.footprint.net",
-        "cdn-ali.content.steamchina.com",
-        "epicgames-download1-1251447533.file.myqcloud.com",
-        "dl.delivery.mp.microsoft.com",
-        "tlu.dl.delivery.mp.microsoft.com",
-        "download.microsoft.com",
-        "officecdn.microsoft.com",
-        "officecdn.microsoft.com.edgesuite.net",
-        "officecdn-microsoft-com.akamaized.net",
-        "download.jetbrains.com",
-        "swcdn.apple.com",
-        "swdownload.apple.com",
-        "updates.cdn-apple.com",
-        "updates-http.cdn-apple.com",
-        "appldnld.apple.com",
-        "appldnld.apple.com.edgesuite.net",
+    let providers = yaml["rule-providers"].as_mapping().unwrap();
+    assert_eq!(providers.len(), remote_sources.len());
+    let provider_urls: std::collections::HashMap<_, _> = providers
+        .iter()
+        .filter_map(|(name, provider)| Some((name.as_str()?, provider["url"].as_str()?)))
+        .collect();
+    let delivered_sources: Vec<_> = rules
+        .iter()
+        .filter_map(|rule| {
+            let parts: Vec<_> = rule.as_str()?.split(',').collect();
+            if parts.len() < 3 || parts[0] != "RULE-SET" {
+                return None;
+            }
+            let url = provider_urls.get(parts[1])?;
+            Some(((*url).to_owned(), parts[2].to_owned()))
+        })
+        .collect();
+    assert_eq!(delivered_sources, remote_sources);
+    let microsoft_url = remote_sources
+        .iter()
+        .find(|(url, _)| url.ends_with("/public/rules/microsoft.list"))
+        .map(|(url, _)| url)
+        .unwrap();
+    for suffix in [
+        "GameDownload/GameDownload.list",
+        "GameDownloadCN/GameDownloadCN.list",
     ] {
-        assert_eq!(domain_group(rules, host), "Domestic", "{host}");
-    }
-    for (host, expected) in [
-        ("audio4-ak-spotify-com.akamaized.net", "Spotify"),
-        ("spotify.com.edgesuite.net", "Spotify"),
-        ("edge.audio-ak-spotify-com.akamaized.net", "Spotify"),
-        ("accounts.spotify.com", "Spotify"),
-        ("login.microsoft.com", "Microsoft"),
-        ("graph.microsoft.com", "Microsoft"),
-        ("img-prod-cms-rt-microsoft-com.akamaized.net", "Microsoft"),
-        ("spoprod-a.akamaihd.net", "OneDrive"),
-        ("appleid.apple.com", "Apple"),
-        ("apple-events.akamaized.net", "Apple"),
-        ("api.cdn-apple.com", "Apple"),
-        ("seller.tiktokshopglobalselling.com", "TikTok Shop"),
-        ("payment-website-pci.ol.epicgames.com", "Overseas"),
-        ("sg.larksuite.com", "Global"),
-        ("www.bilibili.tv", "Global"),
-        ("www.bloomberg.cn", "Global"),
-        ("steamcommunity-a.akamaihd.net", "Global"),
-        ("www.larksuite.com", "Domestic"),
-        ("dotsocr.xiaohongshu.com", "Domestic"),
-        ("stream.bilivideo.com", "Domestic"),
-        ("i0.biliimg.com", "Domestic"),
-        ("upos-hz-mirrorakam.akamaized.net", "Domestic"),
-        ("nydus.battle.net", "Domestic"),
-        ("iir.blizzard.com", "Domestic"),
-        ("battle.net", "Global"),
-        ("blizzard.com", "Global"),
-        ("www.ilanzou.com", "Domestic"),
-        ("www.ip138.com", "Domestic"),
-        ("www.nvidia.cn", "Domestic"),
-        ("notebooklm.google.com", "Overseas"),
-        ("lens.l.google.com", "Google"),
-        ("www.google.co.jp", "Google"),
-        ("t.me", "Telegram"),
-        ("www.reddit.com", "Global"),
-        ("unrelated.akamaized.net", "Global"),
-        ("unrelated.edgesuite.net", "Global"),
-        ("unrelated.akamaihd.net", "Global"),
-    ] {
-        assert_eq!(domain_group(rules, host), expected, "{host}");
-    }
-    let domestic_fallback = rules.len() - 3;
-    for rule in [
-        "IP-CIDR,91.108.0.0/16,Telegram,no-resolve",
-        "IP-CIDR6,2001:67c:4e8::/48,Telegram,no-resolve",
-    ] {
-        assert!(rules[..domestic_fallback]
+        let url = remote_sources
             .iter()
-            .any(|entry| entry.as_str() == Some(rule)));
+            .map(|(url, _)| url)
+            .find(|url| url.ends_with(suffix))
+            .unwrap();
+        assert!(
+            provider_rule_index(rules, providers, url)
+                < provider_rule_index(rules, providers, microsoft_url),
+            "{suffix}"
+        );
     }
+    for (suffix, expected) in [
+        ("/public/rules/microsoft.list", "Microsoft"),
+        ("/public/rules/domestic.list", "Domestic"),
+        ("/public/rules/overseas.list", "Overseas"),
+        ("/public/rules/tiktok-shop.list", "TikTok Shop"),
+        ("/public/rules/global.list", "Global"),
+        ("/rule/Clash/OneDrive/OneDrive.list", "OneDrive"),
+    ] {
+        assert!(
+            remote_sources
+                .iter()
+                .any(|(url, group)| url.ends_with(suffix) && group.as_str() == expected),
+            "missing {suffix} for {expected}"
+        );
+    }
+    assert_eq!(
+        domain_group(rules, "payment-website-pci.ol.epicgames.com"),
+        "Overseas"
+    );
+    let domestic_fallback = rules.len() - 3;
     assert_eq!(
         rules[domestic_fallback..],
         [
@@ -151,12 +144,6 @@ async fn main_preserves_application_policy_and_prioritizes_download_payloads() {
             "MATCH,Global",
         ]
     );
-    for root in ["akamaized.net", "edgesuite.net", "akamaihd.net"] {
-        assert!(!rules.iter().any(|rule| rule
-            .as_str()
-            .unwrap()
-            .starts_with(&format!("DOMAIN-SUFFIX,{root},"))));
-    }
 
     let groups = yaml["proxy-groups"].as_sequence().unwrap();
     assert!(groups.iter().all(|group| group["name"] != "Downloads"));

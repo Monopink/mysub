@@ -1,8 +1,9 @@
 # Converter design
 
-The converter packages rule snapshots and compiles node selectors ahead of the
-node loops. The deployment workflow verifies the snapshots and publishes the
-converter before the control plane. [Deploy Cloudflare](../.github/workflows/deploy-cloudflare.yml)
+The converter compiles node selectors ahead of the node loops. The deployment
+workflow publishes the converter before the control plane. The rule artifact
+generator validates each output before writing it.
+[Deploy Cloudflare](../.github/workflows/deploy-cloudflare.yml)
 
 ## Standalone Converter
 
@@ -34,18 +35,15 @@ configuration calls for them. The control plane uses the service binding and
 owns the delivered response cache and pull logs. [Client targets](client-targets.md)
 · [Subscription delivery](delivery.md)
 
-Built-in server-generated configurations load rule snapshots with the embedded
-resource loader. Each deployment has reproducible rule inputs, and target
-exporters use the existing normalizers to preserve source-specific behavior.
-Use rule-preparation timings and artifact size to evaluate a pre-parsed bundle.
+Built-in configurations reference rules by stable ID. Compatible clients fetch
+upstream URLs or published artifacts directly; other targets use the server
+resource loader and existing normalizers.
 [Ruleset loader](../src/rulesets/ruleset.rs) · [Resource loader](../src/resources/mod.rs)
 · [Third-party rule maintenance](profiles/README.md#rule-maintenance)
 
-The snapshot supplies the source data. The scenario owns assignment, priority,
-and exclusions. Preserve rule type and matching options, including `no-resolve`,
-through normalization and target export. Report rule overlaps for review and
-require evidence of equivalent behavior before automatically removing a rule
-covered by a broader rule. [Routing contracts](routing.md)
+The scenario owns policy assignment and priority. Published artifacts contain
+any target-specific processing needed before clients fetch them.
+[Routing contracts](routing.md)
 
 ## Compiled node selectors
 
@@ -67,10 +65,10 @@ tests.
 
 ## Validation
 
-- Compare routing and group output for fixed inputs. Cover rule order, exact
-  exclusions, empty optional groups, target-specific node filtering, native
-  policies, and node-only output. Device behavior has a separate
-  [verification guide](profiles/routing.md#device-checks).
+- Compare routing and group output for fixed inputs. Cover rule order,
+  published artifact formats, empty optional groups, target-specific node
+  filtering, native policies, and node-only output. Device behavior has a
+  separate [verification guide](profiles/routing.md#device-checks).
 - Generate a built-in configuration with the rule hosts unavailable and the
   node source available. Check that a new conversion revision requires conversion,
   a response with an unexpected revision is ineligible for caching, and a

@@ -56,8 +56,6 @@ pub struct RulesetConfig {
     pub group: String,
     pub url: String,
     pub interval: u32,
-    /// Exact source rules to omit, before attaching the destination group.
-    pub exclude_rules: Vec<String>,
 }
 
 pub type RulesetConfigs = Vec<RulesetConfig>;
@@ -87,8 +85,6 @@ pub struct RulesetContent {
     pub rule_content: Arc<RwLock<Option<String>>>,
 
     pub update_interval: u32, // update_interval in C++
-    /// A remote reference would bypass these source-specific exclusions.
-    pub has_exclusions: bool,
     pub(crate) forward_to_client: bool,
 }
 
@@ -102,7 +98,6 @@ impl RulesetContent {
             rule_type: RulesetType::default(),
             rule_content: Arc::new(RwLock::new(None)),
             update_interval: 0,
-            has_exclusions: false,
             forward_to_client: false,
         }
     }

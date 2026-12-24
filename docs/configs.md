@@ -72,13 +72,21 @@ Native rule resources use the client's own syntax and update behavior. See
 
 The [resource loader](../src/resources/mod.rs) interprets `embedded://base/...`,
 HTTP(S) references, and scoped local paths in native deployments. Embedded
-templates, bases, and rules are build inputs. Rebuild the converter to publish
-changes. Device-fetched resources need to be published at their referenced URLs.
+templates and client bases are converter build inputs. Rule resources are
+registered in [`base/config/rule-resources.tpl`](../base/config/rule-resources.tpl);
+configuration templates reference them by key and keep policy assignments and
+ordering at the use site. Clients with a compatible native provider receive the
+registered URL directly; other targets load and convert the resource during
+conversion. Policy names and icons remain in `base/policy/catalog.tpl`;
+Quantumult X resource tags are registered with their URLs.
+Project-maintained rule files live under [`public/rules/`](../public/rules/).
+The artifact catalog at
+[`scripts/rule-artifacts.json`](../scripts/rule-artifacts.json) records only
+published files and their generation inputs. Changes anywhere under `public/`
+do not trigger deployment.
 
-`rule_snapshot(id)` resolves to an embedded, typed rule source. `rule_url(id)`
-resolves to a device resource URL. The
-[configuration catalog](profiles/README.md#rule-maintenance) describes how the
-bundled sources are maintained.
+The [configuration catalog](profiles/README.md#rule-maintenance) describes how
+published artifacts are maintained.
 
 The system includes an [example external configuration](../base/config/example_external_config.ini)
 and [optional fragments](../base/snippets) for adaptations such as desktop

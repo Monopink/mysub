@@ -82,14 +82,14 @@ pub fn proxy_to_shadowrocket(
         base["proxy-groups"] = Value::Sequence(original_groups);
     }
     if ext.enable_rule_generator {
-        base["rules"] = serde_yaml::to_value(ruleset_to_yaml(
-            &base,
+        let rules = ruleset_to_yaml(
+            &mut base,
             rulesets,
             ext.overwrite_original_rules,
             "rules",
             YamlRuleDialect::Shadowrocket,
-        ))
-        .map_err(|error| error.to_string())?;
+        );
+        base["rules"] = serde_yaml::to_value(rules).map_err(|error| error.to_string())?;
     }
     serde_yaml::to_string(&base).map_err(|error| error.to_string())
 }

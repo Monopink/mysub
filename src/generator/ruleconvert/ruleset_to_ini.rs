@@ -118,9 +118,9 @@ impl IniDialect {
     }
 
     pub(crate) fn can_forward_ruleset(self, ruleset: &RulesetContent) -> bool {
-        !ruleset.has_exclusions
-            && is_url_reference(&ruleset.rule_path)
-            && ((self == Self::QuantumultX && ruleset.rule_type == RulesetType::Quanx)
+        is_url_reference(&ruleset.rule_path)
+            && ((self == Self::QuantumultX
+                && matches!(ruleset.rule_type, RulesetType::Quanx | RulesetType::Surge))
                 || (self.surge_remote_rules() && ruleset.rule_type == RulesetType::Surge))
     }
 }
@@ -222,10 +222,18 @@ pub async fn ruleset_to_ini(
             // Handle file or URL paths
             if ruleset.forward_to_client {
                 if dialect == IniDialect::QuantumultX {
-                    let str_line = format!(
-                        "{}, tag={}, force-policy={}, enabled=true",
-                        rule_path, rule_group, rule_group
+                    let opt_parser = ruleset.rule_type == RulesetType::Surge;
+                    let mut str_line = format!(
+                        "{}, tag={}, force-policy={}, opt-parser={}",
+                        rule_path, rule_group, rule_group, opt_parser
                     );
+                    if ruleset.update_interval > 0 {
+                        str_line.push_str(&format!(
+                            ", update-interval={}",
+                            ruleset.update_interval
+                        ));
+                    }
+                    str_line.push_str(", enabled=true");
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                 } else {
                     let mut str_line = format!("RULE-SET,{},{}", rule_path, rule_group);
@@ -240,7 +248,7 @@ pub async fn ruleset_to_ini(
             if !is_url_reference(rule_path) && !resource_exists(rule_path, None).await {
                 continue;
             }
-            if !ruleset.has_exclusions && !remote_path_prefix.is_empty() {
+            if !remote_path_prefix.is_empty() {
                 if dialect.surge_remote_rules() {
                     let mut str_line = format!(
                         "RULE-SET,{}/getruleset?type=1&url={},{}",
@@ -368,36 +376,37 @@ mod tests {
     use crate::models::RulesetType;
 
     #[tokio::test]
-    async fn filtered_remote_rules_and_foreign_payloads_are_not_replaced_or_omitted() {
-        let mut filtered = RulesetContent::new("https://example.com/shared.list", "Filtered");
-        filtered.has_exclusions = true;
-        filtered.set_rule_content("DOMAIN,kept.example\n");
+    async fn foreign_payloads_are_converted_and_native_rulesets_are_forwarded() {
         let mut foreign = RulesetContent::new("https://example.com/payload.yaml", "Foreign");
         foreign.rule_type = RulesetType::ClashClassical;
         foreign.set_rule_content("payload:\n  - DOMAIN-SUFFIX,t.me\n");
+        let mut source = RulesetContent::new("https://example.com/shared.list", "Source");
+        source.set_rule_content("DOMAIN,kept.example\n");
         let mut native = RulesetContent::new("https://example.com/native.list", "Native");
         native.forward_to_client = true;
         let mut ini = IniReader::new();
         ruleset_to_ini(
             &mut ini,
-            &[filtered, foreign, native],
+            &[source, foreign, native],
             IniDialect::Surge(3),
             true,
             "",
         )
         .await;
         let output = ini.to_string();
-        assert!(output.contains("DOMAIN,kept.example,Filtered"), "{output}");
-        assert!(!output.contains("RULE-SET,https://example.com/shared.list"));
+        assert!(output.contains("DOMAIN,kept.example,Source"), "{output}");
         assert!(output.contains("DOMAIN-SUFFIX,t.me,Foreign"), "{output}");
         assert!(output.contains("RULE-SET,https://example.com/native.list,Native"));
     }
 
     #[tokio::test]
     async fn loon_preserves_priority_across_remote_and_embedded_sources() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ip-check.list");
+        std::fs::write(&path, "DOMAIN,shared.example\n").unwrap();
         let mut earlier = RulesetContent::new("https://example.com/earlier.list", "Earlier");
         earlier.set_rule_content("DOMAIN,shared.example\n");
-        let mut later = RulesetContent::new("embedded://base/rules/common/ip_check.list", "Later");
+        let mut later = RulesetContent::new(path.to_str().unwrap(), "Later");
         later.set_rule_content("DOMAIN,shared.example\n");
         let mut ini = IniReader::new();
         ruleset_to_ini(&mut ini, &[earlier, later], IniDialect::Loon, true, "").await;

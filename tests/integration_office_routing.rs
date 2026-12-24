@@ -1,27 +1,7 @@
-use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
-use mysub::interfaces::subconverter::RuleBases;
-use mysub::models::ExtraSettings;
-use mysub::rulesets::ruleset::refresh_rulesets;
+use mysub::interfaces::subconverter::{subconverter, RuleBases, SubconverterConfigBuilder};
 use mysub::settings::external::external_struct::ExternalSettings;
-use mysub::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use mysub::{SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
-
-fn domain_group<'a>(rules: &[&'a str], host: &str) -> &'a str {
-    for rule in rules {
-        let parts: Vec<_> = rule.split(',').collect();
-        let matched = match parts[0] {
-            "DOMAIN" => host == parts[1],
-            "DOMAIN-SUFFIX" => host == parts[1] || host.ends_with(&format!(".{}", parts[1])),
-            "DOMAIN-KEYWORD" => host.contains(parts[1]),
-            "MATCH" => return parts[1],
-            _ => false,
-        };
-        if matched {
-            return parts[2];
-        }
-    }
-    panic!("No fallback for {host}")
-}
 
 #[tokio::test]
 async fn office_routes_business_and_domestic_traffic_before_proxy_fallback() {
@@ -34,55 +14,33 @@ async fn office_routes_business_and_domestic_traffic_before_proxy_fallback() {
     assert_eq!(profile.overwrite_original_rules, Some(true));
     assert_eq!(profile.add_emoji, Some(false));
     assert_eq!(profile.remove_old_emoji, Some(false));
-    assert!(profile
-        .custom_rulesets
-        .iter()
-        .all(|ruleset| ruleset.url.starts_with("embedded://") || ruleset.url.starts_with("[]")));
     assert!(!profile
         .custom_rulesets
         .iter()
         .any(|ruleset| ruleset.url.contains("icloud")));
-    let mut content = Vec::new();
-    let report = refresh_rulesets(&profile.custom_rulesets, &mut content).await;
-    assert_eq!(report.fetch_fail, 0, "{:?}", report.failed_urls);
-    assert_eq!(
-        report.fetch_ok + report.inline,
-        profile.custom_rulesets.len()
-    );
     args.local_vars = profile.tpl_args.unwrap_or_default();
-    let base = RuleBases {
-        clash_rule_base: profile.clash_rule_base,
-        ..Default::default()
-    }
-    .get_base_content(&SubconverterTarget::Clash, Some(&args))
-    .await
-    .unwrap();
-    let mut nodes: Vec<_> = ["香港 Emby", "新加坡 免流", "🇸🇬 免费", "德国 - test"]
-        .into_iter()
-        .map(|name| Proxy {
-            remark: name.into(),
-            hostname: "127.0.0.1".into(),
-            port: 65534,
-            proxy_type: ProxyType::Shadowsocks,
-            encrypt_method: Some("aes-128-gcm".into()),
-            password: Some("test-only".into()),
+    let mut builder = SubconverterConfigBuilder::new();
+    builder
+        .target(SubconverterTarget::Clash)
+        .urls_from_str(
+            "ss://YWVzLTEyOC1nY206Zml4dHVyZQ@hk.example:443#香港 Emby|\
+             ss://YWVzLTEyOC1nY206Zml4dHVyZQ@sg.example:443#新加坡 免流|\
+             ss://YWVzLTEyOC1nY206Zml4dHVyZQ@free.example:443#🇸🇬 免费|\
+             ss://YWVzLTEyOC1nY206Zml4dHVyZQ@de.example:443#德国 - test",
+        )
+        .ruleset_configs(profile.custom_rulesets.clone())
+        .proxy_groups(profile.custom_proxy_groups.clone())
+        .enable_rule_generator(true)
+        .overwrite_original_rules(true)
+        .clash_new_field_name(true)
+        .rule_bases(RuleBases {
+            clash_rule_base: profile.clash_rule_base.clone(),
             ..Default::default()
         })
-        .collect();
-    let output = proxy_to_clash(
-        &mut nodes,
-        &base,
-        &mut content,
-        &profile.custom_proxy_groups,
-        false,
-        &mut ExtraSettings {
-            enable_rule_generator: true,
-            overwrite_original_rules: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let yaml: Value = serde_yaml::from_str(&output).unwrap();
+        .template_args(args)
+        .append_info(false);
+    let result = subconverter(builder.build().unwrap()).await.unwrap();
+    let yaml: Value = serde_yaml::from_str(&result.content).unwrap();
     let rules: Vec<_> = yaml["rules"]
         .as_sequence()
         .unwrap()
@@ -94,25 +52,70 @@ async fn office_routes_business_and_domestic_traffic_before_proxy_fallback() {
         "GEOIP,CN,墙内,no-resolve",
         "MATCH,墙外"
     ]));
-    for (host, group) in [
-        ("printer.lan", "DIRECT"),
-        ("www.tiktok.com", "TikTok"),
-        ("seller.tiktokshopglobalselling.com", "TikTokShop"),
-        ("chatgpt.com", "AI 服务"),
-        ("perplexity.ai", "AI 服务"),
-        ("line.me", "社交平台"),
-        ("zalo.me", "社交平台"),
-        ("whatsapp.com", "社交平台"),
-        ("download.microsoft.com", "墙内"),
-        ("onedrive.live.com", "墙内"),
-        ("spoprod-a.akamaihd.net", "墙内"),
-        ("www.example.cn", "墙内"),
-        ("ip.fm", "墙外"),
-        ("t.me", "墙外"),
-        ("youtube.com", "墙外"),
+    let providers = yaml["rule-providers"].as_mapping().unwrap();
+    let provider_deliveries: Vec<_> = rules
+        .iter()
+        .filter_map(|rule| {
+            let parts: Vec<_> = rule.split(',').collect();
+            if parts.len() < 3 || parts[0] != "RULE-SET" {
+                return None;
+            }
+            let provider = providers.get(Value::String(parts[1].to_owned()))?;
+            Some((provider["url"].as_str()?, parts[2]))
+        })
+        .collect();
+    let expected_remote: Vec<_> = profile
+        .custom_rulesets
+        .iter()
+        .filter_map(|ruleset| {
+            let url = ruleset
+                .url
+                .strip_prefix("clash-classic:")
+                .unwrap_or(&ruleset.url);
+            url.starts_with("https://")
+                .then_some((url, ruleset.group.as_str()))
+        })
+        .collect();
+    assert_eq!(provider_deliveries, expected_remote);
+    for (url_suffix, policy) in [
+        ("/OpenAI/OpenAI.list", "AI 服务"),
+        ("/Gemini/Gemini.list", "AI 服务"),
+        ("/Claude/Claude.list", "AI 服务"),
+        ("/Zalo/Zalo.list", "社交平台"),
+        ("/Line/Line.list", "社交平台"),
+        ("/Whatsapp/Whatsapp.list", "社交平台"),
+        ("/OneDrive/OneDrive.list", "墙内"),
+        ("/China/China.list", "墙内"),
     ] {
-        assert_eq!(domain_group(&rules, host), group, "{host}");
+        assert!(
+            expected_remote
+                .iter()
+                .any(|(url, group)| url.ends_with(url_suffix) && *group == policy),
+            "missing {url_suffix} for {policy}"
+        );
     }
+    for (url_suffix, policy) in [
+        ("/public/rules/lan.list", "DIRECT"),
+        ("/public/rules/tiktok.list", "TikTok"),
+        ("/public/rules/tiktok-shop.list", "TikTokShop"),
+        ("/public/rules/overseas.list", "AI 服务"),
+        ("/public/rules/ip-check.list", "墙外"),
+    ] {
+        assert!(
+            expected_remote
+                .iter()
+                .any(|(url, group)| url.ends_with(url_suffix) && *group == policy),
+            "missing {url_suffix} for {policy}"
+        );
+    }
+    assert_eq!(
+        rules[rules.len() - 3..],
+        [
+            "GEOSITE,geolocation-cn,墙内",
+            "GEOIP,CN,墙内,no-resolve",
+            "MATCH,墙外"
+        ]
+    );
     let groups = yaml["proxy-groups"].as_sequence().unwrap();
     let group = |name: &str| groups.iter().find(|group| group["name"] == name).unwrap();
     for (name, first) in [

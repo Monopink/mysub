@@ -1,6 +1,5 @@
 use include_dir::{include_dir, Dir};
 
-pub(crate) mod rule_catalog;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 

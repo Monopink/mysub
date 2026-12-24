@@ -151,14 +151,14 @@ pub fn proxy_to_clash(
     } else {
         "Rule"
     };
-    yaml_node[field] = serde_yaml::to_value(ruleset_to_yaml(
-        &yaml_node,
+    let rules = ruleset_to_yaml(
+        &mut yaml_node,
         ruleset_content_array,
         ext.overwrite_original_rules,
         field,
         YamlRuleDialect::Clash,
-    ))
-    .map_err(|err| err.to_string())?;
+    );
+    yaml_node[field] = serde_yaml::to_value(rules).map_err(|err| err.to_string())?;
     serde_yaml::to_string(&yaml_node).map_err(|err| err.to_string())
 }
 

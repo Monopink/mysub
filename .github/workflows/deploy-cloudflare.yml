@@ -11,7 +11,6 @@ on:
       - "src/**"
       - "tests/**"
       - "base/**"
-      - "scripts/rule_snapshots.py"
       - "Cargo.toml"
       - "Cargo.lock"
   workflow_dispatch:
@@ -28,9 +27,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-
-      - name: Verify Bundled Rules
-        run: python3 scripts/rule_snapshots.py check
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

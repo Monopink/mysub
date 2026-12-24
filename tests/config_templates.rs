@@ -11,9 +11,13 @@ fn nobase_uses_main_policy_without_scenario_bases() {
         "quanx",
     ] {
         let mut args = TemplateArgs::default();
-        args.request_params.target = Some(if target == "quanx" { "surge" } else { target }.into());
-        let main = render_template(include_str!("../base/config/main.ini"), &args, "base").unwrap();
         args.request_params.target = Some(target.into());
+        let main_template = if target == "quanx" {
+            include_str!("../base/config/shared.ini")
+        } else {
+            include_str!("../base/config/main.ini")
+        };
+        let main = render_template(main_template, &args, "base").unwrap();
         let nobase =
             render_template(include_str!("../base/config/nobase.ini"), &args, "base").unwrap();
 

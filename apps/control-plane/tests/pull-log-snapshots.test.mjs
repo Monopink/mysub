@@ -307,7 +307,6 @@ function assertSnapshot(log, status) {
 function assertNoAliasDiagnostics(response) {
   assert.equal(response.headers.get("x-request-id"), null);
   assert.equal(response.headers.get("x-sub-cache"), null);
-  assert.equal(response.headers.get("subscription-userinfo"), null);
   for (const name of [
     "x-sub-error-code",
     "x-sub-error-stage",
@@ -645,12 +644,13 @@ test("cache hits record the resolved Profile name and description", async () => 
   logs.forEach((log) => assertSnapshot(log, 200));
 });
 
-test("successful alias responses only expose headers needed to deliver the config", async () => {
+test("successful alias responses preserve subscription info and filter internal headers", async () => {
+  const subscriptionUserInfo = "upload=123; download=456; total=789";
   const app = setup({
     convert: async () => new Response("profile config", {
       headers: {
         "content-type": "application/yaml",
-        "subscription-userinfo": "upload=123; download=456; total=789",
+        "subscription-userinfo": subscriptionUserInfo,
         "x-request-id": "converter-request",
         "x-sub-cache": "internal-cache-state",
         "x-sub-ruleset-total": "4",
@@ -663,10 +663,12 @@ test("successful alias responses only expose headers needed to deliver the confi
   assert.equal(await first.text(), "profile config");
   assert.equal(first.headers.get("content-type"), "application/yaml");
   assert.equal(first.headers.get("vary"), "User-Agent");
+  assert.equal(first.headers.get("subscription-userinfo"), subscriptionUserInfo);
   assertNoAliasDiagnostics(first);
   const second = await app.request();
   assert.equal(second.status, 200);
   assert.equal(await second.text(), "profile config");
+  assert.equal(second.headers.get("subscription-userinfo"), subscriptionUserInfo);
   assertNoAliasDiagnostics(second);
   assert.equal(app.conversions, 1);
 });

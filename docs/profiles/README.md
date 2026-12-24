@@ -12,9 +12,9 @@
 ## Resources
 
 Select `embedded://base/config/<file>` as the Config in MySub. These templates
-require MySub's renderer, including its `rule_snapshot()` function and
-`embedded://` loader. Individual rule lists under [`base/rules/`](../../base/rules)
-retain their source formats.
+use the `embedded://` loader for repository templates and declare complete
+upstream or published rule URLs directly. Project-maintained rules live under
+[`public/rules/`](../../public/rules/).
 
 Main, Universal, and Nobase share the group and rule templates included by
 [`shared.ini`](../../base/config/shared.ini). Edit translated labels and default
@@ -31,16 +31,16 @@ network settings, see [DNS boundaries](../dns.md).
 
 ## Rule Maintenance
 
-The [rule lock file](../../base/rules/rules.lock.json) records third-party
-sources by stable ID. Bundled entries pin snapshots and their digests. Device
-entries identify the upstream branch for the update URL.
+The [artifact catalog](../../scripts/rule-artifacts.json) records published
+outputs and their generation inputs. Configuration files own the rule URLs,
+including direct upstream URLs and links to `public/rules/`.
 
-- Run `python scripts/rule_snapshots.py update --repository OWNER/REPO --commit SHA`
-  to refresh bundled rules at a specific commit. Review and commit the lock file,
-  snapshots, and licenses together.
-- Run `python scripts/rule_snapshots.py check` to verify the local snapshots and
-  template references offline. Bundled updates ship with the converter build.
-- Publish project-hosted device resources at the URLs referenced by the native
-  bases. Devices fetch them at their configured intervals.
+- Run `python scripts/rule_artifacts.py update` to rebuild generated artifacts
+  from their upstream sources, or pass `--rule ID` to update one. Each generated
+  artifact is validated before it is written.
+- Run `python scripts/rule_artifacts.py check` to verify configuration
+  references and published files offline.
+- Changes anywhere under `public/` do not trigger deployment. Configuration and
+  converter input changes under `base/` do.
 
 See [profile routing and device checks](routing.md) for policy maintenance.

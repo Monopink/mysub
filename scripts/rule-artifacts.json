@@ -1,0 +1,103 @@
+{
+  "published": {
+    "apple-tv-direct": {
+      "output": "apple-tv-direct.list"
+    },
+    "apple-tv-media": {
+      "output": "apple-tv-media.list"
+    },
+    "attribution-direct": {
+      "output": "attribution-direct.list",
+      "source": {
+        "repository": "SunsetMkt/anti-ip-attribution",
+        "branch": "main",
+        "path": "generated/rule-set-direct.list"
+      },
+      "transform": "remove-exact",
+      "remove": [
+        "DOMAIN-SUFFIX,akamaized.net"
+      ]
+    },
+    "carrier-login": {
+      "output": "carrier-login.list"
+    },
+    "domestic": {
+      "output": "domestic.list"
+    },
+    "global": {
+      "output": "global.list"
+    },
+    "google-region": {
+      "output": "google-region.list"
+    },
+    "ip-attribution-extra": {
+      "output": "ip-attribution-extra.list"
+    },
+    "ip-check": {
+      "output": "ip-check.list"
+    },
+    "lan": {
+      "output": "lan.list"
+    },
+    "maoxiong-emby": {
+      "output": "maoxiong-emby.list"
+    },
+    "microsoft": {
+      "output": "microsoft.list",
+      "source": {
+        "repository": "blackmatrix7/ios_rule_script",
+        "branch": "master",
+        "path": "rule/Clash/Microsoft/Microsoft.list"
+      },
+      "transform": "remove-exact",
+      "remove": [
+        "DOMAIN-SUFFIX,edgesuite.net"
+      ]
+    },
+    "overseas": {
+      "output": "overseas.list"
+    },
+    "provider-restricted-sites": {
+      "output": "provider-restricted-sites.list"
+    },
+    "reject": {
+      "output": "reject.list"
+    },
+    "secondary-emby": {
+      "output": "69yun-emby.list"
+    },
+    "telegram-classical": {
+      "output": "telegram-classical.list",
+      "source": {
+        "repository": "blackmatrix7/ios_rule_script",
+        "branch": "master",
+        "path": "rule/Clash/Telegram/Telegram.yaml"
+      },
+      "transform": "telegram-classical"
+    },
+    "telegram-clash": {
+      "output": "telegram-clash.list",
+      "source": {
+        "repository": "blackmatrix7/ios_rule_script",
+        "branch": "master",
+        "path": "rule/Clash/Telegram/Telegram.list"
+      },
+      "transform": "telegram-clash"
+    },
+    "telegram-quanx": {
+      "output": "telegram-quanx.list",
+      "source": {
+        "repository": "blackmatrix7/ios_rule_script",
+        "branch": "master",
+        "path": "rule/Clash/Telegram/Telegram.yaml"
+      },
+      "transform": "telegram-quanx"
+    },
+    "tiktok": {
+      "output": "tiktok.list"
+    },
+    "tiktok-shop": {
+      "output": "tiktok-shop.list"
+    }
+  }
+}

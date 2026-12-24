@@ -6,7 +6,7 @@ use mysub::generator::config::group::group_generate;
 use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
 use mysub::generator::ruleconvert::ruleset_to_ini::IniDialect;
 use mysub::interfaces::subconverter::RuleBases;
-use mysub::models::{ExtraSettings, RulesetContent};
+use mysub::models::{ExtraSettings, RulesetConfig, RulesetContent, RulesetType};
 use mysub::rulesets::ruleset::refresh_rulesets;
 use mysub::settings::external::external_struct::ExternalSettings;
 use mysub::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
@@ -22,6 +22,79 @@ fn node() -> Proxy {
         password: Some("test-only".into()),
         ..Default::default()
     }
+}
+
+fn remote_ruleset_fixture(url: &str) -> String {
+    if let Some(filename) =
+        url.strip_prefix("https://raw.githubusercontent.com/Monopink/mysub/main/public/rules/")
+    {
+        return std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("public")
+                .join("rules")
+                .join(filename),
+        )
+        .unwrap();
+    }
+    if url.contains("/OpenAI/") {
+        "DOMAIN-SUFFIX,chatgpt.com\n".to_owned()
+    } else if url.contains("/Zalo/") {
+        "DOMAIN-SUFFIX,zalo.me\n".to_owned()
+    } else if url.contains("/Line/") {
+        "DOMAIN-SUFFIX,line.me\n".to_owned()
+    } else if url.contains("/Whatsapp/") {
+        "DOMAIN-SUFFIX,whatsapp.com\n".to_owned()
+    } else if url.contains("/OneDrive/") {
+        "DOMAIN,spoprod-a.akamaihd.net\nDOMAIN-SUFFIX,live.com\n".to_owned()
+    } else if url.contains("/Microsoft/") || url.ends_with("/microsoft.list") {
+        "DOMAIN,download.microsoft.com\n".to_owned()
+    } else if url.contains("/Telegram/") || url.contains("/telegram-") {
+        "DOMAIN-SUFFIX,t.me\n".to_owned()
+    } else if url.contains("/YouTube/") {
+        "DOMAIN-SUFFIX,youtube.com\n".to_owned()
+    } else if url.contains("/BiliBili/") {
+        "DOMAIN-SUFFIX,bilibili.com\nDOMAIN-SUFFIX,bilivideo.com\n".to_owned()
+    } else if url.contains("/Spotify/") {
+        "DOMAIN,accounts.spotify.com\n".to_owned()
+    } else if url.contains("/China/") {
+        "DOMAIN,www.example.cn\n".to_owned()
+    } else if url.contains("/iCloudPrivateRelay/") {
+        "DOMAIN,mask.icloud.com\n".to_owned()
+    } else {
+        "DOMAIN,fixture.example\n".to_owned()
+    }
+}
+
+async fn prepare_profile_rulesets(configs: &[RulesetConfig]) -> Vec<RulesetContent> {
+    let mut prepared = Vec::with_capacity(configs.len());
+    for config in configs {
+        let source_url = [
+            "surge:",
+            "quanx:",
+            "clash-domain:",
+            "clash-ipcidr:",
+            "clash-classical:",
+            "clash-classic:",
+        ]
+        .iter()
+        .find_map(|prefix| config.url.strip_prefix(prefix))
+        .unwrap_or(&config.url);
+        if source_url.starts_with("http://") || source_url.starts_with("https://") {
+            let mut ruleset = RulesetContent::new(source_url, &config.group);
+            ruleset.rule_path_typed = config.url.clone();
+            ruleset.rule_type = RulesetType::Surge;
+            ruleset.update_interval = config.interval;
+            ruleset.set_rule_content(&remote_ruleset_fixture(source_url));
+            prepared.push(ruleset);
+        } else {
+            let mut local = Vec::new();
+            let report = refresh_rulesets(std::slice::from_ref(config), &mut local).await;
+            assert_eq!(report.fetch_fail, 0, "{:?}", report.failed_urls);
+            assert_eq!(report.fetch_ok + report.inline, 1);
+            prepared.extend(local);
+        }
+    }
+    prepared
 }
 
 async fn export(
@@ -426,7 +499,7 @@ fn assert_native_quanx(output: &str, personal: bool) {
             );
         }
         if let Some(path) =
-            line.strip_prefix("https://raw.githubusercontent.com/Monopink/my-sub/main/")
+            line.strip_prefix("https://raw.githubusercontent.com/Monopink/mysub/main/")
         {
             let source_url = path.split_once(", tag=").unwrap().0;
             let source_path = source_url
@@ -518,21 +591,16 @@ fn assert_native_quanx(output: &str, personal: bool) {
             "{resource}"
         );
     }
-    let domestic_position = resource_position("/base/rules/quanx/compatibility_exceptions.list");
-    assert!(domestic_position < resource_position("tag=Advertising,"));
-    assert!(!filters[domestic_position].contains("force-policy="));
-    for shared in [
-        "tag=Compatibility Exceptions,",
-        "tag=BlockHttpDNS,",
-        "tag=Advertising,",
-    ] {
+    assert!(!filters
+        .iter()
+        .any(|line| line.contains("compatibility_exceptions.list")));
+    for shared in ["tag=BlockHttpDNS,", "tag=Advertising,"] {
         assert!(filters[resource_position(shared)].ends_with("enabled=true"));
     }
-    let login_position = resource_position("/carrier_login.list#policy=reject");
+    let login_position = resource_position("/public/rules/carrier-login.list#policy=reject");
     let login = filters[login_position];
     assert!(login.contains("opt-parser=true"));
     assert!(login.ends_with("enabled=true"));
-    assert!(domestic_position < login_position);
     assert!(login_position < resource_position("/Direct/"));
     let attribution_position = resource_position("tag=IP Attribution,");
     let attribution = filters[attribution_position];
@@ -598,13 +666,13 @@ fn assert_native_quanx(output: &str, personal: bool) {
         let privacy = privacy.unwrap();
         assert!(privacy.contains("force-policy=reject,"));
         assert!(privacy.ends_with("enabled=true"));
-        let overseas_resource = filters[resource_position("/base/rules/common/overseas.list")];
+        let overseas_resource = filters[resource_position("/public/rules/overseas.list")];
         assert!(overseas_resource.contains("#policy=Overseas"));
         assert!(overseas_resource.contains(", tag=Overseas,"));
         assert!(overseas_resource.contains("opt-parser=true"));
         assert!(overseas_resource.ends_with("enabled=true"));
         let restricted_sites =
-            filters[resource_position("/base/rules/common/provider_restricted_sites.list")];
+            filters[resource_position("/public/rules/provider-restricted-sites.list")];
         assert!(restricted_sites.contains("#policy=Restricted%20Sites"));
         assert!(restricted_sites.contains("opt-parser=true"));
         assert!(!restricted_sites.contains("force-policy="));
@@ -613,6 +681,10 @@ fn assert_native_quanx(output: &str, personal: bool) {
         .into_iter()
         .map(str::to_string)
         .collect();
+    assert!(rules.iter().any(|line| line == "host, ad.12306.cn, direct"));
+    assert!(rules
+        .iter()
+        .any(|line| line == "host, sdkapp.uve.weibo.com, direct"));
     assert_eq!(
         rules
             .iter()
@@ -895,7 +967,7 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
         assert!(universal
             .custom_rulesets
             .iter()
-            .any(|rule| rule.group == "海外" && rule.url.ends_with("/common/overseas.list")));
+            .any(|rule| rule.group == "海外" && rule.url.ends_with("/public/rules/overseas.list")));
 
         let retained: Vec<_> = main
             .custom_proxy_groups
@@ -983,12 +1055,10 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
         let configs: Vec<_> = profile
             .custom_rulesets
             .iter()
-            .filter(|rule| rule.url.starts_with("[]") || rule.url.starts_with("embedded://"))
+            .filter(|rule| rule.url.starts_with("[]") || rule.url.contains("/public/rules/"))
             .cloned()
             .collect();
-        let mut content = Vec::new();
-        let report = refresh_rulesets(&configs, &mut content).await;
-        assert_eq!(report.fetch_ok + report.inline, configs.len());
+        let content = prepare_profile_rulesets(&configs).await;
 
         let output = export(&profile, &content, &target, false).await;
         assert!(output.contains(&node().remark), "{}", target.to_str());
@@ -1058,13 +1128,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             )
             .await
             .unwrap();
-            let mut content = Vec::new();
-            let report = refresh_rulesets(&profile.custom_rulesets, &mut content).await;
-            assert_eq!(report.fetch_fail, 0, "{name}: {:?}", report.failed_urls);
-            assert_eq!(
-                report.fetch_ok + report.inline,
-                profile.custom_rulesets.len()
-            );
+            let content = prepare_profile_rulesets(&profile.custom_rulesets).await;
 
             let output = export(&profile, &content, &target, true).await;
             if name == "apple-tv" && target == SubconverterTarget::QuantumultX {
@@ -1099,9 +1163,12 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     .position(|line| line.contains("tag=Apple Direct,"))
                     .unwrap();
                 assert!(media < direct);
-                assert!(remote
-                    .iter()
-                    .any(|line| line.contains("69yun_emby.list#policy=69yun%20Emby,")));
+                assert!(remote.iter().any(|line| line.starts_with(
+                    "https://raw.githubusercontent.com/Monopink/mysub/main/public/rules/maoxiong-emby.list#policy="
+                )));
+                assert!(remote.iter().any(|line| line.starts_with(
+                    "https://raw.githubusercontent.com/Monopink/mysub/main/public/rules/69yun-emby.list#policy="
+                )));
                 assert!(remote
                     .iter()
                     .any(|line| line.contains("tag=BiliBili, force-policy=direct,")));
@@ -1485,26 +1552,33 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     assert_eq!(policy(&rules, host), "Overseas", "{host}");
                 }
                 let shadowrocket = target == SubconverterTarget::Shadowrocket;
-                for (group, source) in [
-                    ("Carrier Login", "/carrier_login.list"),
-                    ("iCloud Private Relay", "/icloud-private-relay.list"),
-                ] {
+                for group in ["Carrier Login", "iCloud Private Relay"] {
                     assert_eq!(
                         group_names.iter().any(|name| name == group),
                         shadowrocket,
                         "{}: {group}",
                         target.to_str()
                     );
-                    assert_eq!(
-                        profile
-                            .custom_rulesets
-                            .iter()
-                            .any(|rule| rule.url.ends_with(source)),
-                        shadowrocket,
-                        "{}: {source}",
-                        target.to_str()
-                    );
                 }
+                assert_eq!(
+                    profile
+                        .custom_rulesets
+                        .iter()
+                        .any(|rule| rule.url.ends_with("/public/rules/carrier-login.list")),
+                    shadowrocket,
+                    "{}: Carrier Login ruleset",
+                    target.to_str()
+                );
+                assert_eq!(
+                    profile.custom_rulesets.iter().any(|rule| {
+                        rule.url
+                            .to_ascii_lowercase()
+                            .ends_with("/icloudprivaterelay/icloudprivaterelay.list")
+                    }),
+                    shadowrocket,
+                    "{}: iCloud Private Relay ruleset",
+                    target.to_str()
+                );
                 if shadowrocket {
                     for host in [
                         "config.cmpassport.com",
@@ -1521,7 +1595,11 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 assert_eq!(policy(&rules, "download.microsoft.com"), "Domestic");
                 assert_eq!(policy(&rules, "unrelated.edgesuite.net"), final_policy);
                 assert_eq!(policy(&rules, "news.rfa.org"), "Restricted Sites");
-                assert!(rules.iter().any(|line| line.contains("t.me")));
+                assert!(
+                    rules.iter().any(|line| line.contains("t.me")),
+                    "{}: {rules:?}",
+                    target.to_str()
+                );
             }
             if name == "apple-tv" {
                 for (host, expected) in [

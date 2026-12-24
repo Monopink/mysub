@@ -11,8 +11,8 @@ domestic matching and scope download rules to verified payload hosts.
 Main uses a primary domestic list and targeted supplements. The shared
 generated policy and Lite add a GeoSite domestic fallback in modern Clash
 output before GeoIP CN. That path requires a compatible GeoSite database.
-Telegram destination IP rules use `no-resolve` in Clash. Main identifies an
-exact `edgesuite.net` exclusion by the Microsoft rule ID. The
+Telegram destination IP rules use `no-resolve` in Clash. Main uses a Microsoft
+artifact that omits `edgesuite.net`. The
 [rule template](../../base/config/main-rules.tpl) owns the exact order and
 sources.
 

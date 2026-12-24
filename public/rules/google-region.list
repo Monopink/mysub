@@ -1,6 +1,3 @@
-# Google Search, account region, Gmail and Translate.
-# Keep shared infrastructure host-specific; other Google services use the final policy.
-
 # Search entry points
 host, google.com, proxy
 host, www.google.com, proxy

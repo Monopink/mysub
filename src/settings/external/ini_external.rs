@@ -40,7 +40,6 @@ pub struct IniExternalSettings {
 
     // Rulesets and proxy groups (stored as raw strings)
     pub rulesets: Vec<String>,
-    pub ruleset_exclusions: Vec<String>,
     pub custom_proxy_groups: Vec<String>,
     pub excluded_proxy_groups: HashSet<String>,
     pub proxy_group_lazy: Option<bool>,
@@ -135,7 +134,6 @@ impl IniExternalSettings {
             "ruleset" | "surge_ruleset" => {
                 self.rulesets.push(value.to_string());
             }
-            "ruleset_exclude" => self.ruleset_exclusions.push(value.to_string()),
             "proxy_group_lazy" => self.proxy_group_lazy = Some(parse_bool(value)),
             "custom_proxy_group" => {
                 self.custom_proxy_groups.push(value.to_string());
@@ -191,7 +189,6 @@ impl IniExternalSettings {
         )
         .await?;
         self.parsed_rulesets = RulesetConfigs::from_ini(&self.rulesets);
-        self.apply_ruleset_exclusions()?;
         // Process imports for proxy groups
         let mut custom_proxy_groups = self.custom_proxy_groups.clone();
         import_items(
@@ -232,41 +229,6 @@ impl IniExternalSettings {
         Ok(())
     }
 
-    fn apply_ruleset_exclusions(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        for exclusion in &self.ruleset_exclusions {
-            let (source, rule) = exclusion
-                .split_once('`')
-                .ok_or("ruleset_exclude must be SOURCE`TYPE,value[,options]")?;
-            let source = source.trim();
-            let rule = rule.trim();
-            let parts: Vec<_> = rule.split(',').collect();
-            if source.is_empty()
-                || source.starts_with("[]")
-                || parts.len() < 2
-                || parts.iter().any(|part| part.trim().is_empty())
-            {
-                return Err(format!("Invalid ruleset_exclude: {}", exclusion).into());
-            }
-            let normalized = parts
-                .iter()
-                .map(|part| part.trim())
-                .collect::<Vec<_>>()
-                .join(",");
-            let mut matched = false;
-            for ruleset in &mut self.parsed_rulesets {
-                if ruleset.url == source {
-                    if !ruleset.exclude_rules.contains(&normalized) {
-                        ruleset.exclude_rules.push(normalized.clone());
-                    }
-                    matched = true;
-                }
-            }
-            if !matched {
-                return Err(format!("ruleset_exclude source is not configured: {}", source).into());
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Parse a string as boolean
@@ -285,42 +247,6 @@ fn parse_bool_with_true_default(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn exclusions_are_scoped_to_sources_and_validated_after_imports() {
-        let mut settings = IniExternalSettings::new();
-        settings
-            .load_from_ini(
-                "[custom]\n\
-             ruleset=First,embedded://first.list\n\
-             ruleset=Second,embedded://second.list\n\
-             ruleset=Third,embedded://first.list\n\
-             ruleset_exclude=embedded://first.list` DOMAIN-SUFFIX, example.com\n\
-             ruleset_exclude=embedded://first.list`DOMAIN-SUFFIX,example.com\n",
-            )
-            .unwrap();
-        settings.process_imports().await.unwrap();
-        assert_eq!(
-            settings.parsed_rulesets[0].exclude_rules,
-            ["DOMAIN-SUFFIX,example.com"]
-        );
-        assert!(settings.parsed_rulesets[1].exclude_rules.is_empty());
-        assert_eq!(
-            settings.parsed_rulesets[2].exclude_rules,
-            ["DOMAIN-SUFFIX,example.com"]
-        );
-
-        for invalid in [
-            "embedded://first.list",
-            "embedded://first.list`",
-            "embedded://first.list`DOMAIN-SUFFIX,",
-            "embedded://missing.list`DOMAIN-SUFFIX,example.com",
-            "[]FINAL`DOMAIN-SUFFIX,example.com",
-        ] {
-            settings.ruleset_exclusions = vec![invalid.into()];
-            assert!(settings.process_imports().await.is_err(), "{invalid}");
-        }
-    }
 
     #[tokio::test]
     async fn lazy_health_checks_are_an_explicit_profile_option() {

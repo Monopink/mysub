@@ -89,18 +89,6 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
             assert_eq!(forwarded.headers["x-sub-ruleset-fetch-ok"], "0");
             assert_eq!(forwarded.headers["x-sub-ruleset-fetch-fail"], "0");
         }
-
-        std::fs::write(
-            direct_config.path(),
-            format!(
-                "[custom]\nenable_rule_generator=true\nruleset=DIRECT,{prefix}{direct_url}\n\
-                 ruleset_exclude={prefix}{direct_url}`DOMAIN-SUFFIX,example.com\n"
-            ),
-        )
-        .unwrap();
-        let processed = sub_process(None, direct_query).await.unwrap();
-        assert_eq!(processed.status_code, 502, "{}", processed.content);
-        assert_eq!(processed.headers["x-sub-ruleset-fetch-fail"], "1");
     }
     let clash_query = SubconverterQuery {
         target: Some("clash".into()),
@@ -191,8 +179,8 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         ("static=Taiwan,", "static=台湾网站,"),
         ("host-suffix, tw, Taiwan", "host-suffix, tw, 台湾网站"),
         (
-            "provider_restricted_sites.list",
-            "provider_restricted_sites.list",
+            "provider-restricted-sites.list",
+            "provider-restricted-sites.list",
         ),
         ("tag=BoxJS, path=^/", "tag=BoxJS, path=^/"),
     ] {

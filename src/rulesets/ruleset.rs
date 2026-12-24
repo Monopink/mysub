@@ -2,7 +2,7 @@
 use futures::future::join_all;
 use log::{debug, info, warn};
 
-use crate::generator::ruleconvert::{convert_ruleset, ruleset_to_ini::IniDialect};
+use crate::generator::ruleconvert::ruleset_to_ini::IniDialect;
 use crate::models::ruleset::{split_ruleset_reference, RulesetContent, RulesetType};
 use crate::models::RulesetConfig;
 use crate::resources::{load_text, ResourceLoadOptions};
@@ -10,34 +10,12 @@ use crate::utils::http::{parse_proxy, ProxyConfig};
 use crate::utils::memory_cache;
 use crate::Settings;
 
-/// Filter a normalized copy; cached upstream content remains available to
-/// profiles which do not opt into exclusions.
-fn apply_rule_exclusions(
-    content: String,
-    rule_type: RulesetType,
-    exclude_rules: &[String],
-) -> (String, RulesetType) {
-    if exclude_rules.is_empty() {
-        return (content, rule_type);
-    }
-    let normalize = |line: &str| {
-        line.split("//")
-            .next()
-            .unwrap_or("")
-            .split(',')
-            .map(str::trim)
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let exclusions: std::collections::HashSet<_> =
-        exclude_rules.iter().map(|rule| normalize(rule)).collect();
-    let normalized = convert_ruleset(&content, rule_type);
-    let filtered = normalized
-        .lines()
-        .filter(|line| !exclusions.contains(&normalize(line)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    (filtered, RulesetType::Surge)
+#[derive(Clone, Copy)]
+pub(crate) enum RulesetDelivery {
+    Inline,
+    Ini(IniDialect),
+    Clash,
+    Shadowrocket,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -89,13 +67,18 @@ pub async fn refresh_rulesets(
     ruleset_list: &[RulesetConfig],
     ruleset_content_array: &mut Vec<RulesetContent>,
 ) -> RulesetRefreshReport {
-    prepare_rulesets(ruleset_list, ruleset_content_array, None).await
+    prepare_rulesets(
+        ruleset_list,
+        ruleset_content_array,
+        RulesetDelivery::Inline,
+    )
+    .await
 }
 
 pub(crate) async fn prepare_rulesets(
     ruleset_list: &[RulesetConfig],
     ruleset_content_array: &mut Vec<RulesetContent>,
-    dialect: Option<IniDialect>,
+    delivery: RulesetDelivery,
 ) -> RulesetRefreshReport {
     ruleset_content_array.clear();
     let mut report = RulesetRefreshReport {
@@ -106,7 +89,7 @@ pub(crate) async fn prepare_rulesets(
     let proxy = parse_proxy(&settings.proxy_ruleset);
     let pending = ruleset_list
         .iter()
-        .map(|config| prepare_ruleset(config, dialect, &proxy, &settings));
+        .map(|config| prepare_ruleset(config, delivery, &proxy, &settings));
 
     #[cfg(not(target_arch = "wasm32"))]
     let results = join_all(pending).await;
@@ -144,7 +127,7 @@ pub(crate) async fn prepare_rulesets(
 
 async fn prepare_ruleset(
     config: &RulesetConfig,
-    dialect: Option<IniDialect>,
+    delivery: RulesetDelivery,
     proxy: &ProxyConfig,
     settings: &Settings,
 ) -> Result<RulesetContent, String> {
@@ -160,9 +143,23 @@ async fn prepare_ruleset(
     ruleset.rule_path_typed = config.url.clone();
     ruleset.rule_type = rule_type;
     ruleset.update_interval = config.interval;
-    ruleset.has_exclusions = !config.exclude_rules.is_empty();
 
-    if dialect.is_some_and(|dialect| dialect.can_forward_ruleset(&ruleset)) {
+    let can_forward = match delivery {
+        RulesetDelivery::Inline => false,
+        RulesetDelivery::Ini(dialect) => dialect.can_forward_ruleset(&ruleset),
+        RulesetDelivery::Clash => {
+            crate::resources::is_url_reference(&ruleset.rule_path)
+                && matches!(
+                    ruleset.rule_type,
+                    RulesetType::Surge | RulesetType::ClashClassical
+                )
+        }
+        RulesetDelivery::Shadowrocket => {
+            crate::resources::is_url_reference(&ruleset.rule_path)
+                && ruleset.rule_type == RulesetType::Surge
+        }
+    };
+    if can_forward {
         ruleset.forward_to_client = true;
         return Ok(ruleset);
     }
@@ -174,8 +171,6 @@ async fn prepare_ruleset(
         settings.async_fetch_ruleset,
     )
     .await?;
-    let (content, rule_type) = apply_rule_exclusions(content, rule_type, &config.exclude_rules);
-    ruleset.rule_type = rule_type;
     ruleset.set_rule_content(&content);
     Ok(ruleset)
 }
@@ -191,53 +186,22 @@ mod tests {
         parse_proxy("NONE")
     }
 
-    #[test]
-    fn exclusions_remove_only_exact_rules_after_source_conversion() {
-        let rules = "DOMAIN-SUFFIX, akamaized.net // shared CDN\n\
-                     DOMAIN,audio4-ak-spotify-com.akamaized.net\n\
-                     DOMAIN-SUFFIX,spotify-com.akamaized.net\n\
-                     DOMAIN,akamaized.net\n\
-                     IP-CIDR,192.0.2.0/24,no-resolve\n";
-        let exclusions = vec!["DOMAIN-SUFFIX,akamaized.net".into()];
-        for (content, rule_type) in [
-            (rules.to_string(), RulesetType::Surge),
-            (
-                format!(
-                    "payload:\n{}",
-                    rules
-                        .lines()
-                        .map(|line| format!("  - '{line}'\n"))
-                        .collect::<String>()
-                ),
-                RulesetType::ClashClassical,
-            ),
-        ] {
-            let (filtered, filtered_type) = apply_rule_exclusions(content, rule_type, &exclusions);
-            assert_eq!(filtered_type, RulesetType::Surge);
-            assert!(!filtered.contains("shared CDN"));
-            for retained in rules.lines().skip(1) {
-                assert!(filtered.contains(retained), "{retained}");
-            }
-        }
-
-        let (filtered, _) = apply_rule_exclusions(
-            "IP-CIDR,192.0.2.0/24\nIP-CIDR,192.0.2.0/24,no-resolve".into(),
-            RulesetType::Surge,
-            &["IP-CIDR,192.0.2.0/24".into()],
-        );
-        assert_eq!(filtered, "IP-CIDR,192.0.2.0/24,no-resolve");
-    }
-
     #[tokio::test]
-    async fn refresh_preserves_input_order_and_does_not_filter_shared_cache() {
+    async fn refresh_preserves_input_order_and_shared_source_content() {
         use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
 
-        let source = "embedded://base/rules/clash/domestic.list";
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("domestic.list");
+        std::fs::write(
+            &path,
+            "DOMAIN,download.microsoft.com\nDOMAIN,officecdn.microsoft.com\n",
+        )
+        .unwrap();
+        let source = path.to_str().unwrap();
         let configs = vec![
             RulesetConfig {
                 group: "Filtered".into(),
                 url: source.into(),
-                exclude_rules: vec!["DOMAIN,download.microsoft.com".into()],
                 ..Default::default()
             },
             RulesetConfig {
@@ -266,17 +230,16 @@ mod tests {
             .map(|ruleset| ruleset.group.as_str())
             .collect();
         assert_eq!(groups, ["Filtered", "Inline", "Unfiltered", "Default"]);
-        assert!(content[0].has_exclusions);
-        assert!(!content[2].has_exclusions);
+        let mut base = serde_yaml::Value::Null;
         let rules = ruleset_to_yaml(
-            &serde_yaml::Value::Null,
+            &mut base,
             &content,
             true,
             "rules",
             YamlRuleDialect::Clash,
         );
         let output = rules.join("\n");
-        assert!(!output.contains("DOMAIN,download.microsoft.com,Filtered"));
+        assert!(output.contains("DOMAIN,download.microsoft.com,Filtered"));
         assert!(output.contains("DOMAIN,download.microsoft.com,Unfiltered"));
         assert!(output.contains("DOMAIN,officecdn.microsoft.com,Filtered"));
         assert_eq!(rules.last().unwrap(), "MATCH,Default");
