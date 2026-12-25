@@ -509,7 +509,6 @@ pub async fn sub_process_with_quanx_mitm(
     let mut rule_bases = RuleBases {
         clash_rule_base: global.clash_base.clone(),
         surge_rule_base: global.surge_base.clone(),
-        shadowrocket_rule_base: global.shadowrocket_base.clone(),
         surfboard_rule_base: global.surfboard_base.clone(),
         mellow_rule_base: global.mellow_base.clone(),
         quan_rule_base: global.quan_base.clone(),
@@ -718,7 +717,6 @@ pub async fn sub_process_with_quanx_mitm(
             let content_type = match target {
                 SubconverterTarget::Clash
                 | SubconverterTarget::ClashR
-                | SubconverterTarget::Shadowrocket
                 | SubconverterTarget::SingBox => "application/yaml",
                 SubconverterTarget::SSSub | SubconverterTarget::SSD => "application/json",
                 _ => "text/plain",
@@ -745,7 +743,7 @@ pub async fn sub_process_with_quanx_mitm(
             )
         }
         Err(e) => {
-            error!("Subconverter conversion failed");
+            error!("Subconverter conversion failed: {e}");
             let mut response = SubResponse::error("Conversion failed".into(), e.status_code());
             if let Some((code, stage, source_group, source_index, upstream_status)) = e.diagnostic()
             {

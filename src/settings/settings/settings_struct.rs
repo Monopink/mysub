@@ -191,7 +191,6 @@ pub struct Settings {
     // Base configs
     pub clash_base: String,
     pub surge_base: String,
-    pub shadowrocket_base: String,
     pub surfboard_base: String,
     pub mellow_base: String,
     pub quan_base: String,
@@ -343,7 +342,6 @@ impl Default for Settings {
             // Base configs
             clash_base: String::new(),
             surge_base: String::new(),
-            shadowrocket_base: String::new(),
             surfboard_base: String::new(),
             mellow_base: String::new(),
             quan_base: String::new(),

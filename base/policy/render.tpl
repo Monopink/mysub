@@ -16,6 +16,6 @@ custom_proxy_group={{ name(key) }}`{{ kind }}`!!ICON={{ icon(key) }}
 
 {% macro members(keys) -%}
 {%- for key in keys -%}
-`[]{% if key == "manual" and request.target == "shadowrocket" %}PROXY{% elif key in ["DIRECT", "REJECT", "PROXY"] %}{{ key }}{% else %}{{ name(key) }}{% endif %}
+`[]{% if key in ["DIRECT", "REJECT", "PROXY"] %}{{ key }}{% else %}{{ name(key) }}{% endif %}
 {%- endfor -%}
 {%- endmacro %}

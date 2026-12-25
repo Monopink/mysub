@@ -15,7 +15,7 @@ async fn conversion_applies_selectors_and_preserves_emoji_only_names() {
         let settings = std::sync::Arc::make_mut(&mut *global);
         settings.pref_path = "test-in-memory".into();
         settings.base_path = directory.path().to_str().unwrap().into();
-        settings.clash_base = "embedded://base/base/shadowrocket.yaml".into();
+        settings.clash_base.clear();
     }
     let config = directory.path().join("selectors.ini");
     std::fs::write(

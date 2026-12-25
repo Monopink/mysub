@@ -43,7 +43,7 @@ For generated policies it removes the group, its rulesets, and `[]` references
 while preserving the order of surviving entries.
 
 Set group icons with `!!ICON=<url>` in the INI selector fields or `icon` in
-YAML and TOML. Clash and Shadowrocket emit `icon`. Loon and Quantumult X emit
+YAML and TOML. Clash emits `icon`. Loon and Quantumult X emit
 `img-url`. Native bases can use their own icon syntax.
 
 ## Quantumult X

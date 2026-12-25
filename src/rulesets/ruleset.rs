@@ -15,7 +15,6 @@ pub(crate) enum RulesetDelivery {
     Inline,
     Ini(IniDialect),
     Clash,
-    Shadowrocket,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -154,10 +153,6 @@ async fn prepare_ruleset(
                     RulesetType::Surge | RulesetType::ClashClassical
                 )
         }
-        RulesetDelivery::Shadowrocket => {
-            crate::resources::is_url_reference(&ruleset.rule_path)
-                && ruleset.rule_type == RulesetType::Surge
-        }
     };
     if can_forward {
         ruleset.forward_to_client = true;
@@ -188,7 +183,7 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_preserves_input_order_and_shared_source_content() {
-        use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
+        use crate::generator::ruleconvert::ruleset_to_yaml::ruleset_to_yaml;
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("domestic.list");
@@ -231,13 +226,7 @@ mod tests {
             .collect();
         assert_eq!(groups, ["Filtered", "Inline", "Unfiltered", "Default"]);
         let mut base = serde_yaml::Value::Null;
-        let rules = ruleset_to_yaml(
-            &mut base,
-            &content,
-            true,
-            "rules",
-            YamlRuleDialect::Clash,
-        );
+        let rules = ruleset_to_yaml(&mut base, &content, true, "rules");
         let output = rules.join("\n");
         assert!(output.contains("DOMAIN,download.microsoft.com,Filtered"));
         assert!(output.contains("DOMAIN,download.microsoft.com,Unfiltered"));

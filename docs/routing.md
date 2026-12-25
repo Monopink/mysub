@@ -7,7 +7,7 @@ and client export.
 ## Rule Delivery
 
 YAML export writes explicit `[]` inline rules with their assigned policies.
-Clash, Shadowrocket, Quantumult X, and Surge 3 or later use the target's native
+Clash, Shadowrocket through its Clash-compatible importer, Quantumult X, and Surge 3 or later use the target's native
 remote rule mechanism for compatible source formats. The configuration URL is
 passed through unchanged. MySub-maintained rules use files under
 `public/rules/`; compatible clients download those files directly. Targets

@@ -24,7 +24,7 @@ const keys = await load("../src/modules/subscription/infrastructure/kvKeys.ts");
 const { SubscriptionService } = await load("../src/modules/subscription/application/usecases.ts", {
   "@/modules/subscription/domain/rules": rules,
 });
-async function setup(targets = ["auto", "clash", "surge", "shadowrocket", "mixed"]) {
+async function setup(targets = ["auto", "clash", "surge", "mixed"]) {
   const stored = new Map();
   let writes = 0;
   const { KvSubscriptionRepository } = await load("../src/modules/subscription/infrastructure/kvRepository.ts", {
@@ -49,11 +49,11 @@ test("target list comes from the converter, including future outputs without a C
         called++;
         assert.equal(new URL(url).pathname, "/targets");
         assert.equal(init.cache, "no-store");
-        return Response.json({ items: ["auto", "clash", "futureformat", "shadowrocket", "clash"] });
+        return Response.json({ items: ["auto", "clash", "futureformat", "clash"] });
       } } },
     }) },
   });
-  assert.deepEqual(await listConverterTargets(), ["auto", "clash", "futureformat", "shadowrocket"]);
+  assert.deepEqual(await listConverterTargets(), ["auto", "clash", "futureformat"]);
   assert.equal(called, 1);
 });
 
@@ -74,9 +74,9 @@ test("unavailable or malformed converter target lists fail without hardcoded fal
 });
 
 test("Profile selects any globally supported output independently of Config base declarations", async () => {
-  const { service } = await setup(["auto", "clash", "shadowrocket", "futureformat"]);
+  const { service } = await setup(["auto", "clash", "futureformat"]);
   await service.upsertTemplate({ id: "rules", ref: "https://example.invalid/rules.ini" });
-  for (const target of ["auto", "clash", "shadowrocket", "futureformat"]) {
+  for (const target of ["auto", "clash", "futureformat"]) {
     const saved = await service.upsertProfile({ id: "office", target, templateId: "rules" });
     assert.equal(saved.target, target);
   }

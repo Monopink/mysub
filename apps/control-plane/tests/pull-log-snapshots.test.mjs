@@ -7,7 +7,7 @@ import ts from "typescript";
 const require = createRequire(import.meta.url);
 const SHADOWROCKET_UA =
   "Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8";
-const SHADOWROCKET_CONFIG =
+const CLASH_CONFIG =
   "mode: rule\nproxies:\n  - {name: test, type: ss, server: node.example, port: 443}\nrules:\n  - MATCH,PROXY\n";
 
 // Execute the production request handler and KV repository with local service/KV
@@ -136,13 +136,13 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
                 // Converter contract fixture; matching/version tests live in Rust.
                 const identified = new Map([
                   ["ClashVerge/2.4.3", { target: "clash", clientName: "Clash Verge", clientVersion: "2.4.3" }],
-                  [SHADOWROCKET_UA, { target: "shadowrocket", clientName: "Shadowrocket", clientVersion: "3378" }],
+                  [SHADOWROCKET_UA, { target: "clash", clientName: "Shadowrocket", clientVersion: "3378" }],
                   ["Quantumult X/1.5.0", { target: "quanx", clientName: "Quantumult X", clientVersion: "1.5.0" }],
                 ]).get(new Headers(args[1].headers).get("user-agent"));
                 const automatic = url.searchParams.get("target") === "auto";
                 const target = automatic ? identified?.target : url.searchParams.get("target");
                 const identity = { clientName: identified?.clientName ?? null, clientVersion: identified?.clientVersion ?? null };
-                if (!target) return Response.json({ ...identity, error: "Invalid target!" }, { status: 400 });
+                if (!target || !["auto", "clash", "clashr", "surge", "surfboard", "mellow", "sssub", "ss", "ssr", "v2ray", "trojan", "mixed", "quan", "quanx", "loon", "ssd", "singbox"].includes(target)) return Response.json({ ...identity, error: "Invalid target!" }, { status: 400 });
                 return Response.json({ ...identity, target,
                   targetSource: automatic ? "user-agent" : "fixed",
                   surgeVersion: target === "surge" ? Number(url.searchParams.get("ver") ?? "3") : null,
@@ -410,7 +410,7 @@ test("alias query supports Auto and inherits saved node-list mode when absent", 
   resolved.profile.converterOptions.list = true;
   const app = setup({ resolved, convert: async (input) => {
     const params = new URL(input).searchParams;
-    assert.equal(params.get("target"), "shadowrocket");
+    assert.equal(params.get("target"), "clash");
     assert.equal(params.get("list"), "true");
     return new Response("nodes");
   } });
@@ -418,7 +418,7 @@ test("alias query supports Auto and inherits saved node-list mode when absent", 
   const [log] = await app.logs();
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.targetSource, "user-agent");
-  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.target, "clash");
   assert.equal(log.nodeList, true);
   await assertOpaqueFailure(
     await app.request("unknown-client", "https://sub.example/phone?target=auto"),
@@ -490,7 +490,7 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
     const url = new URL(input);
     calls.push({ target: url.searchParams.get("target"), version: url.searchParams.get("ver"),
       sourceUa: JSON.parse(init.body).sourceUserAgent });
-    return new Response(url.searchParams.get("target") === "clash" ? "proxies: []" : SHADOWROCKET_CONFIG);
+    return new Response("proxies: []");
   }});
   assertNoAliasDiagnostics(await app.request());
   const rocket = await app.request(SHADOWROCKET_UA);
@@ -498,34 +498,17 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
   assert.equal(rocket.headers.get("vary"), "User-Agent");
   assert.match(rocket.headers.get("cache-control"), /no-store/);
   assertNoAliasDiagnostics(await app.request());
-  assert.equal(await rocket.text(), SHADOWROCKET_CONFIG);
+  assert.equal(await rocket.text(), "proxies: []");
   assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
-  assert.deepEqual(calls, [
-    { target: "clash", version: null, sourceUa: "clash.meta" },
-    { target: "shadowrocket", version: null, sourceUa: "clash.meta" },
-  ]);
+  assert.deepEqual(calls, [{ target: "clash", version: null, sourceUa: "clash.meta" }]);
   const logs = await app.logs();
-  const rocketLogs = logs.filter((log) => log.target === "shadowrocket");
+  assert.ok(logs.every((log) => log.target === "clash"));
+  const rocketLogs = logs.filter((log) => log.clientName === "Shadowrocket");
   assert.equal(rocketLogs.length, 2);
   assert.ok(rocketLogs.every((log) => log.targetSource === "user-agent"));
-  assert.ok(rocketLogs.every((log) => log.clientName === "Shadowrocket"));
   assert.ok(rocketLogs.every((log) => log.clientVersion === "3378"));
   assert.ok(logs.every((log) => log.requestedTarget === "auto"));
   assert.ok(logs.every((log) => log.configName === "Office config"));
-});
-
-test("explicit Shadowrocket serves YAML regardless of UA", async () => {
-  const resolved = createResolved();
-  resolved.profile.target = "shadowrocket";
-  const app = setup({ resolved, convert: async (input) => {
-    assert.equal(new URL(input).searchParams.get("target"), "shadowrocket");
-    return new Response(SHADOWROCKET_CONFIG);
-  }});
-  assert.equal((await app.request("Mozilla/5.0")).status, 200);
-  const [log] = await app.logs();
-  assert.equal(log.target, "shadowrocket");
-  assert.equal(log.requestedTarget, "shadowrocket");
-  assert.equal(log.targetSource, "fixed");
 });
 
 test("explicit mixed remains a node subscription for Shadowrocket clients", async () => {
@@ -548,9 +531,9 @@ test("Config template declarations do not gate globally supported outputs", asyn
   const app = setup({ resolved });
   await app.request();
   assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
-  assert.equal(app.conversions, 2);
+  assert.equal(app.conversions, 1);
   const logs = await app.logs();
-  const log = logs.find((item) => item.target === "shadowrocket");
+  const log = logs.find((item) => item.clientName === "Shadowrocket");
   assert.equal(log.configName, "Office config");
 });
 
@@ -578,14 +561,14 @@ test("conversion errors retain the attempted target without changing formats", a
   await assertOpaqueFailure(await app.request(SHADOWROCKET_UA));
   assert.equal(app.conversions, 1);
   const [log] = await app.logs();
-  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.target, "clash");
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.targetSource, "user-agent");
-  assert.ok(!app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
+  assert.ok(!app.stored.has(keys.KV_KEYS.subCache("phone", "clash")));
 });
 
-test("Shadowrocket does not reuse alias-only or mixed caches", async () => {
-  const config = SHADOWROCKET_CONFIG;
+test("Clash output does not reuse alias-only or mixed caches", async () => {
+  const config = CLASH_CONFIG;
   const app = setup({ convert: async () => new Response(config) });
   for (const cacheKey of ["cache:sub:phone", keys.KV_KEYS.subCache("phone", "mixed")]) {
     app.stored.set(cacheKey, JSON.stringify({
@@ -596,19 +579,19 @@ test("Shadowrocket does not reuse alias-only or mixed caches", async () => {
   assertNoAliasDiagnostics(response);
   assert.equal(await response.text(), config);
   assert.equal(app.conversions, 1);
-  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "shadowrocket")));
+  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "clash")));
   const [log] = await app.logs();
-  assert.equal(log.target, "shadowrocket");
+  assert.equal(log.target, "clash");
   assert.equal(log.resultBytes, new TextEncoder().encode(config).length);
 });
 
-test("fixed and Auto Shadowrocket invalidate cached INI after the output contract changes", async () => {
-  for (const target of ["auto", "shadowrocket"]) {
+test("Auto Clash invalidates cached output after the conversion contract changes", async () => {
+  for (const target of ["auto"]) {
     const resolved = createResolved();
     resolved.profile.target = target;
-    const app = setup({ resolved, convert: async () => new Response(SHADOWROCKET_CONFIG) });
+    const app = setup({ resolved, convert: async () => new Response(CLASH_CONFIG) });
     await app.request(SHADOWROCKET_UA);
-    const key = keys.KV_KEYS.subCache("phone", "shadowrocket");
+    const key = keys.KV_KEYS.subCache("phone", "clash");
     const cache = JSON.parse(app.stored.get(key));
     // Reconstruct the previous signature, with all persisted inputs unchanged.
     cache.signature = cache.signature.split("\n")
@@ -617,11 +600,11 @@ test("fixed and Auto Shadowrocket invalidate cached INI after the output contrac
     app.stored.set(key, JSON.stringify(cache));
     const refreshed = await app.request(SHADOWROCKET_UA);
     assertNoAliasDiagnostics(refreshed);
-    assert.equal(await refreshed.text(), SHADOWROCKET_CONFIG);
+    assert.equal(await refreshed.text(), CLASH_CONFIG);
     assert.equal(app.conversions, 2);
     assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
     const logs = await app.logs();
-    assert.ok(logs.every((log) => log.target === "shadowrocket" && log.requestedTarget === target));
+    assert.ok(logs.every((log) => log.target === "clash" && log.requestedTarget === target));
   }
 });
 

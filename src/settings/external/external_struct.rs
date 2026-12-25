@@ -17,7 +17,6 @@ pub struct ExternalSettings {
     // Rule bases
     pub clash_rule_base: String,
     pub surge_rule_base: String,
-    pub shadowrocket_rule_base: String,
     pub surfboard_rule_base: String,
     pub mellow_rule_base: String,
     pub quan_rule_base: String,
@@ -132,56 +131,37 @@ mod tests {
         for content in [
             r#"
 [custom]
-{% if request.target == "shadowrocket" %}
-ruleset=PROXY,[]DOMAIN,{{ global.service }}
-{% else %}
 custom_proxy_group={{ global.group }}`select`.*
 ruleset={{ global.group }},[]DOMAIN,{{ global.service }}
-{% endif %}
 "#,
             r#"
 custom:
-{% if request.target == "shadowrocket" %}
-  rulesets: ["PROXY,[]DOMAIN,{{ global.service }}"]
-{% else %}
   proxy_groups: ["{{ global.group }}`select`.*"]
   rulesets: ["{{ global.group }},[]DOMAIN,{{ global.service }}"]
-{% endif %}
 "#,
             r#"
 [custom]
-{% if request.target == "shadowrocket" %}
-custom_rulesets = [{ group = "PROXY", ruleset = "[]DOMAIN,{{ global.service }}" }]
-{% else %}
 custom_proxy_groups = [{ name = "{{ global.group }}", type = "select", rule = [".*"] }]
 custom_rulesets = [{ group = "{{ global.group }}", ruleset = "[]DOMAIN,{{ global.service }}" }]
-{% endif %}
 "#,
         ] {
-            for target in ["shadowrocket", "clash"] {
-                args.request_params.target = Some(target.into());
-                let settings = ExternalSettings::parse_content(content, &args)
-                    .await
-                    .unwrap();
-                assert_eq!(settings.custom_rulesets.len(), 1);
-                assert_eq!(settings.custom_rulesets[0].url, "[]DOMAIN,office.example");
-                if target == "shadowrocket" {
-                    assert_eq!(settings.custom_rulesets[0].group, "PROXY");
-                    assert!(settings.custom_proxy_groups.is_empty());
-                } else {
-                    assert_eq!(settings.custom_rulesets[0].group, "Office");
-                    assert_eq!(settings.custom_proxy_groups.len(), 1);
-                    assert_eq!(settings.custom_proxy_groups[0].name, "Office");
-                    assert_eq!(settings.custom_proxy_groups[0].proxies, [".*"]);
-                }
-            }
+            args.request_params.target = Some("clash".into());
+            let settings = ExternalSettings::parse_content(content, &args)
+                .await
+                .unwrap();
+            assert_eq!(settings.custom_rulesets.len(), 1);
+            assert_eq!(settings.custom_rulesets[0].group, "Office");
+            assert_eq!(settings.custom_rulesets[0].url, "[]DOMAIN,office.example");
+            assert_eq!(settings.custom_proxy_groups.len(), 1);
+            assert_eq!(settings.custom_proxy_groups[0].name, "Office");
+            assert_eq!(settings.custom_proxy_groups[0].proxies, [".*"]);
         }
     }
 
     #[tokio::test]
     async fn inactive_branches_do_not_affect_format_detection_or_imports() {
         let content = r#"
-{% if request.target == "shadowrocket" %}
+{% if request.target == "clash" %}
 [custom]
 ruleset=PROXY,[]FINAL
 {% else %}
@@ -190,12 +170,12 @@ custom:
 {% endif %}
 "#;
         let mut args = TemplateArgs::default();
-        args.request_params.target = Some("shadowrocket".into());
+        args.request_params.target = Some("clash".into());
         let settings = ExternalSettings::parse_content(content, &args)
             .await
             .unwrap();
         assert_eq!(settings.custom_rulesets[0].group, "PROXY");
-        args.request_params.target = Some("clash".into());
+        args.request_params.target = Some("surge".into());
         let error = ExternalSettings::parse_content(content, &args)
             .await
             .unwrap_err();

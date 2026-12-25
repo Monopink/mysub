@@ -1,5 +1,5 @@
 //! Shared client recognition and target selection.
-//! Shadowrocket uses its own YAML output; other mappings follow a0d4eab.
+//! Client recognition and target selection follow the pinned upstream mapping.
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -66,7 +66,7 @@ static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
             "Shadowrocket",
             None,
             None,
-            Target::Shadowrocket,
+            Target::Clash,
             None,
         ),
         // The remaining mappings preserve upstream's UAMatchList order,
@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn shadowrocket_auto_selects_its_dedicated_format() {
+    fn shadowrocket_auto_selects_clash_format() {
         for (ua, version) in [
             ("Shadowrocket/2.2.80", "2.2.80"),
             (
@@ -438,7 +438,7 @@ mod tests {
             ),
         ] {
             let selected = resolve_target("auto", ua, Some(4), Some(true)).unwrap();
-            assert_eq!(selected.target, Target::Shadowrocket);
+            assert_eq!(selected.target, Target::Clash);
             assert_eq!(selected.target_source, TargetSource::UserAgent);
             assert_eq!(selected.client_name, Some("Shadowrocket"));
             assert_eq!(selected.client_version.as_deref(), Some(version));
@@ -476,12 +476,7 @@ mod tests {
         assert_eq!(fixed.target, Target::Surge(2));
         assert_eq!(fixed.target_source, TargetSource::Fixed);
         assert_eq!(fixed.clash_new_name, Some(true));
-        assert_eq!(
-            resolve_target("shadowrocket", "Clash/1.0", None, None)
-                .unwrap()
-                .target,
-            Target::Shadowrocket
-        );
+        assert!(resolve_target("shadowrocket", "Clash/1.0", None, None).is_err());
         assert!(resolve_target("AUTO", "Clash/1.0", None, None).is_err());
     }
 

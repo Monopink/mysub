@@ -5,7 +5,7 @@
 | Main | [main.ini](../../base/config/main.ini) | Full routing policy with English groups and personal additions in its native Quantumult X base. |
 | Universal | [universal.ini](../../base/config/universal.ini) | Shared routing policy with Chinese labels and a reduced native Quantumult X profile. Brand names remain recognizable. |
 | Office | [office.ini](../../base/config/office.ini) | Domestic and selected sync traffic use direct routing by default. See [Office policy](office.md). |
-| Lite | [lite.ini](../../base/config/lite.ini) | Single `手动选择` selector. On Shadowrocket, use Configuration routing and select a node on the home screen. |
+| Lite | [lite.ini](../../base/config/lite.ini) | Single `手动选择` selector, delivered through the standard Clash target. |
 | Apple TV | [apple-tv.ini](../../base/config/apple-tv.ini) | English groups with separate media and Emby policies. See [Apple TV policy](routing.md#apple-tv). |
 | Nobase | [nobase.ini](../../base/config/nobase.ini) | English groups and shared generated routing. The active converter settings supply any inherited client base. |
 

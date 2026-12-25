@@ -1,6 +1,5 @@
 use mysub::generator::config::formats::{
-    loon::proxy_to_loon, quanx::proxy_to_quanx, shadowrocket::proxy_to_shadowrocket,
-    surge::proxy_to_surge,
+    loon::proxy_to_loon, quanx::proxy_to_quanx, surge::proxy_to_surge,
 };
 use mysub::generator::config::group::group_generate;
 use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
@@ -131,9 +130,6 @@ async fn export(
     match target {
         SubconverterTarget::Clash => {
             proxy_to_clash(&mut nodes, &base, &mut content, groups, false, &mut extra).unwrap()
-        }
-        SubconverterTarget::Shadowrocket => {
-            proxy_to_shadowrocket(&mut nodes, &base, &mut content, groups, &mut extra).unwrap()
         }
         SubconverterTarget::Surge(version) => proxy_to_surge(
             &mut nodes,
@@ -868,7 +864,7 @@ fn chinese_policy(name: &str) -> &str {
 
 #[tokio::test]
 async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
-    for target in ["clash", "shadowrocket", "surge", "loon", "surfboard"] {
+    for target in ["clash", "surge", "loon", "surfboard"] {
         let mut args = TemplateArgs::default();
         args.request_params.target = Some(target.into());
         let main = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
@@ -904,30 +900,6 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
             );
             assert!(yaml.get("x-subconverter").is_none());
         }
-        if target == "shadowrocket" {
-            for (profile, expected_parents) in [(&main, 7), (&universal, 5)] {
-                let output = export(profile, &[], &SubconverterTarget::Shadowrocket, true).await;
-                let yaml: Value = serde_yaml::from_str(&output).unwrap();
-                let mut proxy_parents = 0;
-                for group in yaml["proxy-groups"].as_sequence().unwrap() {
-                    assert!(!matches!(
-                        group["name"].as_str(),
-                        Some("Manual" | "手动选择")
-                    ));
-                    let members = group["proxies"].as_sequence().unwrap();
-                    assert!(!members
-                        .iter()
-                        .any(|member| matches!(member.as_str(), Some("Manual" | "手动选择"))));
-                    let proxy_members = members
-                        .iter()
-                        .filter(|member| member.as_str() == Some("PROXY"))
-                        .count();
-                    assert!(proxy_members <= 1, "{group:?}");
-                    proxy_parents += proxy_members;
-                }
-                assert_eq!(proxy_parents, expected_parents);
-            }
-        }
         for name in excluded.iter().filter(|name| {
             !main
                 .excluded_proxy_groups
@@ -948,7 +920,7 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
                 .custom_proxy_groups
                 .iter()
                 .any(|group| group.name == "手机号一键登录"),
-            target == "shadowrocket"
+            false
         );
         assert_eq!(
             universal.custom_rulesets,
@@ -1037,10 +1009,9 @@ async fn legacy_clash_fields_use_the_same_group_names() {
 }
 
 #[tokio::test]
-async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
+async fn nobase_exports_nodes_groups_and_rules_for_supported_clients() {
     for target in [
         SubconverterTarget::Clash,
-        SubconverterTarget::Shadowrocket,
         SubconverterTarget::Surge(3),
         SubconverterTarget::Loon,
         SubconverterTarget::QuantumultX,
@@ -1063,8 +1034,7 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
         let output = export(&profile, &content, &target, false).await;
         assert!(output.contains(&node().remark), "{}", target.to_str());
         let final_policy = "Global";
-        let rules: Vec<String> = if target.is_clash() || target == SubconverterTarget::Shadowrocket
-        {
+        let rules: Vec<String> = if target.is_clash() {
             let yaml: Value = serde_yaml::from_str(&output).unwrap();
             assert_eq!(yaml["proxy-groups"][0]["name"], final_policy);
             assert!(yaml["proxy-groups"][0]["icon"]
@@ -1110,11 +1080,10 @@ async fn nobase_exports_nodes_groups_and_rules_for_six_clients() {
 }
 
 #[tokio::test]
-async fn primary_profiles_export_complete_configs_for_six_clients() {
+async fn primary_profiles_export_complete_configs_for_supported_clients() {
     for name in ["lite", "office", "main", "apple-tv"] {
         for target in [
             SubconverterTarget::Clash,
-            SubconverterTarget::Shadowrocket,
             SubconverterTarget::Surge(3),
             SubconverterTarget::Loon,
             SubconverterTarget::QuantumultX,
@@ -1185,12 +1154,8 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 assert_native_quanx(&output, true);
                 continue;
             }
-            let home_selection = target == SubconverterTarget::Shadowrocket && name == "lite";
-            let single_group_policy = if home_selection {
-                "PROXY"
-            } else {
-                "手动选择"
-            };
+            let home_selection = false;
+            let single_group_policy = "手动选择";
             assert!(!output.is_empty(), "{name}/{}", target.to_str());
             assert!(!output.contains("{{"), "{output}");
             let expected_groups: Vec<_> = profile
@@ -1247,11 +1212,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                     "美国轮换",
                     "美国测速",
                 ];
-                let manual_choice = if target == SubconverterTarget::Shadowrocket {
-                    "PROXY"
-                } else {
-                    "手动选择"
-                };
+                let manual_choice = "手动选择";
                 let mut tiktok_choices = vec!["东亚轮换", "东亚测速"];
                 tiktok_choices.extend(non_ea_choices);
                 tiktok_choices.extend(["墙外", "墙内", manual_choice]);
@@ -1300,7 +1261,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
             }
             let rules: Vec<String>;
             let group_names: Vec<String>;
-            if target.is_clash() || target == SubconverterTarget::Shadowrocket {
+            if target.is_clash() {
                 let yaml: Value = serde_yaml::from_str(&output).unwrap();
                 rules = yaml["rules"]
                     .as_sequence()
@@ -1326,26 +1287,18 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         expected.name
                     );
                 }
-                if target == SubconverterTarget::Shadowrocket {
-                    assert_eq!(yaml["dns"]["enable"], true);
-                    assert_eq!(yaml["dns"]["nameserver"][0], "https://1.1.1.1/dns-query");
-                    assert_eq!(yaml["dns"]["fallback"].as_sequence().unwrap().len(), 0);
-                    assert_eq!(yaml["ipv6"], false);
-                    assert_eq!(groups.is_empty(), home_selection);
-                } else {
-                    assert_eq!(yaml["dns"]["respect-rules"], true);
-                    assert_eq!(yaml["allow-lan"], name == "main");
-                    assert_eq!(yaml.get("external-controller").is_some(), name == "main");
-                    let dns_group = match name {
-                        "lite" => single_group_policy,
-                        "office" => "墙外",
-                        _ => "Global",
-                    };
-                    assert_eq!(
-                        yaml["dns"]["nameserver"][0],
-                        format!("https://1.1.1.1/dns-query#{dns_group}")
-                    );
-                }
+                assert_eq!(yaml["dns"]["respect-rules"], true);
+                assert_eq!(yaml["allow-lan"], name == "main");
+                assert_eq!(yaml.get("external-controller").is_some(), name == "main");
+                let dns_group = match name {
+                    "lite" => single_group_policy,
+                    "office" => "墙外",
+                    _ => "Global",
+                };
+                assert_eq!(
+                    yaml["dns"]["nameserver"][0],
+                    format!("https://1.1.1.1/dns-query#{dns_group}")
+                );
                 if name == "apple-tv" {
                     for group in groups {
                         match group["type"].as_str().unwrap() {
@@ -1358,10 +1311,6 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         }
                         match group["name"].as_str().unwrap() {
                             "Apple Media" => assert_eq!(group["proxies"][0], "DIRECT"),
-                            "Global" if target == SubconverterTarget::Shadowrocket => {
-                                assert_eq!(group["proxies"][0], "Main Fallback");
-                                assert_eq!(group["proxies"][1], "PROXY");
-                            }
                             _ => {}
                         }
                     }
@@ -1371,9 +1320,6 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         let entry = entry.as_str().unwrap();
                         assert!(
                             matches!(entry, "DIRECT" | "REJECT")
-                                || (target == SubconverterTarget::Shadowrocket
-                                    && matches!(name, "main" | "office" | "apple-tv")
-                                    && entry == "PROXY")
                                 || entry == node().remark
                                 || group_names.iter().any(|name| name == entry),
                             "undefined group member {entry}"
@@ -1551,11 +1497,10 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                 for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
                     assert_eq!(policy(&rules, host), "Overseas", "{host}");
                 }
-                let shadowrocket = target == SubconverterTarget::Shadowrocket;
                 for group in ["Carrier Login", "iCloud Private Relay"] {
                     assert_eq!(
                         group_names.iter().any(|name| name == group),
-                        shadowrocket,
+                        false,
                         "{}: {group}",
                         target.to_str()
                     );
@@ -1565,7 +1510,7 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                         .custom_rulesets
                         .iter()
                         .any(|rule| rule.url.ends_with("/public/rules/carrier-login.list")),
-                    shadowrocket,
+                    false,
                     "{}: Carrier Login ruleset",
                     target.to_str()
                 );
@@ -1575,22 +1520,10 @@ async fn primary_profiles_export_complete_configs_for_six_clients() {
                             .to_ascii_lowercase()
                             .ends_with("/icloudprivaterelay/icloudprivaterelay.list")
                     }),
-                    shadowrocket,
+                    false,
                     "{}: iCloud Private Relay ruleset",
                     target.to_str()
                 );
-                if shadowrocket {
-                    for host in [
-                        "config.cmpassport.com",
-                        "opencloud.wostore.cn",
-                        "wosotre.cn",
-                        "wostore.cn",
-                        "dypnsapi.aliyuncs.com",
-                    ] {
-                        assert_eq!(policy(&rules, host), "Carrier Login", "{host}");
-                    }
-                    assert_eq!(policy(&rules, "mask.icloud.com"), "iCloud Private Relay");
-                }
                 assert_eq!(policy(&rules, "spoprod-a.akamaihd.net"), "OneDrive");
                 assert_eq!(policy(&rules, "download.microsoft.com"), "Domestic");
                 assert_eq!(policy(&rules, "unrelated.edgesuite.net"), final_policy);

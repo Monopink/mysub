@@ -4,7 +4,6 @@ pub enum SubconverterTarget {
     Clash,
     ClashR,
     Surge(i32), // Surge version as parameter
-    Shadowrocket,
     Surfboard,
     Mellow,
     SSSub,
@@ -40,7 +39,6 @@ impl SubconverterTarget {
             "loon" => Some(SubconverterTarget::Loon),
             "ssd" => Some(SubconverterTarget::SSD),
             "singbox" => Some(SubconverterTarget::SingBox),
-            "shadowrocket" => Some(SubconverterTarget::Shadowrocket),
             _ => None,
         }
     }
@@ -51,7 +49,6 @@ impl SubconverterTarget {
             SubconverterTarget::Clash => "clash".to_string(),
             SubconverterTarget::ClashR => "clashr".to_string(),
             SubconverterTarget::Surge(_) => "surge".to_string(),
-            SubconverterTarget::Shadowrocket => "shadowrocket".to_string(),
             SubconverterTarget::Surfboard => "surfboard".to_string(),
             SubconverterTarget::Mellow => "mellow".to_string(),
             SubconverterTarget::SSSub => "sssub".to_string(),
@@ -79,7 +76,6 @@ impl SubconverterTarget {
             Clash,
             ClashR,
             Surge(3),
-            Shadowrocket,
             Surfboard,
             Mellow,
             SSSub,

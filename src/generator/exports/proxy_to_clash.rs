@@ -1,6 +1,6 @@
 use crate::generator::config::group::resolve_proxy_groups;
 use crate::generator::config::remark::process_remark;
-use crate::generator::ruleconvert::ruleset_to_yaml::{ruleset_to_yaml, YamlRuleDialect};
+use crate::generator::ruleconvert::ruleset_to_yaml::ruleset_to_yaml;
 use crate::generator::yaml::clash::clash_output::ClashProxyOutput;
 use crate::generator::yaml::proxy_group_output::ClashProxyGroup;
 use crate::models::{ExtraSettings, Proxy, ProxyGroupConfigs, ProxyType, RulesetContent};
@@ -156,7 +156,6 @@ pub fn proxy_to_clash(
         ruleset_content_array,
         ext.overwrite_original_rules,
         field,
-        YamlRuleDialect::Clash,
     );
     yaml_node[field] = serde_yaml::to_value(rules).map_err(|err| err.to_string())?;
     serde_yaml::to_string(&yaml_node).map_err(|err| err.to_string())

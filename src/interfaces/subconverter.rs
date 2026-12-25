@@ -2,9 +2,8 @@ use crate::generator::config::formats::quanx::{proxy_to_quanx_with_mitm, QuanxMi
 use crate::generator::config::formats::single::{proxy_to_single, ProxyUriTypes};
 use crate::generator::config::formats::ssd::proxy_to_ssd;
 use crate::generator::config::formats::{
-    loon::proxy_to_loon, mellow::proxy_to_mellow, quan::proxy_to_quan,
-    shadowrocket::proxy_to_shadowrocket, singbox::proxy_to_singbox, ss_sub::proxy_to_ss_sub,
-    surge::proxy_to_surge,
+    loon::proxy_to_loon, mellow::proxy_to_mellow, quan::proxy_to_quan, singbox::proxy_to_singbox,
+    ss_sub::proxy_to_ss_sub, surge::proxy_to_surge,
 };
 use crate::generator::exports::proxy_to_clash::proxy_to_clash;
 use crate::generator::ruleconvert::ruleset_to_ini::IniDialect;
@@ -29,7 +28,6 @@ pub struct RuleBases {
     // Rule bases
     pub clash_rule_base: String,
     pub surge_rule_base: String,
-    pub shadowrocket_rule_base: String,
     pub surfboard_rule_base: String,
     pub mellow_rule_base: String,
     pub quan_rule_base: String,
@@ -474,11 +472,6 @@ impl SubconverterConfigBuilder {
         self
     }
 
-    pub fn shadowrocket_rule_base(&mut self, path: &str) -> &mut Self {
-        self.config.rule_bases.shadowrocket_rule_base = path.to_string();
-        self
-    }
-
     /// Set rule base for Surfboard
     pub fn surfboard_rule_base(&mut self, path: &str) -> &mut Self {
         self.config.rule_bases.surfboard_rule_base = path.to_string();
@@ -823,20 +816,18 @@ mod tests {
         let mut bases = RuleBases {
             clash_rule_base: "embedded://base/base/clash.yaml".into(),
             surge_rule_base: "global.conf".into(),
-            shadowrocket_rule_base: "global-shadowrocket.yaml".into(),
             ..Default::default()
         };
         let external = ExternalSettings {
             surge_rule_base: out_of_scope.display().to_string(),
-            shadowrocket_rule_base: valid.display().to_string(),
+            clash_rule_base: valid.display().to_string(),
             ..Default::default()
         };
         bases
             .apply_external_bases(&external, scope.path().to_str().unwrap())
             .await;
-        assert_eq!(bases.clash_rule_base, "embedded://base/base/clash.yaml");
         assert_eq!(bases.surge_rule_base, "global.conf");
-        assert_eq!(bases.shadowrocket_rule_base, valid.display().to_string());
+        assert_eq!(bases.clash_rule_base, valid.display().to_string());
         let external = ExternalSettings {
             surge_rule_base: "http://127.0.0.1:9/declared-but-unavailable.conf".into(),
             ..Default::default()
@@ -1147,13 +1138,10 @@ pub(crate) async fn subconverter_with_quanx_mitm(
             RulesetDelivery::Clash
         } else {
             match config.target {
-                SubconverterTarget::QuantumultX => {
-                    RulesetDelivery::Ini(IniDialect::QuantumultX)
-                }
+                SubconverterTarget::QuantumultX => RulesetDelivery::Ini(IniDialect::QuantumultX),
                 SubconverterTarget::Surge(version) => {
                     RulesetDelivery::Ini(IniDialect::Surge(version))
                 }
-                SubconverterTarget::Shadowrocket => RulesetDelivery::Shadowrocket,
                 _ => RulesetDelivery::Inline,
             }
         };
@@ -1246,16 +1234,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                 &mut config.extra,
             )
             .await?
-        }
-        SubconverterTarget::Shadowrocket => {
-            info!("Generate target: Shadowrocket");
-            proxy_to_shadowrocket(
-                &mut nodes,
-                &base,
-                &mut ruleset_content,
-                &config.proxy_groups,
-                &mut config.extra,
-            )?
         }
         SubconverterTarget::Surfboard => {
             info!("Generate target: Surfboard");
@@ -1389,15 +1367,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
                     (name, true)
                 }
             }
-            SubconverterTarget::Shadowrocket => (
-                if config.extra.nodelist {
-                    "shadowrocketlist"
-                } else {
-                    "shadowrocket"
-                }
-                .to_string(),
-                false,
-            ),
             SubconverterTarget::Surfboard => ("surfboard".to_string(), !config.extra.nodelist), /* Only true for config, not list */
             SubconverterTarget::Mellow => ("mellow".to_string(), !config.extra.nodelist), /* Only true for config, not list */
             SubconverterTarget::SSSub => ("sssub".to_string(), false),
@@ -1519,7 +1488,6 @@ impl RuleBases {
         let path = match target {
             SubconverterTarget::Clash | SubconverterTarget::ClashR => &self.clash_rule_base,
             SubconverterTarget::Surge(_) => &self.surge_rule_base,
-            SubconverterTarget::Shadowrocket => &self.shadowrocket_rule_base,
             SubconverterTarget::Surfboard => &self.surfboard_rule_base,
             SubconverterTarget::Mellow => &self.mellow_rule_base,
             SubconverterTarget::Quantumult => &self.quan_rule_base,
@@ -1579,10 +1547,6 @@ impl RuleBases {
         for (path, destination) in [
             (&ext_conf.clash_rule_base, &mut self.clash_rule_base),
             (&ext_conf.surge_rule_base, &mut self.surge_rule_base),
-            (
-                &ext_conf.shadowrocket_rule_base,
-                &mut self.shadowrocket_rule_base,
-            ),
             (&ext_conf.surfboard_rule_base, &mut self.surfboard_rule_base),
             (&ext_conf.mellow_rule_base, &mut self.mellow_rule_base),
             (&ext_conf.quan_rule_base, &mut self.quan_rule_base),

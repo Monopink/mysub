@@ -2,14 +2,7 @@ use mysub::{render_template, TemplateArgs};
 
 #[test]
 fn nobase_uses_main_policy_without_scenario_bases() {
-    for target in [
-        "clash",
-        "shadowrocket",
-        "surge",
-        "loon",
-        "surfboard",
-        "quanx",
-    ] {
+    for target in ["clash", "surge", "loon", "surfboard", "quanx"] {
         let mut args = TemplateArgs::default();
         args.request_params.target = Some(target.into());
         let main_template = if target == "quanx" {
@@ -47,7 +40,6 @@ fn templates_select_domestic_geosite() {
         ("clash", Some(true), true),
         ("clash", Some(false), false),
         ("clashr", Some(true), false),
-        ("shadowrocket", None, false),
         ("surge", None, false),
         ("loon", None, false),
         ("surfboard", None, false),

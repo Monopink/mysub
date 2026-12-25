@@ -35,8 +35,8 @@ and media-device scenarios. Depending on profile and target, output can include
 DNS settings, automatic node selection and health checks, or native client
 resources refreshed by the device.
 
-Profiles cover Mihomo/Clash, Shadowrocket, Surge, Loon, Surfboard, and
-Quantumult X with target-specific differences. See the
+Profiles cover Mihomo/Clash (including Shadowrocket's Clash-compatible importer),
+Surge, Loon, Surfboard, and Quantumult X with target-specific differences. See the
 [configuration catalog](docs/profiles/README.md) for current entries and
 compatibility notes.
 
@@ -69,8 +69,8 @@ For example, set a Config's Ref to `embedded://base/config/lite.ini`, select it
 and a source in a Profile, and choose the `clash` target. Import the Alias URL in
 Mihomo to receive a complete configuration with a manual node selector. A node
 subscription contains nodes only; a full configuration also applies routing
-and client settings. With `auto` or `shadowrocket`, the same Alias can support
-Shadowrocket configuration import and its node-only Subscribe operation.
+and client settings. With `auto`, a Shadowrocket User-Agent receives the same
+Clash YAML for configuration import and its node-only Subscribe operation.
 
 Pull Logs show downloads, delivered formats, and errors. For Quantumult X full
 configurations, an Alias can preserve an existing MITM certificate; see
@@ -119,7 +119,7 @@ MySub 是基于 `subconverter-rs` 的自托管订阅转换与交付系统。它�
 
 在管理端为上游订阅创建 **Source**；添加 **Config** 并填写内置或 HTTP(S) 配置引用；在 **Profile** 中组合来源与配置；最后创建指向该 Profile 的 **Alias**，把 Alias 地址导入客户端。可以选择固定目标，也可以选择 `auto` 按 User-Agent 识别；无法识别的 Auto 客户端会收到 HTTP 400。
 
-例如，将 Config 的 Ref 设为 `embedded://base/config/lite.ini`，在 Profile 中选它和一个订阅来源，再将目标设为 `clash`。把 Alias 地址导入 Mihomo，即可获得带手动选点分组的完整配置。纯节点订阅只包含节点；完整配置还会应用分流和客户端设置。目标为 `auto` 或 `shadowrocket` 时，同一个 Alias 也可用于 Shadowrocket 导入完整配置和单独订阅节点。
+例如，将 Config 的 Ref 设为 `embedded://base/config/lite.ini`，在 Profile 中选它和一个订阅来源，再将目标设为 `clash`。把 Alias 地址导入 Mihomo，即可获得带手动选点分组的完整配置。纯节点订阅只包含节点；完整配置还会应用分流和客户端设置。目标为 `auto` 时，Shadowrocket User-Agent 会收到标准 Clash YAML，同一个 Alias 可用于 Shadowrocket 导入完整配置和单独订阅节点。
 
 **Pull Logs** 可查看客户端拉取、实际交付格式和错误。Quantumult X 完整配置可通过 Alias 保留已有 MITM 证书，详见[交付说明](docs/delivery.md#quantumult-x-mitm-settings)。
 

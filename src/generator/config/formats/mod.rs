@@ -9,4 +9,3 @@ pub mod ssd;
 pub mod surge;
 
 pub(crate) mod ini_common;
-pub mod shadowrocket;
