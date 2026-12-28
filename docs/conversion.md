@@ -27,6 +27,11 @@ Supply an external Config through the `config` query parameter for full
 policy output. A native Quantumult X template using a request-derived remote
 node URL needs a reachable HTTP service for later device updates.
 
+The converter returns the converted content in the response body. Save that
+body if you need a copy. Legacy `upload` and `upload_path` parameters are
+ignored. GitHub Gist uploads are no longer supported. The HTTP `token`
+parameter still controls authorization.
+
 ## Rules and requests
 
 The Rust converter owns conversion. It resolves the effective output, loads the

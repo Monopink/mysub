@@ -41,7 +41,7 @@ including direct upstream URLs and links to `public/rules/`.
   artifact is validated before it is written.
 - Run `python scripts/rule_artifacts.py check` to verify configuration
   references and published files offline.
-- Changes anywhere under `public/` do not trigger deployment. Configuration and
-  converter input changes under `base/` do.
+- The [deployment workflow](../../.github/workflows/deploy-cloudflare.yml)
+  runs on every push to `main`, including changes under `public/`.
 
 See [profile routing and device checks](routing.md) for policy maintenance.
