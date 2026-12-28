@@ -875,6 +875,6 @@ fn validate_partitioned_policies(
     }
     let graph = groups.iter().map(|(group, members)| (group, members.clone())).collect::<Vec<_>>();
     let proxies = nodes.iter().map(|(_, node)| node.clone()).collect::<Vec<_>>();
-    validate_groups(&graph, &proxies, required)?;
+    validate_groups(&graph, &proxies, required, Some("proxy"))?;
     Ok(groups.into_iter().map(|(group, members)| (group.name, members)).collect())
 }

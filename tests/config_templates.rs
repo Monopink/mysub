@@ -183,13 +183,13 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
     assert!(!apple_tv.contains("quanx_resource="));
     assert!(!personal.contains("reserve_node_name=Individual"));
     assert!(!shared.contains("reserve_node_name=单节点"));
-    for name in ["Global", "Manual", "Main Fallback", "Backup Fallback"] {
+    for name in ["Global", "proxy", "Main Fallback", "Backup Fallback"] {
         assert!(
             personal.contains(&format!("reserve_node_name={name}")),
             "Personal missing reserved native policy name {name}"
         );
     }
-    for name in ["墙外", "手动选择", "主要轮换", "备用轮换"] {
+    for name in ["墙外", "proxy", "主要轮换", "备用轮换"] {
         assert!(
             shared.contains(&format!("reserve_node_name={name}")),
             "Shared missing localized native policy name {name}"
@@ -201,9 +201,11 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
     assert!(!native.contains("static=Individual,"));
     let universal = render(include_str!("../base/base/quanx-universal.conf"), "quanx");
     assert!(!universal.contains("static=单节点,"));
+    assert!(!universal.contains("手动选择"));
+    assert!(!native.contains("Manual"));
     for name in ["墙外", "海外"] {
         let group = config_lines(&universal, &format!("static={name},"));
-        assert!(group[0].contains("resource-tag-regex=^individual$"));
+        assert!(group[0].contains("resource-tag-regex=^(individual|unassigned)$"));
     }
     let policy_lines = config_lines(&native, "static=");
     let selector = |line: &str| {
@@ -223,14 +225,14 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
         .find(|line| line.starts_with("static=Global,"))
         .unwrap();
     assert!(global.find("Main Fallback").unwrap() < global.find("Main Auto").unwrap());
-    assert!(global.contains("Manual"), "{global}");
-    assert!(global.contains("resource-tag-regex=^individual$"), "{global}");
     let overseas = policy_lines
         .iter()
         .find(|line| line.starts_with("static=Overseas,"))
         .unwrap();
-    assert!(overseas.contains("Manual"), "{overseas}");
-    assert!(overseas.contains("resource-tag-regex=^individual$"), "{overseas}");
+    for group in [global, overseas] {
+        assert_eq!(group.split(", ").filter(|field| *field == "proxy").count(), 1);
+        assert!(group.contains("resource-tag-regex=^(individual|unassigned)$"), "{group}");
+    }
     for name in ["Social", "Spotify", "BiliBili", "Restricted Sites"] {
         let line = policy_lines
             .iter()
@@ -239,7 +241,6 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
         assert!(line.contains("resource-tag-regex=^primary$"), "{line}");
     }
     for (name, resource) in [
-        ("Manual", "^(primary|backup|individual|media|media-other|unassigned)$"),
         ("Maoxiong Emby", "^media$"),
         ("Backup Fallback", "^backup$"),
     ] {

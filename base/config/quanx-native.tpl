@@ -1,6 +1,6 @@
 {% import "embedded://base/policy/render.tpl" as policy %}
 {% set native_policy_keys = [
-    "global", "overseas", "domestic", "block", "manual", "ai",
+    "global", "overseas", "domestic", "block", "ai",
     "tiktok_shop", "tiktok", "telegram", "social", "google", "crypto_exchanges",
     "spotify", "youtube", "onedrive", "microsoft", "icloud_private_relay",
     "apple", "paypal", "taiwan", "provider_restricted_sites", "ip_attribution",
@@ -19,7 +19,8 @@ reserve_node_name={{ policy.name(key) }}
 {% endfor %}
 {% if source_selection_enabled | default(false) %}
 {% include "embedded://base/config/source-selection.tpl" %}
-require_proxy_group={{ policy.name("manual") }}
+require_proxy_group={{ policy.name("global") }}
+reserve_node_name=proxy
 {% endif %}
 enable_rule_generator=false
 quanx_rule_base={{ quanx_rule_base }}

@@ -62,12 +62,15 @@ type ResolvedAlias = {
   sources: Source[];
 };
 
+const OUTPUT_CACHE_SCHEMA = 4;
+
 type SubscriptionCacheRecord = {
-  schemaVersion: 3;
+  schemaVersion: typeof OUTPUT_CACHE_SCHEMA;
   signature: string;
   body: string;
   status: number;
   contentType: string;
+  subscriptionUserInfo: string | null;
   updatedAtMs: number;
   expiresAtMs: number;
   diagnostic: PullDiagnostic;
@@ -343,12 +346,20 @@ async function proxyConverter(
   }
 }
 
-function createSubscriptionHeaders(body: string, contentType: string): Headers {
+function createSubscriptionHeaders(
+  body: string,
+  contentType: string,
+  subscriptionUserInfo: string | null,
+): Headers {
   const headers = new Headers();
   headers.set("content-type", contentType);
   headers.set("vary", "User-Agent");
   headers.set("cache-control", "private, no-store");
   headers.set("content-length", new TextEncoder().encode(body).length.toString());
+  if (subscriptionUserInfo &&
+      /^upload=\d+; download=\d+; total=\d+(?:; expire=-?\d+)?$/.test(subscriptionUserInfo)) {
+    headers.set("subscription-userinfo", subscriptionUserInfo);
+  }
   return headers;
 }
 
@@ -417,7 +428,7 @@ type DeliveryOptions = {
 async function readCache(cacheKey: string): Promise<SubscriptionCacheRecord | null> {
   try {
     const cached = await kvGetJson<SubscriptionCacheRecord>(cacheKey);
-    return cached?.schemaVersion === 3 && cached.body &&
+    return cached?.schemaVersion === OUTPUT_CACHE_SCHEMA && cached.body &&
       cached.expiresAtMs > Date.now() ? cached : null;
   } catch {
     console.error("[sub-cache] output read failed");
@@ -582,7 +593,11 @@ async function fetchAndBuildResponse(
   const body = upstreamBody;
   const status = upstream.status;
   const resultBytes = new TextEncoder().encode(body).length;
-  const headers = createSubscriptionHeaders(body, upstream.headers.get("content-type") ?? "text/plain; charset=utf-8");
+  const headers = createSubscriptionHeaders(
+    body,
+    upstream.headers.get("content-type") ?? "text/plain; charset=utf-8",
+    upstreamUrl.searchParams.get("append_info") === "false" ? null : upstream.headers.get("subscription-userinfo"),
+  );
   if (options.mitm) headers.set("Referrer-Policy", "no-referrer");
   return {
     response: new NextResponse(body, { status, headers }),
@@ -639,6 +654,7 @@ async function deliver(
       profile: resolved.profile,
       template: resolved.template,
       upstream: upstreamUrl.search,
+      clashClient: selected.target === "clash" || selected.target === "clashr" ? selected.clientName : null,
       revision: selected.conversionRevision,
       resource: options.quanxResource ?? null,
       publicUrl: subscriptionUrl(request),
@@ -682,7 +698,7 @@ async function deliver(
     return {
       response: new NextResponse(saved.body, {
         status: saved.status,
-        headers: createSubscriptionHeaders(saved.body, saved.contentType),
+        headers: createSubscriptionHeaders(saved.body, saved.contentType, saved.subscriptionUserInfo),
       }),
       status: saved.status,
       resultBytes: new TextEncoder().encode(saved.body).length,
@@ -756,11 +772,12 @@ async function deliver(
   try {
     const body = await delivery.response.clone().text();
     await kvSetJson(key, {
-      schemaVersion: 3,
+      schemaVersion: OUTPUT_CACHE_SCHEMA,
       signature: fingerprint,
       body,
       status: delivery.status,
       contentType: delivery.response.headers.get("content-type") ?? "text/plain; charset=utf-8",
+      subscriptionUserInfo: delivery.response.headers.get("subscription-userinfo"),
       updatedAtMs: generatedAtMs,
       expiresAtMs,
       diagnostic,

@@ -106,7 +106,7 @@ pub fn proxy_to_clash(
     if ext.nodelist {
         return serde_yaml::to_string(&yaml_node).map_err(|err| err.to_string());
     }
-    validate_dns(&mut yaml_node, ext.clash_new_field_name)?;
+    validate_dns(&mut yaml_node, ext.clash_new_field_name, ext.native_proxy)?;
 
     // Handle rule generation if enabled
     if !ext.enable_rule_generator {

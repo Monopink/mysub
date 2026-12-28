@@ -5,7 +5,7 @@
 | Personal | [personal.ini](../../base/config/personal.ini) | Full English routing policy, personal service groups, LAN and controller enabled, and the Personal Quantumult X base. |
 | Shared | [shared.ini](../../base/config/shared.ini) | Reduced Chinese routing policy with personal groups omitted, LAN and controller disabled, and the Shared Quantumult X base. |
 | Office | [office.ini](../../base/config/office.ini) | Domestic and selected sync traffic use direct routing by default. See [Office policy](office.md). |
-| Lite | [lite.ini](../../base/config/lite.ini) | Single `手动选择` selector, delivered through the standard Clash target. |
+| Lite | [lite.ini](../../base/config/lite.ini) | Uses a single [proxy selector](../client-targets.md#proxy-selection) for outbound traffic. |
 | Apple TV | [apple-tv.ini](../../base/config/apple-tv.ini) | English groups with separate media and Emby policies. See [Apple TV policy](routing.md#apple-tv). |
 | Nobase | [nobase.ini](../../base/config/nobase.ini) | Personal policy and English groups without client base references. The active converter settings supply any inherited client base. |
 

@@ -458,6 +458,7 @@ impl SubconverterConfigBuilder {
 
     /// Set template arguments
     pub fn template_args(&mut self, template_args: TemplateArgs) -> &mut Self {
+        self.config.extra.native_proxy = template_args.native_proxy();
         self.config.template_args = Some(template_args);
         self
     }

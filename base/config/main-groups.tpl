@@ -3,9 +3,10 @@
 {% set reserve = ["traffic_fallback", "traffic_auto", "traffic_balance", "special_fallback", "special_auto", "special_balance",
     "backup_fallback", "backup_auto", "backup_balance"] %}
 {% set bulk = ["traffic_fallback", "traffic_auto", "traffic_balance", "special_fallback", "special_auto", "special_balance"] %}
-{{ policy.group("global", "select") }}{{ policy.members(primary) }}{{ policy.members(reserve) }}`!!POOL=^individual$`[]DIRECT`(LAN)
+{% set direct_nodes = "!!POOL=^(individual|unassigned)$" %}
+{{ policy.group("global", "select") }}{{ policy.members(primary) }}{{ policy.members(reserve) }}`{{ direct_nodes }}`[]DIRECT`(LAN)
 {{ policy.group("overseas", "select") }}{{ policy.members(["main_fallback", "ea_fallback", "ea_auto", "ea_balance", "us_fallback", "us_auto",
-    "jp_fallback", "jp_auto", "tw_fallback", "tw_auto", "sg_fallback", "sg_auto", "manual"]) }}{{ policy.members(reserve) }}`!!POOL=^individual$`[]DIRECT`(LAN)
+    "jp_fallback", "jp_auto", "tw_fallback", "tw_auto", "sg_fallback", "sg_auto", "manual"]) }}{{ policy.members(reserve) }}`{{ direct_nodes }}`[]DIRECT`(LAN)
 
 {{ policy.group("tiktok_shop", "select") }}{{ policy.members(["global", "domestic", "tiktok", "overseas"]) }}
 {{ policy.group("tiktok", "select") }}{{ policy.members(["overseas"]) }}`!!POOL=^primary$&&!!REGION=^(th|ph|id|my|vn)$`{{ policy.members([
@@ -13,7 +14,9 @@
 {{ policy.group("telegram", "select") }}{{ policy.members(["global", "overseas"]) }}{{ policy.members(bulk) }}
 {{ policy.group("social", "select") }}{{ policy.members(["overseas", "global", "domestic"]) }}`!!POOL=^primary$&&!!REGION=^(th|ph|id|my|vn|sg)$
 
+{% if not native_proxy %}
 {{ policy.group("manual", "select") }}`.*`[]DIRECT`[]REJECT
+{% endif %}
 {{ policy.group("google", "select") }}{{ policy.members(["overseas", "global"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
 {{ policy.group("crypto_exchanges", "select") }}{{ policy.members(["global", "domestic", "overseas"]) }}{{ policy.members(primary) }}{{ policy.members(reserve) }}
 

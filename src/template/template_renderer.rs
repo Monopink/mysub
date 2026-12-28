@@ -16,6 +16,7 @@ pub struct TemplateArgs {
 
     /// Request parameters
     pub request_params: SubconverterQuery,
+    pub client_name: Option<&'static str>,
 
     /// Local variables
     pub local_vars: HashMap<String, String>,
@@ -26,6 +27,16 @@ pub struct TemplateArgs {
     /// Public delivery URL with the resolved Target and list=true.
     pub node_list_url: Option<String>,
     pub quanx_partitioned: bool,
+}
+
+impl TemplateArgs {
+    pub(crate) fn native_proxy(&self) -> Option<&'static str> {
+        match (self.request_params.target.as_deref(), self.client_name) {
+            (Some("quanx"), _) => Some("proxy"),
+            (Some("clash" | "clashr"), Some("Shadowrocket")) => Some("PROXY"),
+            _ => None,
+        }
+    }
 }
 
 /// Render a template with the given arguments
@@ -87,6 +98,7 @@ pub fn render_template(
     let context = context!(
         global => global_vars,
         request => args.request_params,
+        native_proxy => args.native_proxy(),
         local => args.local_vars,
         node_list => args.node_list,
         node_list_url => args.node_list_url,

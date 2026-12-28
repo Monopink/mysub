@@ -1,7 +1,10 @@
 {% import "embedded://base/policy/render.tpl" as policy %}
 [custom]
 {% include "embedded://base/config/source-selection.tpl" %}
-require_proxy_group={{ policy.name("manual") }}
+require_proxy_group={{ policy.name("global" if native_proxy else "manual") }}
+{% if native_proxy %}
+reserve_node_name={{ native_proxy }}
+{% endif %}
 exclude_proxy_group={{ policy.name("carrier_login") }}
 exclude_proxy_group={{ policy.name("icloud_private_relay") }}
 {% for key in excluded_policies %}

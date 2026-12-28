@@ -55,6 +55,15 @@ and routing rules. Applicable node transformations still run. An external
 Config supplies groups and rules instead of accumulating request-supplied ones.
 Resource packaging is described in [Configuration composition](configs.md).
 
+## Proxy selection
+
+The shipped templates use the `native_proxy` template variable for clients
+with a built-in proxy selector. Quantumult X uses `proxy`. A recognized
+Shadowrocket client receiving Clash YAML uses `PROXY`, including when the
+request explicitly selects Clash. These outputs omit the extra Manual group.
+Clash and ClashR otherwise retain `Manual` or `手动选择`. Other generated
+formats that need an explicit selector use a group named `PROXY`.
+
 ## Shadowrocket delivery
 
 Shadowrocket Auto uses the standard `clash` exporter and Clash base. There is no

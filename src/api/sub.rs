@@ -437,6 +437,7 @@ pub async fn sub_process_with_quanx_mitm(
         });
 
     template_args.request_params = query.clone();
+    template_args.client_name = selection.client_name;
     template_args.request_params.target = Some(target.to_str());
     template_args.request_params.ver = selection.surge_version;
     template_args.request_params.new_name = if target.is_clash() {

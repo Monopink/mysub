@@ -19,7 +19,10 @@ Mihomo bases opt into the converter's `x-subconverter.dns-guard`. It validates
 encrypted upstreams and the generated DNS egress graph, including missing or
 cyclic group references and the absence of a viable proxy path. Guarded empty
 groups reject instead of acquiring an implicit direct fallback. The converter
-removes its metadata from the output.
+removes its metadata from the output. For Shadowrocket delivery, the
+built-in `PROXY` selector counts as a proxy path only when the generated
+configuration includes an exported proxy. Other Clash clients still require
+a declared node or group for that name.
 
 This is a static check, not runtime failover. Declared providers do not prove
 that working nodes exist, and a valid group does not establish live connectivity.

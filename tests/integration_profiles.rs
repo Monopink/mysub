@@ -1266,8 +1266,14 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                 assert_native_quanx(&output, true);
                 continue;
             }
-            let home_selection = false;
-            let single_group_policy = "手动选择";
+            let native_proxy = target == SubconverterTarget::QuantumultX;
+            let single_group_policy = if target.is_clash() {
+                "手动选择"
+            } else if native_proxy {
+                "proxy"
+            } else {
+                "PROXY"
+            };
             assert!(!output.is_empty(), "{name}/{}", target.to_str());
             assert!(!output.contains("{{"), "{output}");
             let expected_groups: Vec<_> = profile
@@ -1324,7 +1330,7 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                     "美国轮换",
                     "美国测速",
                 ];
-                let manual_choice = "手动选择";
+                let manual_choice = single_group_policy;
                 let mut tiktok_choices = vec!["东亚轮换", "东亚测速"];
                 tiktok_choices.extend(non_ea_choices);
                 tiktok_choices.extend(["墙外", "墙内", manual_choice]);
@@ -1505,6 +1511,7 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                     for member in members.map(str::trim).filter(|value| !value.contains('=')) {
                         assert!(
                             matches!(member, "DIRECT" | "REJECT" | "direct" | "reject")
+                                || (native_proxy && member == "proxy")
                                 || member == node().remark
                                 || group_names.iter().any(|name| name == member),
                             "{name}/{}: undefined member {member}",
@@ -1558,7 +1565,7 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
             }
             if name == "lite" {
                 let explicit_rules = &rules[..rules.len() - 1];
-                if home_selection {
+                if native_proxy {
                     assert!(group_names.is_empty());
                 } else {
                     assert_eq!(group_names, [single_group_policy]);
@@ -1587,7 +1594,7 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                 };
                 assert!(
                     matches!(destination, "DIRECT" | "REJECT" | "direct" | "reject")
-                        || (home_selection && destination == "PROXY")
+                        || (native_proxy && destination == "proxy")
                         || group_names.iter().any(|name| name == destination),
                     "undefined rule policy: {rule}"
                 );

@@ -8,8 +8,9 @@ are optional grouping tags. After excluding notice entries, the first match
 wins. Single-node sources stay in `individual` regardless of tags. Emby-only
 subscription entries go to the media pool. `backup` takes precedence when
 both tags are present. `primary` entries over 2x go to the backup pool and
-the rest go to the primary pool. Other subscription nodes remain available
-through Manual without being assigned either tag.
+the rest go to the primary pool. Other subscription nodes stay in `unassigned`.
+Global and Overseas offer each `unassigned` and `individual` node directly.
+Neither pool contributes to automatic primary selection.
 
 Region classification uses the original node name and is first match. The
 all-region text rules run before any flag-only rule. Within the text rules,
@@ -18,13 +19,12 @@ Main Fallback, and Main Balance select every Primary node, including nodes with
 an unlisted region. Other generated regional groups require both the `primary`
 pool and their region. Backup and Special groups remain manual choices.
 Traffic groups require the primary pool and the `69yun` source tag; Special
-groups require the backup pool and `yiyuan`. Global and Overseas also include
-single-node sources directly.
+groups require the backup pool and `yiyuan`.
 
 Global and Overseas default to Main Fallback when the primary pool has
-eligible nodes. Otherwise the converter omits the empty groups and Manual
-becomes the first choice. Manual includes every eligible node and must have
-a usable proxy. This choice happens at generation time. A failed health
+eligible nodes. Otherwise the converter omits the empty groups and defaults
+to the client's [proxy selector](../client-targets.md#proxy-selection).
+This choice happens at generation time. A failed health
 check on the device does not switch a primary group to the backup pool.
 Empty selector fields select no nodes. Business selectors add direct members
 from Primary, with region restrictions for TikTok and Taiwan.

@@ -64,8 +64,8 @@ node-only URL derived from the public Alias or standalone request. A base
 can use a resource tag to track nodes updated by the device.
 
 Personal and Shared Quantumult X profiles assign each eligible node to one
-resource. The Manual policy includes all of them. Global and Overseas also
-list nodes from the `individual` resource directly. Alongside `primary` and
+resource. Global and Overseas reference the built-in `proxy` selector and
+list `individual` and `unassigned` nodes directly. Alongside `primary` and
 `backup`, `unassigned` carries ordinary subscription nodes with neither
 grouping tag. `media` is reserved for the Maoxiong Emby policy.
 `media-other` keeps other explicitly classified media nodes available for

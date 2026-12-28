@@ -81,6 +81,7 @@ pub struct ExtraSettings {
     /// Policies to remove from the selected native Quantumult X base.
     pub quanx_excluded_proxy_groups: HashSet<String>,
     pub required_proxy_groups: Vec<String>,
+    pub native_proxy: Option<&'static str>,
     /// UDP support flag
     pub udp: Option<bool>,
     /// TCP Fast Open support flag
@@ -166,6 +167,7 @@ impl Default for ExtraSettings {
             quanx_resource_url: None,
             quanx_excluded_proxy_groups: HashSet::new(),
             required_proxy_groups: Vec::new(),
+            native_proxy: None,
             udp: None,
             tfo: None,
             skip_cert_verify: None,

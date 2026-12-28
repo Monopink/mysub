@@ -74,9 +74,10 @@ async fn optional_source_tags_preserve_nodes_and_reachable_defaults() {
         ("shared", "手动选择", "墙外", "海外", "主要轮换"),
     ] {
         for (scenario, sources, include, expected, has_primary) in &scenarios {
-            for target in ["clash", "quanx"] {
+            for (target, client) in [("clash", "Clash"), ("clash", "Shadowrocket"), ("quanx", "Quantumult X")] {
                 let query = SubconverterQuery {
                     target: Some(target.into()),
+                    request_user_agent: Some(format!("{client}/1.0")),
                     config: Some(format!("embedded://base/config/{config}.ini")),
                     managed_sources: sources.clone(),
                     include: include.map(str::to_owned),
@@ -84,7 +85,7 @@ async fn optional_source_tags_preserve_nodes_and_reachable_defaults() {
                 };
                 let full = sub_process(Some("https://sub.example/phone".into()), query.clone())
                     .await.unwrap();
-                assert_eq!(full.status_code, 200, "{config} {scenario} {target}: {}", full.content);
+                assert_eq!(full.status_code, 200, "{config} {scenario} {client}: {}", full.content);
                 let expected_hosts: HashSet<_> = expected.iter()
                     .flat_map(|(_, hosts)| hosts.iter().copied()).collect();
                 if target == "clash" {
@@ -95,12 +96,27 @@ async fn optional_source_tags_preserve_nodes_and_reachable_defaults() {
                     let groups = yaml["proxy-groups"].as_sequence().unwrap();
                     let group = |name: &str| groups.iter().find(|item| item["name"].as_str() == Some(name)).unwrap();
                     let node_names: HashSet<_> = proxies.iter().map(|node| node["name"].as_str().unwrap()).collect();
-                    let manual_members: HashSet<_> = group(manual)["proxies"].as_sequence().unwrap()
-                        .iter().filter_map(serde_yaml::Value::as_str).filter(|name| node_names.contains(name)).collect();
-                    assert_eq!(manual_members, node_names, "{config} {scenario}");
+                    let choice = if client == "Shadowrocket" {
+                        assert!(!full.content.contains(manual));
+                        assert!(!groups.iter().any(|item| item["name"] == "PROXY"));
+                        "PROXY"
+                    } else {
+                        let manual_members: HashSet<_> = group(manual)["proxies"].as_sequence().unwrap()
+                            .iter().filter_map(serde_yaml::Value::as_str).filter(|name| node_names.contains(name)).collect();
+                        assert_eq!(manual_members, node_names, "{config} {scenario}");
+                        manual
+                    };
+                    let direct_hosts: HashSet<_> = expected.iter()
+                        .filter(|(pool, _)| matches!(*pool, "individual" | "unassigned"))
+                        .flat_map(|(_, hosts)| hosts.iter().copied()).collect();
                     for name in [global, overseas] {
-                        let first = group(name)["proxies"][0].as_str().unwrap();
-                        assert_eq!(first, if *has_primary { primary } else { manual }, "{config} {scenario} {name}");
+                        let members = group(name)["proxies"].as_sequence().unwrap();
+                        assert_eq!(members[0], if *has_primary { primary } else { choice }, "{config} {scenario} {name}");
+                        assert_eq!(members.iter().filter(|member| *member == choice).count(), 1);
+                        for node in proxies {
+                            let direct = direct_hosts.contains(node["server"].as_str().unwrap());
+                            assert_eq!(members.contains(&node["name"]), direct, "{config} {scenario} {name}");
+                        }
                     }
                     assert!(yaml["rules"].as_sequence().unwrap().iter().any(|rule| {
                         rule.as_str().is_some_and(|rule| rule == format!("MATCH,{global}"))
@@ -109,10 +125,12 @@ async fn optional_source_tags_preserve_nodes_and_reachable_defaults() {
                     let policy = |name: &str| full.content.lines()
                         .find(|line| line.starts_with(&format!("static={name},"))).unwrap();
                     for name in [global, overseas] {
-                        let first = policy(name).split(',').nth(1).unwrap().trim();
-                        assert_eq!(first, if *has_primary { primary } else { manual }, "{config} {scenario} {name}");
+                        let fields: Vec<_> = policy(name).split(',').map(str::trim).collect();
+                        assert_eq!(fields[1], if *has_primary { primary } else { "proxy" }, "{config} {scenario} {name}");
+                        assert!(fields.contains(&"resource-tag-regex=^(individual|unassigned)$"));
+                        assert_eq!(fields.iter().filter(|field| **field == "proxy").count(), 1);
                     }
-                    let manual_line = policy(manual);
+                    assert!(!full.content.contains(manual));
                     assert!(full.content.lines().any(|line| line.trim() == format!("final, {global}")));
                     let ordinary = sub_process(None, SubconverterQuery {
                         list: Some(true), ..query.clone()
@@ -128,7 +146,6 @@ async fn optional_source_tags_preserve_nodes_and_reachable_defaults() {
                         if !advertised {
                             continue;
                         }
-                        assert!(manual_line.contains(id), "{config} {scenario} {manual_line}");
                         let part = sub_process(None, SubconverterQuery {
                             list: Some(true), quanx_resource: Some(id.into()), ..query.clone()
                         }).await.unwrap();

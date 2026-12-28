@@ -72,10 +72,12 @@ pub fn resolve_proxy_groups<'a>(
         members.retain(|member| seen.insert(member.clone()));
     }
     if !ext.required_proxy_groups.is_empty() {
-        validate_groups(&resolved, nodes, &ext.required_proxy_groups)?;
+        validate_groups(&resolved, nodes, &ext.required_proxy_groups, ext.native_proxy)?;
         for rule in rulesets {
             let is_builtin = matches!(rule.group.as_str(), "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "COMPATIBLE");
-            if !is_builtin && !resolved.iter().any(|(group, _)| group.name == rule.group) {
+            if !is_builtin && ext.native_proxy != Some(rule.group.as_str())
+                && !resolved.iter().any(|(group, _)| group.name == rule.group)
+            {
                 return Err("Ruleset refers to an unknown policy".into());
             }
         }
@@ -90,8 +92,12 @@ pub(crate) fn validate_groups(
     groups: &[(&ProxyGroupConfig, Vec<String>)],
     nodes: &[Proxy],
     required: &[String],
+    native_proxy: Option<&str>,
 ) -> Result<(), String> {
-    let node_names: HashSet<_> = nodes.iter().map(|node| node.remark.as_str()).collect();
+    let mut node_names: HashSet<_> = nodes.iter().map(|node| node.remark.as_str()).collect();
+    if !nodes.is_empty() {
+        node_names.extend(native_proxy);
+    }
     let groups: HashMap<_, _> = groups.iter().map(|(group, members)| {
         (group.name.as_str(), (group, members))
     }).collect();
@@ -198,6 +204,7 @@ mod tests {
                 &[(&first, vec![member.into()]), (&second, vec!["First".into()])],
                 &[],
                 &["First".into()],
+                None,
             )
         };
         assert!(validate("Second").unwrap_err().contains("cycle"));

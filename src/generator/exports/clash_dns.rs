@@ -9,7 +9,11 @@ pub(super) fn dns_guard_enabled(config: &Value) -> bool {
 }
 
 /// Validate the generated configuration, then remove converter-only metadata.
-pub(super) fn validate_dns(config: &mut Value, new_field_names: bool) -> Result<(), String> {
+pub(super) fn validate_dns(
+    config: &mut Value,
+    new_field_names: bool,
+    native_proxy: Option<&str>,
+) -> Result<(), String> {
     let metadata = config
         .as_mapping_mut()
         .and_then(|map| map.remove(Value::String("x-subconverter".into())));
@@ -56,12 +60,15 @@ pub(super) fn validate_dns(config: &mut Value, new_field_names: bool) -> Result<
     } else {
         "Proxy Group"
     };
-    let proxies: HashSet<&str> = config[proxies_key]
+    let mut proxies: HashSet<&str> = config[proxies_key]
         .as_sequence()
         .into_iter()
         .flatten()
         .filter_map(|proxy| proxy["name"].as_str())
         .collect();
+    if !proxies.is_empty() {
+        proxies.extend(native_proxy);
+    }
     let groups: HashMap<&str, &Value> = config[groups_key]
         .as_sequence()
         .into_iter()

@@ -38,7 +38,10 @@ query, Converter revision, resource selection, public subscription URL,
 source-fetch User-Agent, and ordered source records with their snapshot keys
 and content versions. This separates Alias outputs and covers effective
 conversion inputs, including source order, source metadata, options, target,
-and node-list mode. Full configurations, node lists, and each Quantumult X
+and node-list mode. Clash and ClashR output keys also include the recognized
+client name so Shadowrocket's built-in selector cannot leak into other
+Clash configurations. Source snapshots still use the source-fetch UA.
+Full configurations, node lists, and each Quantumult X
 resource therefore have separate entries. The delivery origin is part of the
 public URL and distinguishes native configurations that embed the Alias URL.
 
@@ -180,9 +183,17 @@ messages, and diagnostic headers are never returned to Alias clients. Failures
 before a request reaches the alias route are controlled by the hosting and
 edge layers.
 
-Successful alias responses contain the generated client configuration and
-only the headers needed to deliver it. They do not expose quota metadata,
-cache state, converter revisions, ruleset diagnostics, or request IDs.
+Successful Alias responses can include `Subscription-UserInfo` when the
+Converter reports usage and the Profile allows it. The Converter aggregates
+usage according to `appendInfo` and `appendInfoN`. The control plane accepts
+only the numeric `upload`, `download`, `total` and optional `expire` fields
+in the Converter's canonical format. Full configurations, node lists and
+Quantumult X resources share this behavior. Anyone with the Alias can see
+the Profile's reported usage. Set `appendInfo` to false to hide it.
+
+Fresh and stale output entries retain the usage header with the body it
+describes. PullLog excludes usage values. Alias responses omit cache state,
+converter revisions, ruleset diagnostics and request IDs.
 
 The converter sends internal diagnostic headers to the control plane over
 the Service Binding. The control plane keeps validated codes, stages, source

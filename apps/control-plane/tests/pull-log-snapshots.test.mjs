@@ -802,17 +802,19 @@ test("one alias dispatches by UA with separate caches and actual target snapshot
     const url = new URL(input);
     calls.push({ target: url.searchParams.get("target"), version: url.searchParams.get("ver"),
       sourceUa: JSON.parse(init.body).sourceUserAgent });
-    return new Response("proxies: []");
+    return new Response(new Headers(init.headers).get("user-agent") === SHADOWROCKET_UA ? "PROXY" : "Manual");
   }});
   assertNoAliasDiagnostics(await app.request());
   const rocket = await app.request(SHADOWROCKET_UA);
   assertNoAliasDiagnostics(rocket);
   assert.equal(rocket.headers.get("vary"), "User-Agent");
   assert.match(rocket.headers.get("cache-control"), /no-store/);
-  assertNoAliasDiagnostics(await app.request());
-  assert.equal(await rocket.text(), "proxies: []");
-  assertNoAliasDiagnostics(await app.request(SHADOWROCKET_UA));
-  assert.deepEqual(calls, [{ target: "clash", version: null, sourceUa: "clash.meta" }]);
+  assert.equal(await (await app.request()).text(), "Manual");
+  assert.equal(await rocket.text(), "PROXY");
+  assert.equal(await (await app.request(SHADOWROCKET_UA)).text(), "PROXY");
+  const expected = { target: "clash", version: null, sourceUa: "clash.meta" };
+  assert.deepEqual(calls, [expected, expected]);
+  assert.equal(app.sourceFetches, 1);
   const logs = await app.logs();
   assert.ok(logs.every((log) => log.target === "clash"));
   const rocketLogs = logs.filter((log) => log.clientName === "Shadowrocket");
@@ -843,7 +845,7 @@ test("Config template declarations do not gate globally supported outputs", asyn
   const app = setup({ resolved });
   await app.request();
   assert.equal((await app.request(SHADOWROCKET_UA)).status, 200);
-  assert.equal(app.conversions, 1);
+  assert.equal(app.conversions, 2);
   const logs = await app.logs();
   const log = logs.find((item) => item.clientName === "Shadowrocket");
   assert.equal(log.configName, "Office config");
@@ -945,7 +947,7 @@ test("cache hits record the resolved Profile name and description", async () => 
 });
 
 test("successful alias responses preserve subscription info and filter internal headers", async () => {
-  const subscriptionUserInfo = "upload=123; download=456; total=789";
+  const subscriptionUserInfo = "upload=246; download=912; total=1578; expire=1893456000";
   const app = setup({
     convert: async () => new Response("profile config", {
       headers: {
@@ -963,24 +965,82 @@ test("successful alias responses preserve subscription info and filter internal 
   assert.equal(await first.text(), "profile config");
   assert.equal(first.headers.get("content-type"), "application/yaml");
   assert.equal(first.headers.get("vary"), "User-Agent");
-  assert.equal(first.headers.get("subscription-userinfo"), null);
+  assert.equal(first.headers.get("subscription-userinfo"), subscriptionUserInfo);
   assertNoAliasDiagnostics(first);
   const second = await app.request();
   assert.equal(second.status, 200);
   assert.equal(await second.text(), "profile config");
-  assert.equal(second.headers.get("subscription-userinfo"), null);
+  assert.equal(second.headers.get("subscription-userinfo"), subscriptionUserInfo);
   assertNoAliasDiagnostics(second);
   assert.equal(app.conversions, 1);
+  assert.ok(!JSON.stringify(await app.logs()).includes(subscriptionUserInfo));
+
+  const [key, record] = oneOutputEntry(app);
+  const legacy = JSON.parse(record);
+  legacy.schemaVersion = 3;
+  delete legacy.subscriptionUserInfo;
+  app.stored.set(key, JSON.stringify(legacy));
+  assert.equal((await app.request()).headers.get("subscription-userinfo"), subscriptionUserInfo);
+  assert.equal(app.conversions, 2);
+  assert.equal(app.sourceFetches, 1);
+});
+
+test("subscription info follows the Profile across targets, lists and Quantumult X resources", async () => {
+  const resolved = createResolved();
+  resolved.profile.converterOptions = { appendInfo: true, appendInfoN: 2 };
+  resolved.alias.quanxMitm = { passphrase: "fixture", p12: "fixture" };
+  const app = setup({
+    resolved,
+    convert: (url) => {
+      const query = new URL(url).searchParams;
+      assert.equal(query.get("append_info"), "true");
+      assert.equal(query.get("append_info_n"), "2");
+      return new Response("fixture", { headers: { "subscription-userinfo": SOURCE_USER_INFO } });
+    },
+  });
+  for (const query of ["target=singbox", "target=clash&list=true", "target=quanx&list=false", "resource=primary"]) {
+    const response = await app.request(undefined, `https://sub.example/phone?${query}`);
+    assert.equal(response.status, 200, query);
+    assert.equal(response.headers.get("subscription-userinfo"), SOURCE_USER_INFO, query);
+    assertNoAliasDiagnostics(response);
+  }
+});
+
+test("disabled, absent, malformed and failed conversions keep usage private", async () => {
+  for (const [appendInfo, info, status] of [
+    [false, SOURCE_USER_INFO, 200],
+    [true, null, 200],
+    [true, `${SOURCE_USER_INFO}; token=private`, 200],
+    [true, SOURCE_USER_INFO, 422],
+  ]) {
+    const resolved = createResolved();
+    resolved.profile.converterOptions.appendInfo = appendInfo;
+    const app = setup({
+      resolved,
+      convert: () => new Response("fixture", {
+        status, headers: info ? { "subscription-userinfo": info } : {},
+      }),
+    });
+    for (const response of [await app.request(), await app.request()]) {
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("subscription-userinfo"), null);
+    }
+    assert.ok(!JSON.stringify(outputEntries(app)).includes("token=private"));
+  }
 });
 
 test("stale cache responses retain snapshots while refreshing in the background", async () => {
-  const app = setup();
+  const app = setup({
+    convert: () => new Response("fixture", { headers: { "subscription-userinfo": SOURCE_USER_INFO } }),
+  });
   await app.request();
   const [cacheKey] = oneOutputEntry(app);
   const cache = JSON.parse(app.stored.get(cacheKey));
   cache.updatedAtMs = Date.now() - 600_000;
   app.stored.set(cacheKey, JSON.stringify(cache));
-  assertNoAliasDiagnostics(await app.request());
+  const stale = await app.request();
+  assertNoAliasDiagnostics(stale);
+  assert.equal(stale.headers.get("subscription-userinfo"), SOURCE_USER_INFO);
   await Promise.all(app.background);
   assert.equal(app.background.length, 1);
   const logs = await app.logs();
