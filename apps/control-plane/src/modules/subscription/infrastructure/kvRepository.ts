@@ -11,11 +11,11 @@ import {
   assertAlias,
   assertTarget,
   assertId,
-  dateOnlyIso,
   nowIso,
 } from "@/modules/subscription/domain/rules";
 import type { SubscriptionRepository } from "@/modules/subscription/application/ports";
 import { KV_KEYS } from "@/modules/subscription/infrastructure/kvKeys";
+import { KV_SCHEMA_VERSION } from "@/modules/subscription/infrastructure/kvKeys";
 import {
   kvDelete,
   kvGetJson,
@@ -62,11 +62,11 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
     const current = await kvGetJson<{ schema_version: string }>(
       KV_KEYS.schemaVersion
     );
-    if (!current) {
-      await kvSetJson(KV_KEYS.schemaVersion, {
-        schema_version: "1.0.0",
-        updated_at: nowIso(),
-      });
+    if (current?.schema_version !== KV_SCHEMA_VERSION) {
+      const found = current?.schema_version ?? "missing or malformed";
+      throw new Error(
+        `KV_SCHEMA_MISMATCH: expected ${KV_SCHEMA_VERSION}, found ${found}; keep traffic gated and run the offline migration`
+      );
     }
   }
 
@@ -124,11 +124,25 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
   async upsertSource(input: Partial<Source> & { id: string }): Promise<Source> {
     assertId(input.id, "source.id");
     const current = await this.getSource(input.id);
+    const kind = input.kind ?? current?.kind;
+    if (kind !== "node" && kind !== "subscription") {
+      throw new Error("source.kind must be node or subscription");
+    }
+    const sourceInput = input.input ?? current?.input ?? "";
+    if (!sourceInput.trim()) {
+      throw new Error("source.input is required");
+    }
+    const tags = input.tags ?? current?.tags ?? [];
+    if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string")) {
+      throw new Error("source.tags must be an array of strings");
+    }
     const merged: Source = {
       id: input.id,
       name: input.name ?? current?.name ?? input.id,
       enabled: input.enabled ?? current?.enabled ?? true,
-      url: input.url ?? current?.url ?? "",
+      kind,
+      input: sourceInput.trim(),
+      tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
       updatedAt: nowIso(),
     };
     await kvSetJson(KV_KEYS.source(merged.id), merged);
@@ -233,12 +247,14 @@ export class KvSubscriptionRepository implements SubscriptionRepository {
   }
 
   async appendPullLog(log: Omit<PullLog, "ts"> & { ts?: string }): Promise<string> {
-    const date = dateOnlyIso();
+    const ts = log.ts ?? nowIso();
+    const date = new Date(ts).toISOString().slice(0, 10);
     const id = randomUUID();
     const key = KV_KEYS.pullLog(date, id);
     const normalized: PullLog = {
       ...log,
-      ts: log.ts ?? nowIso(),
+      ts,
+      tsMs: log.tsMs ?? Date.parse(ts),
     };
     const days = Number.parseInt(process.env.PULL_LOG_RETENTION_DAYS ?? "30", 10);
     const ttl = Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60 : 30 * 24 * 60 * 60;

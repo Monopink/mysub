@@ -23,6 +23,7 @@ const rules = await load("../src/modules/subscription/domain/rules.ts");
 const keys = await load("../src/modules/subscription/infrastructure/kvKeys.ts");
 const { SubscriptionService } = await load("../src/modules/subscription/application/usecases.ts", {
   "@/modules/subscription/domain/rules": rules,
+  "@/modules/subscription/infrastructure/kvKeys": keys,
 });
 async function setup(targets = ["auto", "clash", "surge", "mixed"]) {
   const stored = new Map();

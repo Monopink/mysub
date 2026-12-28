@@ -19,10 +19,24 @@ function parseDateOnly(input: string | null | undefined): Date | null {
     return null;
   }
   const parsed = new Date(`${input}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime())) {
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== input
+  ) {
     return null;
   }
   return parsed;
+}
+
+function logTimestampMs(log: { ts?: string; tsMs?: number }): number | null {
+  if (typeof log.tsMs === "number" && Number.isFinite(log.tsMs)) {
+    return log.tsMs;
+  }
+  if (typeof log.ts !== "string") {
+    return null;
+  }
+  const parsed = Date.parse(log.ts);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function toDateOnlyIso(date: Date): string {
@@ -130,7 +144,19 @@ export async function GET(request: Request) {
       Promise.all(dates.map((date) => svc.listPullLogsByDate(date))),
       svc.listAliases(),
     ]);
-    const page = queryPullLogs(chunks.flat(), aliases, {
+    const rangeStartMs = rangeFrom.getTime();
+    const rangeEndExclusiveMs = rangeTo.getTime() + DAY_MS;
+    const logsInRange = chunks
+      .flat()
+      .filter((log) => {
+        const timestamp = logTimestampMs(log);
+        return (
+          timestamp !== null &&
+          timestamp >= rangeStartMs &&
+          timestamp < rangeEndExclusiveMs
+        );
+      });
+    const page = queryPullLogs(logsInRange, aliases, {
       alias,
       status: statusFilter,
       hideUnmatched,

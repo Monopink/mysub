@@ -7,6 +7,7 @@ import {
   readSourceWrite,
   sourceError,
   sourceOperationFailed,
+  sourceWriteError,
 } from "@/modules/subscription/interface/adminSources";
 
 export async function GET(request: Request) {
@@ -31,6 +32,8 @@ export async function POST(request: Request) {
     }
     const body = await readSourceWrite(request);
     if ("error" in body) return sourceError(body.error, 400);
+    const invalid = await sourceWriteError(body);
+    if (invalid) return invalid;
     const svc = getSubscriptionService();
     const saved = await svc.upsertSource({
       ...body,

@@ -6,6 +6,7 @@ import {
   readSourceWrite,
   sourceError,
   sourceOperationFailed,
+  sourceWriteError,
 } from "@/modules/subscription/interface/adminSources";
 
 type RouteContext = {
@@ -43,6 +44,8 @@ export async function PUT(request: Request, context: RouteContext) {
     }
     const body = await readSourceWrite(request);
     if ("error" in body) return sourceError(body.error, 400);
+    const invalid = await sourceWriteError(body);
+    if (invalid) return invalid;
     const saved = await svc.upsertSource({
       id: sourceId,
       ...body,

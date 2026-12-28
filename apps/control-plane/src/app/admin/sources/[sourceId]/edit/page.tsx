@@ -46,7 +46,9 @@ export default function EditSourcePage() {
       setError("");
       const updated = await updateSource(sourceId, {
         name: value.name.trim(),
-        url: value.url.trim(),
+        kind: value.kind,
+        input: value.input.trim(),
+        tags: value.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
         enabled: value.enabled,
       });
       setSource(updated);

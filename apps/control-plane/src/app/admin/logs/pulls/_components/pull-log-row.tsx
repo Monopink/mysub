@@ -150,7 +150,25 @@ export function PullLogRow({
   onToggle: () => void;
 }) {
   const detailsId = useId();
-  const date = new Date(item.ts);
+  const diagnostic = item.diagnostic;
+  const sourceDetails = diagnostic?.generatedSources ?? diagnostic?.sources;
+  const pullLog = item as typeof item & {
+    resource?: string | null;
+    tsMs?: number;
+  };
+  const timestampMs =
+    typeof pullLog.tsMs === "number" && Number.isFinite(pullLog.tsMs)
+      ? pullLog.tsMs
+      : Date.parse(item.ts);
+  const date = new Date(timestampMs);
+  const timestampUtc = Number.isFinite(timestampMs)
+    ? date.toISOString()
+    : item.ts;
+  const generatedAtUtc =
+    typeof diagnostic?.generatedAtMs === "number" &&
+    Number.isFinite(diagnostic.generatedAtMs)
+      ? new Date(diagnostic.generatedAtMs).toISOString()
+      : "Not recorded";
   const aliasAtDownload = formatAlias(item.alias, item.aliasDescription);
   const aliasLabel = formatAlias(
     item.alias,
@@ -175,13 +193,13 @@ export function PullLogRow({
       >
         <TD>
           <time
-            dateTime={item.ts}
-            title={date.toLocaleString()}
+            dateTime={timestampUtc}
+            title={timestampUtc}
             className="block whitespace-nowrap text-xs leading-5 tabular-nums"
           >
-            <span className="block">{date.toLocaleDateString()}</span>
+            <span className="block">{Number.isFinite(timestampMs) ? timestampUtc.slice(0, 10) : "Invalid timestamp"}</span>
             <span className="block text-[var(--muted-foreground)]">
-              {date.toLocaleTimeString(undefined, { hour12: false })}
+              {Number.isFinite(timestampMs) ? `${timestampUtc.slice(11, 23)} UTC` : "—"}
             </span>
           </time>
         </TD>
@@ -291,56 +309,86 @@ export function PullLogRow({
                 }
               />
               <DetailField label="Request ID" value={item.requestId || "Not recorded"} monospace />
-              {item.diagnostic && (
+              {diagnostic && (
                 <>
-                  <DetailField label="Error code" value={item.diagnostic.code} monospace />
-                  <DetailField label="Error stage" value={item.diagnostic.stage} monospace />
+                  <DetailField label="Error code" value={diagnostic.code} monospace />
+                  <DetailField label="Error stage" value={diagnostic.stage} monospace />
                   <DetailField
                     label="Source position"
                     value={
-                      item.diagnostic.sourceIndex === undefined
+                      diagnostic.sourceIndex === undefined
                         ? "Not recorded"
-                        : `${item.diagnostic.sourceGroup || "source"} #${item.diagnostic.sourceIndex}`
+                        : `${diagnostic.sourceGroup || "source"} #${diagnostic.sourceIndex}`
                     }
                   />
-                  <DetailField label="Source ID" value={item.diagnostic.sourceId || ""} monospace />
-                  <DetailField label="Source name" value={item.diagnostic.sourceName || ""} />
-                  <DetailField label="Source protocol" value={item.diagnostic.sourceProtocol || ""} monospace />
-                  <DetailField label="Source host" value={item.diagnostic.sourceHost || ""} monospace />
+                  <DetailField label="Source ID" value={diagnostic.sourceId || ""} monospace />
+                  <DetailField label="Source name" value={diagnostic.sourceName || ""} />
+                  <DetailField label="Source protocol" value={diagnostic.sourceProtocol || ""} monospace />
+                  <DetailField label="Source host" value={diagnostic.sourceHost || ""} monospace />
                   <DetailField
                     label="Source port"
-                    value={item.diagnostic.sourcePort?.toString() || ""}
+                    value={diagnostic.sourcePort?.toString() || ""}
                     monospace
                   />
                   <DetailField
                     label="Upstream status"
-                    value={item.diagnostic.upstreamStatus?.toString() || ""}
+                    value={diagnostic.upstreamStatus?.toString() || ""}
                     monospace
                   />
                   <DetailField
                     label="Converter status"
-                    value={item.diagnostic.converterStatus?.toString() || ""}
+                    value={diagnostic.converterStatus?.toString() || ""}
                     monospace
                   />
-                  {item.diagnostic.rulesets && (
+                  {diagnostic.rulesets && (
                     <>
                       <DetailField
                         label="Rulesets"
-                        value={`${item.diagnostic.rulesets.fetchOk ?? 0} loaded, ${item.diagnostic.rulesets.fetchFail ?? 0} failed, ${item.diagnostic.rulesets.total ?? "?"} total`}
+                        value={`${diagnostic.rulesets.fetchOk ?? 0} loaded, ${diagnostic.rulesets.fetchFail ?? 0} failed, ${diagnostic.rulesets.total ?? "?"} total`}
                       />
                       <DetailField
                         label="Ruleset failure sample"
-                        value={item.diagnostic.rulesets.failSample || ""}
+                        value={diagnostic.rulesets.failSample || ""}
                         monospace
                         wide
                       />
                     </>
                   )}
+                  <DetailField
+                    label="Forwarded rulesets"
+                    value={diagnostic.forwardedRulesets?.toString() ?? "Not recorded"}
+                  />
+                  {sourceDetails && (
+                    <DetailField
+                      label={diagnostic.generatedSources ? "Sources at generation" : "Sources"}
+                      value={sourceDetails
+                        .map((source) =>
+                          `${source.name || source.id || "Source"} · ${source.status || "unknown"} · ${source.nodes === undefined ? "nodes not recorded" : `${source.nodes} nodes`}`
+                        )
+                        .join("\n") || "No sources recorded"}
+                      wide
+                    />
+                  )}
+                  <DetailField label="Groups" value={diagnostic.groups?.toString() ?? "Not recorded"} />
+                  <DetailField label="Source cache" value={diagnostic.sourceCache || "Not recorded"} monospace />
+                  {diagnostic.generatedSourceCache && (
+                    <DetailField label="Source cache at generation" value={diagnostic.generatedSourceCache} monospace />
+                  )}
+                  <DetailField label="Output cache" value={diagnostic.outputCache || "Not recorded"} monospace />
+                  <DetailField label="Generation ID" value={diagnostic.generationId || "Not recorded"} monospace />
+                  <DetailField
+                    label="Generated at (UTC)"
+                    value={generatedAtUtc}
+                    monospace
+                  />
+                  <DetailField label="Generation elapsed" value={diagnostic.elapsedMs === undefined ? "Not recorded" : `${diagnostic.elapsedMs} ms`} />
+                  <DetailField label="Partial result" value={diagnostic.partial === undefined ? "Not recorded" : diagnostic.partial ? "Yes" : "No"} />
                 </>
               )}
+              <DetailField label="Resource" value={pullLog.resource || "Not recorded"} monospace />
               <DetailField label="Alias at download" value={aliasAtDownload} />
               <DetailField label="IP" value={item.ip} copy monospace />
-              <DetailField label="Timestamp" value={item.ts} monospace />
+              <DetailField label="Timestamp (UTC, ms)" value={timestampUtc} monospace />
               <DetailField
                 label="Latency"
                 value={`${item.latencyMs.toLocaleString()} ms`}

@@ -22,6 +22,7 @@ import {
   updateAlias,
 } from "@/app/admin/_lib/api";
 import { Modal } from "@/app/admin/_components/modal";
+import { CacheAction } from "@/app/admin/_components/cache-action";
 import {
   InlineError,
   LinkButton,
@@ -198,13 +199,16 @@ export default function AliasesPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Alias List</CardTitle>
-          <Button
-            type="button"
-            onClick={openCreate}
-            disabled={profiles.length === 0}
-          >
-            New Alias
-          </Button>
+          <div className="flex gap-2">
+            <CacheAction scope="global" label="Clear all caches" />
+            <Button
+              type="button"
+              onClick={openCreate}
+              disabled={profiles.length === 0}
+            >
+              New Alias
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           {profiles.length === 0 ? (
@@ -269,6 +273,7 @@ export default function AliasesPage() {
                           <Button variant="outline" onClick={() => openEdit(item)}>
                             Edit
                           </Button>
+                          <CacheAction scope="alias" id={item.alias} label="Clear cache" />
                           <LinkButton href={`/admin/aliases/${encodeURIComponent(item.alias)}/advanced`} variant="outline">
                             Advanced
                           </LinkButton>

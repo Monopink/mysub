@@ -46,18 +46,22 @@ export interface Source {
   id: string;
   name: string;
   enabled: boolean;
-  url: string;
+  kind: "node" | "subscription";
+  input: string;
+  tags: string[];
   updatedAt: string;
 }
 
-export type SourceWrite = Pick<Source, "name" | "enabled" | "url">;
+export type SourceWrite = Pick<Source, "name" | "enabled" | "kind" | "input" | "tags">;
 
 export type SubscriptionErrorCode =
+  | "OK"
   | "INVALID_REQUEST"
   | "ALIAS_NOT_FOUND"
   | "TARGET_RESOLUTION_FAILED"
   | "NO_ENABLED_SOURCES"
   | "INVALID_SOURCE_LINK"
+  | "INVALID_SOURCE_ROLE"
   | "SOURCE_FETCH_FAILED"
   | "SOURCE_HTTP_ERROR"
   | "SOURCE_CONTENT_INVALID"
@@ -103,6 +107,17 @@ export interface PullDiagnostic extends ConversionDiagnostic {
   sourceProtocol?: string;
   sourceHost?: string;
   sourcePort?: number;
+  sources?: { id: string; name: string; status: string; nodes?: number }[];
+  groups?: number;
+  forwardedRulesets?: number;
+  sourceCache?: string;
+  generatedSourceCache?: string;
+  generatedSources?: PullDiagnostic["sources"];
+  outputCache?: string;
+  generatedAtMs?: number;
+  generationId?: string;
+  elapsedMs?: number;
+  partial?: boolean;
 }
 
 export interface Template {
@@ -132,6 +147,8 @@ export interface StoredAlias extends AliasMapping {
 
 export interface PullLog {
   ts: string;
+  tsMs?: number;
+  resource?: string | null;
   requestId?: string;
   alias: string;
   profileId: string;

@@ -20,7 +20,9 @@ export default function NewSourcePage() {
       setSubmitting(true);
       await createSource({
         name: value.name.trim(),
-        url: value.url.trim(),
+        kind: value.kind,
+        input: value.input.trim(),
+        tags: value.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
         enabled: value.enabled,
       });
       toast.success("Source created");

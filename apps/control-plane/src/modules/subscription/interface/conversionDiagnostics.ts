@@ -7,11 +7,13 @@ import type {
 } from "@/modules/subscription/domain/entities";
 
 const errorMessages: Record<SubscriptionErrorCode, string> = {
+  OK: "Conversion succeeded",
   INVALID_REQUEST: "Alias request is invalid",
   ALIAS_NOT_FOUND: "Alias was not found",
   TARGET_RESOLUTION_FAILED: "Target resolution failed",
   NO_ENABLED_SOURCES: "No enabled sources are configured",
   INVALID_SOURCE_LINK: "Source link format is invalid",
+  INVALID_SOURCE_ROLE: "Source must have exactly one configured role tag",
   SOURCE_FETCH_FAILED: "Source could not be reached",
   SOURCE_HTTP_ERROR: "Source returned an HTTP error",
   SOURCE_CONTENT_INVALID: "Source content could not be parsed",
@@ -55,12 +57,12 @@ function readStage(value: string | null): DiagnosticStage {
     : "convert";
 }
 
-function sourceDetails(source: Pick<Source, "url">): Pick<
+function sourceDetails(source: Pick<Source, "input">): Pick<
   PullDiagnostic,
   "sourceProtocol" | "sourceHost" | "sourcePort"
 > {
   try {
-    const url = new URL(source.url);
+    const url = new URL(source.input);
     return {
       sourceProtocol: url.protocol.slice(0, -1),
       ...(url.hostname ? { sourceHost: url.hostname } : {}),
@@ -73,7 +75,7 @@ function sourceDetails(source: Pick<Source, "url">): Pick<
 
 export function conversionFailureFromHeaders(
   headers: Headers,
-  sources: Pick<Source, "id" | "name" | "url">[]
+  sources: Pick<Source, "id" | "name" | "input">[]
 ): { diagnostic: ConversionDiagnostic; pullDiagnostic: PullDiagnostic } {
   const code = readCode(headers.get("x-sub-error-code"));
   const sourceIndex = parseHeaderInteger(headers.get("x-sub-error-source-index"));

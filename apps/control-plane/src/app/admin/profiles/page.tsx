@@ -15,6 +15,7 @@ import {
   removeProfile,
 } from "@/app/admin/_lib/api";
 import { formatAlias } from "@/app/admin/_lib/format-alias";
+import { ProfilePreview } from "./_components/profile-preview";
 import {
   InlineError,
   LinkButton,
@@ -157,6 +158,7 @@ export default function ProfilesPage() {
                         <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                         <TD>
                           <div className="flex justify-end gap-2 whitespace-nowrap">
+                            <ProfilePreview profile={item} />
                             <LinkButton
                               href={`/admin/profiles/${encodeURIComponent(item.id)}/edit`}
                               variant="outline"

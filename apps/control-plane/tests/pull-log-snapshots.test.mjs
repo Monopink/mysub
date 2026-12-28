@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
+const nativeFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = nativeFetch;
+});
 const SHADOWROCKET_UA =
   "Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8";
 const CLASH_CONFIG =
   "mode: rule\nproxies:\n  - {name: test, type: ss, server: node.example, port: 443}\nrules:\n  - MATCH,PROXY\n";
+const SOURCE_BODY = "synthetic source content";
+const SOURCE_USER_INFO = "upload=123; download=456; total=789";
+const SOURCE_INPUT = "https://source.example/sub";
 
 // Execute the production request handler and KV repository with local service/KV
 // bindings, including the cache and error paths. No network or Cloudflare account.
@@ -45,9 +52,13 @@ const loadRules = await compileModule("../src/modules/subscription/domain/rules.
 const loadKeys = await compileModule("../src/modules/subscription/infrastructure/kvKeys.ts");
 const loadHttp = await compileModule("../src/modules/subscription/interface/http.ts");
 const loadRepository = await compileModule("../src/modules/subscription/infrastructure/kvRepository.ts");
+const loadSourceCache = await compileModule("../src/modules/subscription/infrastructure/sourceCache.ts");
+const loadConverterTargets = await compileModule("../src/modules/subscription/infrastructure/converterTargets.ts");
 const loadRenderer = await compileModule("../src/modules/subscription/interface/subscriptionRender.ts");
 const loadDiagnostics = await compileModule("../src/modules/subscription/interface/conversionDiagnostics.ts");
 const loadAliasRoute = await compileModule("../src/app/[alias]/route.ts");
+const loadPreviewRoute = await compileModule("../src/app/api/admin/preview/route.ts");
+const loadCacheRoute = await compileModule("../src/app/api/admin/cache/route.ts");
 const loadMitmAdmin = await compileModule("../src/app/api/admin/aliases/[alias]/quantumult-x/route.ts");
 const loadQuery = await compileModule("../src/modules/subscription/application/pullLogs.ts");
 const rules = loadRules({
@@ -56,6 +67,7 @@ const rules = loadRules({
 const keys = loadKeys();
 const http = loadHttp();
 const { queryPullLogs } = loadQuery();
+const kvClientBinding = { assertKvSchema: async () => {} };
 
 function createResolved() {
   return {
@@ -86,21 +98,58 @@ function createResolved() {
       id: "airport",
       name: "Airport",
       enabled: true,
-      url: "https://source.example/sub",
+      kind: "subscription",
+      input: "https://source.example/sub",
+      tags: ["fixture"],
       updatedAt: "2026-12-10T00:00:00.000Z",
     }],
   };
 }
 
-function setup({ resolved = createResolved(), resolveError, convert, select, revision = () => "a".repeat(32) } = {}) {
+function setup({
+  resolved = createResolved(),
+  resolveError,
+  convert,
+  select,
+  sourceFetch,
+  beforeKvRead,
+  revision = () => "a".repeat(32),
+} = {}) {
   const stored = new Map();
   const background = [];
+  let sourceFetches = 0;
+  const serviceRequests = [];
   let conversions = 0;
   const kv = {
+    get: async (key) => {
+      beforeKvRead?.(key);
+      return stored.get(key) ?? null;
+    },
+    put: async (key, value) => { stored.set(key, value); },
     kvGetJson: async (key) => stored.has(key) ? JSON.parse(stored.get(key)) : null,
     kvSetJson: async (key, value) => { stored.set(key, JSON.stringify(value)); },
     kvDelete: async (key) => { stored.delete(key); },
     kvScan: async (prefix) => [...stored.keys()].filter((key) => key.startsWith(prefix)),
+  };
+  const sourceCache = loadSourceCache({
+    "@opennextjs/cloudflare": {
+      getCloudflareContext: async () => ({ env: { SUB_KV: kv } }),
+    },
+    "@/modules/subscription/infrastructure/kvClient": kvClientBinding,
+  });
+  globalThis.fetch = async (input, init = {}) => {
+    sourceFetches += 1;
+    if (!sourceFetch) assert.equal(String(input), SOURCE_INPUT);
+    assert.equal(init.method, "GET");
+    assert.equal(init.cache, "no-store");
+    if (sourceFetch) return sourceFetch(input, init, sourceFetches);
+    return new Response(SOURCE_BODY, {
+      headers: {
+        "content-type": "text/plain",
+        etag: '"synthetic-v1"',
+        "subscription-userinfo": SOURCE_USER_INFO,
+      },
+    });
   };
   const { KvSubscriptionRepository } = loadRepository({
     "@/modules/subscription/domain/rules": rules,
@@ -108,18 +157,28 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
     "@/modules/subscription/infrastructure/kvClient": kv,
   });
   const repository = new KvSubscriptionRepository();
-  const { renderAliasSubscription } = loadRenderer({
+  const converterTargets = loadConverterTargets({
+    "@opennextjs/cloudflare": { getCloudflareContext: async () => ({
+      env: { CONVERTER_SERVICE: { fetch: async () => Response.json({
+        items: ["auto", "clash"],
+        sourceUserAgents: { clash: "clash.meta" },
+      }) } },
+    }) },
+  });
+  const { renderAliasSubscription, previewProfile } = loadRenderer({
     "@/modules/subscription/domain/rules": rules,
     "@/modules/subscription/domain/entities": loadEntities(),
     "@/modules/subscription/infrastructure/kvKeys": keys,
     "@/modules/subscription/infrastructure/kvClient": kv,
     "@/modules/subscription/interface/http": http,
+    "@/modules/subscription/infrastructure/converterTargets": converterTargets,
+    "@/modules/subscription/infrastructure/sourceCache": sourceCache,
     "@/modules/subscription/interface/conversionDiagnostics": loadDiagnostics(),
     "@/modules/subscription/interface/container": {
       getSubscriptionService: () => ({
-        resolveAlias: async () => {
+        resolveAlias: async (alias) => {
           if (resolveError) throw resolveError;
-          return resolved;
+          return typeof resolved === "function" ? resolved(alias) : resolved;
         },
         appendPullLog: (entry) => repository.appendPullLog(entry),
       }),
@@ -131,6 +190,11 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
             fetch: async (...args) => {
               const [input, init = {}] = args;
               const url = new URL(input);
+              serviceRequests.push({
+                path: url.pathname,
+                method: init.method ?? "GET",
+                preview: init.body ? JSON.parse(init.body).preview === true : false,
+              });
               if (url.pathname === "/target/resolve") {
                 if (select) return select(...args);
                 // Converter contract fixture; matching/version tests live in Rust.
@@ -151,12 +215,38 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
                   conversionRevision: revision(),
                 });
               }
+              if (url.pathname === "/source/content/validate") {
+                assert.equal(init.method, "POST");
+                assert.equal(JSON.parse(init.body).body, SOURCE_BODY);
+                return new Response(null, { status: 204 });
+              }
               conversions += 1;
               const managed = init.method === "POST" ? JSON.parse(init.body) : null;
+              if (managed) {
+                assert.ok(managed.sources.every((source) =>
+                  source.kind === "node" ||
+                  (source.input === "" &&
+                    (source.subscription === undefined ||
+                      (source.subscription.body === SOURCE_BODY &&
+                       source.subscription.userInfo === SOURCE_USER_INFO)))
+                ));
+              }
               const conversionUrl = new URL(url);
               if (managed) conversionUrl.search = managed.query;
               const result = convert
                 ? await convert(conversionUrl.toString(), init, managed, url.toString())
+                : managed?.preview
+                  ? Response.json({
+                      summary: {
+                        sourceNodes: { airport: 4 },
+                        eligibleNodes: { airport: 3 },
+                        skipped: { INVALID: 2, "not-valid": 9 },
+                        groups: {
+                          Safe: ["Airport"],
+                          "https://private.example/?token=secret": ["private://node"],
+                        },
+                      },
+                    })
                 : new Response("proxies: []\n", {
                     headers: { "content-type": "application/yaml" },
                   });
@@ -172,19 +262,93 @@ function setup({ resolved = createResolved(), resolveError, convert, select, rev
       }),
     },
   });
+  const cacheRoute = loadCacheRoute({
+    "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    "@/modules/subscription/interface/adminAuth": { requireAdminAccess: async () => ({ ok: true }) },
+    "@/modules/subscription/interface/container": { getSubscriptionService: () => ({
+      getSource: async (id) => resolved.sources.find((source) => source.id === id),
+    }) },
+    "@/modules/subscription/infrastructure/sourceCache": sourceCache,
+    "@/modules/subscription/infrastructure/converterTargets": converterTargets,
+    "@/modules/subscription/interface/subscriptionRender": {
+      validateFetchedSubscription: async (body) => body === SOURCE_BODY,
+    },
+  });
   return {
     stored,
     repository,
     background,
+    getCacheGeneration: (...args) => sourceCache.getCacheGeneration(...args),
+    invalidateCacheGeneration: (...args) => sourceCache.invalidateCacheGeneration(...args),
     get conversions() { return conversions; },
-    request: (ua = "ClashVerge/2.4.3", url = "https://sub.example/phone", headers = {}) => renderAliasSubscription(new Request(url, {
-      headers: {
-        "user-agent": ua,
-        "cf-connecting-ip": "203.0.113.7",
-        ...headers,
+    get sourceFetches() { return sourceFetches; },
+    serviceRequests,
+    previewProfile,
+    refreshSource: (id) => cacheRoute.POST(new Request("https://admin.example/api/admin/cache", {
+      method: "POST",
+      body: JSON.stringify({ scope: "source", id }),
+    })),
+    request: (ua = "ClashVerge/2.4.3", url = "https://sub.example/phone", headers = {}) => {
+      const requestUrl = new URL(url);
+      const alias = requestUrl.pathname.slice(1);
+      return renderAliasSubscription(new Request(requestUrl, {
+        headers: {
+          "user-agent": ua,
+          "cf-connecting-ip": "203.0.113.7",
+          ...headers,
+        },
+      }), alias);
+    },
+    logs: () => repository.listPullLogsByDate(new Date(Date.now()).toISOString().slice(0, 10)),
+  };
+}
+
+function outputEntries(app) {
+  return [...app.stored.entries()].filter(([key]) => key.startsWith("cache:v2:output:"));
+}
+
+function oneOutputEntry(app) {
+  const entries = outputEntries(app);
+  assert.equal(entries.length, 1);
+  return entries[0];
+}
+
+function previewRouteFor(app, { authorized = true, serviceCalls = [] } = {}) {
+  const resolved = createResolved();
+  const service = {
+    getProfile: async (id) => {
+      serviceCalls.push(["getProfile", id]);
+      return id === resolved.profile.id ? resolved.profile : null;
+    },
+    getTemplate: async (id) => {
+      serviceCalls.push(["getTemplate", id]);
+      return id === resolved.template.id ? resolved.template : null;
+    },
+    getSource: async (id) => {
+      serviceCalls.push(["getSource", id]);
+      return resolved.sources.find((source) => source.id === id) ?? null;
+    },
+  };
+  return {
+    route: loadPreviewRoute({
+      "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
+      "@/modules/subscription/domain/rules": rules,
+      "@/modules/subscription/interface/adminAuth": {
+        requireAdminAccess: async () => authorized
+          ? { ok: true, identity: { subject: "admin", email: "admin@example.test" } }
+          : {
+              ok: false,
+              response: Response.json({ error: "unauthorized" }, { status: 401 }),
+            },
       },
-    }), "phone"),
-    logs: () => repository.listPullLogsByDate(rules.dateOnlyIso()),
+      "@/modules/subscription/interface/container": {
+        getSubscriptionService: () => service,
+      },
+      "@/modules/subscription/interface/subscriptionRender": {
+        previewProfile: app.previewProfile,
+      },
+    }),
+    serviceCalls,
   };
 }
 
@@ -207,8 +371,7 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   const initial = await fixture.request(undefined, fullUrl);
   assertNoAliasDiagnostics(initial);
   assert.equal(await initial.text(), "template fixture");
-  const fullCacheKey = keys.KV_KEYS.subCache("phone", "quanx", false);
-  const originalCache = fixture.stored.get(fullCacheKey);
+  const [originalCacheKey, originalCache] = oneOutputEntry(fixture);
   assert.ok(originalCache);
   resolved.alias.quanxMitm = { ...credentials, updatedAt: resolved.alias.updatedAt };
 
@@ -235,7 +398,7 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   assert.equal(await otherTarget.text(), "template fixture");
   assert.equal(calls[4].init.method, "POST");
   assert.equal(JSON.parse(calls[4].init.body).quanxMitm, undefined);
-  assert.equal(fixture.stored.get(fullCacheKey), originalCache);
+  assert.equal(fixture.stored.get(originalCacheKey), originalCache);
   assert.ok(![...fixture.stored.values()].join("").includes(credentials.passphrase));
   conversionFails = true;
   const failed = await fixture.request(undefined, fullUrl);
@@ -246,6 +409,49 @@ test("the same Alias delivers MITM only in full Quantumult X output and bypasses
   const cleared = await fixture.request(undefined, fullUrl);
   assertNoAliasDiagnostics(cleared);
   assert.equal(await cleared.text(), "template fixture");
+});
+
+test("Quantumult X resource conflicts fail before conversion and MITM stays authorized to full output", async () => {
+  const credentials = { passphrase: "qx fixture", p12: "opaque fixture" };
+  const resolved = createResolved();
+  resolved.alias.quanxMitm = credentials;
+  const app = setup({
+    resolved,
+    convert: async (_url, _init, managed) => new Response(
+      managed?.quanxMitm ? "authorized full output" : "ordinary output"
+    ),
+  });
+  for (const query of [
+    "resource=server&target=quanx",
+    "resource=server&list=true",
+    "resource=server&resource=server",
+  ]) {
+    await assertOpaqueFailure(
+      await app.request(undefined, `https://sub.example/phone?${query}`),
+      400
+    );
+  }
+  assert.equal(app.conversions, 0);
+  assert.equal(outputEntries(app).length, 0);
+
+  const full = await app.request(undefined, "https://sub.example/phone?target=quanx&list=false");
+  assert.equal(await full.text(), "authorized full output");
+  assert.equal(full.headers.get("cache-control"), "private, no-store");
+  assert.equal(full.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(outputEntries(app).length, 0, "MITM output must bypass the hashed output cache");
+
+  const resource = await app.request(undefined, "https://sub.example/phone?resource=server");
+  assert.equal(await resource.text(), "ordinary output");
+  assert.equal(outputEntries(app).length, 1);
+  const list = await app.request(undefined, "https://sub.example/phone?target=quanx&list=true");
+  assert.equal(await list.text(), "ordinary output");
+  assert.equal(outputEntries(app).length, 2);
+  assert.equal(app.conversions, 3);
+  const logs = await app.logs();
+  assert.equal(logs.filter((log) => log.status === 400).length, 3);
+  assert.ok(logs.filter((log) => log.status === 200).every(
+    (log) => log.diagnostic.outputCache === "bypass" || log.diagnostic.outputCache === "miss"
+  ));
 });
 
 test("alias admin preserves the MITM pair without including secrets in alias reads", async () => {
@@ -288,6 +494,89 @@ test("alias admin preserves the MITM pair without including secrets in alias rea
   assert.equal((await repository.getAlias("phone")).quanxMitm, undefined);
 });
 
+test("aliases sharing one upstream reuse the SourceCache snapshot", async () => {
+  const resolvedFor = (alias) => {
+    const resolved = createResolved();
+    resolved.alias.alias = alias;
+    resolved.alias.description = `${alias} description`;
+    return resolved;
+  };
+  const app = setup({ resolved: (alias) => resolvedFor(alias) });
+  assert.equal((await app.request(undefined, "https://sub.example/phone")).status, 200);
+  assert.equal((await app.request(undefined, "https://sub.example/tablet")).status, 200);
+  assert.equal(app.sourceFetches, 1);
+  assert.equal(app.conversions, 2);
+  assert.equal(outputEntries(app).length, 2);
+  const logs = await app.logs();
+  assert.deepEqual(logs.map((log) => log.alias).sort(), ["phone", "tablet"]);
+  assert.ok(logs.every((log) => log.diagnostic.sourceCache === "new" || log.diagnostic.sourceCache === "fresh"));
+});
+
+test("admin preview authenticates before reading the request body or profile data", async () => {
+  const app = setup();
+  const { route, serviceCalls } = previewRouteFor(app, { authorized: false });
+  const request = new Request("https://admin.example/api/admin/preview", { method: "POST" });
+  let parsed = false;
+  request.json = async () => {
+    parsed = true;
+    throw new Error("unauthorized preview body should not be read");
+  };
+
+  const response = await route.POST(request);
+  assert.equal(response.status, 401);
+  assert.equal(parsed, false);
+  assert.deepEqual(serviceCalls, []);
+  assert.deepEqual(app.serviceRequests, []);
+  assert.equal(outputEntries(app).length, 0);
+});
+
+test("admin preview returns a sanitized control-plane summary without writing output cache", async () => {
+  const app = setup();
+  const { route, serviceCalls } = previewRouteFor(app);
+  const response = await route.POST(new Request("https://admin.example/api/admin/preview", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      profileId: "office",
+      target: "clash",
+      userAgent: "preview-client",
+    }),
+  }));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), {
+    target: "clash",
+    clientName: null,
+    partial: false,
+    sources: [{
+      id: "airport",
+      name: "Airport",
+      status: "new",
+      nodes: 4,
+      eligible: 3,
+    }],
+    skipped: { INVALID: 2 },
+    groups: {
+      Safe: ["Airport"],
+      "[redacted]": ["[redacted]"],
+    },
+  });
+  assert.deepEqual(serviceCalls, [
+    ["getProfile", "office"],
+    ["getTemplate", "office-config"],
+    ["getSource", "airport"],
+  ]);
+  assert.deepEqual(app.serviceRequests, [
+    { path: "/target/resolve", method: "GET", preview: false },
+    { path: "/source/content/validate", method: "POST", preview: false },
+    { path: "/sub", method: "POST", preview: true },
+  ]);
+  assert.equal(app.conversions, 1);
+  assert.equal(outputEntries(app).length, 0);
+  assert.deepEqual(await app.logs(), []);
+});
+
 function assertSnapshot(log, status) {
   assert.equal(log.status, status);
   assert.equal(log.alias, "phone");
@@ -295,7 +584,7 @@ function assertSnapshot(log, status) {
   assert.equal(log.profileName, "轻量办公");
   assert.equal(log.aliasDescription, "我的办公手机");
   assert.equal(log.ip, "203.0.113.7");
-  assert.equal(log.ua, "ClashVerge/2.4.3");
+  assert.equal(log.ua, "");
   assert.equal(log.configId, "office-config");
   assert.equal(log.configName, "Office config");
   assert.equal(log.requestedTarget, "auto");
@@ -369,7 +658,11 @@ test("request target/list overrides Profile without exposing source or Config ov
   assert.equal(calls[0].params.get("list"), "false");
   assert.equal(calls[0].params.has("url"), false);
   assert.deepEqual(calls[0].body.sources, [{
-    url: resolved.sources[0].url,
+    id: resolved.sources[0].id,
+    kind: "subscription",
+    input: "",
+    tags: ["fixture"],
+    subscription: { body: SOURCE_BODY, userInfo: SOURCE_USER_INFO },
   }]);
   assert.equal(calls[0].body.sourceUserAgent, "clash.meta");
   assert.equal(calls[0].params.get("config"), resolved.template.ref);
@@ -396,8 +689,9 @@ test("one alias isolates node-list and full-config caches and snapshots on hits"
     assertNoAliasDiagnostics(response);
   }
   assert.equal(app.conversions, 2);
-  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "quanx", false)));
-  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "quanx", true)));
+  assert.equal(outputEntries(app).length, 2);
+  assert.ok(outputEntries(app).some(([, value]) => JSON.parse(value).body === "config"));
+  assert.ok(outputEntries(app).some(([, value]) => JSON.parse(value).body === "nodes"));
   const logs = await app.logs();
   assert.equal(logs.filter((log) => log.nodeList === true).length, 2);
   assert.equal(logs.filter((log) => log.nodeList === false).length, 2);
@@ -448,6 +742,24 @@ test("invalid or ambiguous public overrides fail before conversion", async () =>
     "Invalid target!"
   );
   assert.equal(app.conversions, 0);
+
+  const craftedPassword = ["p", "fixture"].join("-");
+  const craftedTarget = `https://u-fixture:${craftedPassword}@source.example/sub?token=t-fixture`;
+  const craftedApp = setup({ select: async (input) => {
+    assert.equal(new URL(input).searchParams.get("target"), craftedTarget);
+    return Response.json({ error: "Invalid target!" }, { status: 400 });
+  } });
+  await assertOpaqueFailure(
+    await craftedApp.request(undefined, `https://sub.example/phone?${new URLSearchParams({ target: craftedTarget })}`),
+    400,
+    "Invalid target!"
+  );
+  const craftedLogs = await craftedApp.logs();
+  assert.equal(craftedLogs.length, 1);
+  assert.equal(craftedLogs[0].requestedTarget, null);
+  assert.equal(JSON.stringify(craftedLogs).includes(craftedTarget), false);
+  assert.equal(JSON.stringify(craftedLogs).includes(craftedPassword), false);
+  assert.equal(JSON.stringify(craftedLogs).includes("t-fixture"), false);
 });
 
 test("origin-dependent output cannot reuse another host's cached node resource URL", async () => {
@@ -564,7 +876,7 @@ test("conversion errors retain the attempted target without changing formats", a
   assert.equal(log.target, "clash");
   assert.equal(log.requestedTarget, "auto");
   assert.equal(log.targetSource, "user-agent");
-  assert.ok(!app.stored.has(keys.KV_KEYS.subCache("phone", "clash")));
+  assert.equal(outputEntries(app).length, 0);
 });
 
 test("Clash output does not reuse alias-only or mixed caches", async () => {
@@ -579,7 +891,8 @@ test("Clash output does not reuse alias-only or mixed caches", async () => {
   assertNoAliasDiagnostics(response);
   assert.equal(await response.text(), config);
   assert.equal(app.conversions, 1);
-  assert.ok(app.stored.has(keys.KV_KEYS.subCache("phone", "clash")));
+  assert.equal(outputEntries(app).length, 1);
+  assert.ok(outputEntries(app)[0][0].startsWith("cache:v2:output:"));
   const [log] = await app.logs();
   assert.equal(log.target, "clash");
   assert.equal(log.resultBytes, new TextEncoder().encode(config).length);
@@ -589,15 +902,10 @@ test("Auto Clash invalidates cached output after the conversion contract changes
   for (const target of ["auto"]) {
     const resolved = createResolved();
     resolved.profile.target = target;
-    const app = setup({ resolved, convert: async () => new Response(CLASH_CONFIG) });
+    let revision = "a".repeat(32);
+    const app = setup({ resolved, revision: () => revision, convert: async () => new Response(CLASH_CONFIG) });
     await app.request(SHADOWROCKET_UA);
-    const key = keys.KV_KEYS.subCache("phone", "clash");
-    const cache = JSON.parse(app.stored.get(key));
-    // Reconstruct the previous signature, with all persisted inputs unchanged.
-    cache.signature = cache.signature.split("\n")
-      .filter((line) => !line.startsWith("conversionRevision=")).join("\n");
-    cache.body = "[General]\n[Proxy]\n[Rule]\n";
-    app.stored.set(key, JSON.stringify(cache));
+    revision = "b".repeat(32);
     const refreshed = await app.request(SHADOWROCKET_UA);
     assertNoAliasDiagnostics(refreshed);
     assert.equal(await refreshed.text(), CLASH_CONFIG);
@@ -625,6 +933,15 @@ test("cache hits record the resolved Profile name and description", async () => 
   const logs = await app.logs();
   assert.equal(logs.length, 2);
   logs.forEach((log) => assertSnapshot(log, 200));
+  assert.deepEqual(logs.map((log) => log.diagnostic.outputCache).sort(), ["fresh", "miss"]);
+  assert.ok(logs.every((log) => log.diagnostic.generatedAtMs > 0));
+  assert.ok(logs.every((log) => typeof log.diagnostic.generationId === "string"));
+  const hit = logs.find((log) => log.diagnostic.outputCache === "fresh");
+  const generated = logs.find((log) => log.diagnostic.outputCache === "miss");
+  assert.equal(hit.diagnostic.sourceCache, "not-used");
+  assert.equal(hit.diagnostic.sources, undefined);
+  assert.equal(hit.diagnostic.generatedSourceCache, "new");
+  assert.deepEqual(hit.diagnostic.generatedSources, generated.diagnostic.sources);
 });
 
 test("successful alias responses preserve subscription info and filter internal headers", async () => {
@@ -646,12 +963,12 @@ test("successful alias responses preserve subscription info and filter internal 
   assert.equal(await first.text(), "profile config");
   assert.equal(first.headers.get("content-type"), "application/yaml");
   assert.equal(first.headers.get("vary"), "User-Agent");
-  assert.equal(first.headers.get("subscription-userinfo"), subscriptionUserInfo);
+  assert.equal(first.headers.get("subscription-userinfo"), null);
   assertNoAliasDiagnostics(first);
   const second = await app.request();
   assert.equal(second.status, 200);
   assert.equal(await second.text(), "profile config");
-  assert.equal(second.headers.get("subscription-userinfo"), subscriptionUserInfo);
+  assert.equal(second.headers.get("subscription-userinfo"), null);
   assertNoAliasDiagnostics(second);
   assert.equal(app.conversions, 1);
 });
@@ -659,7 +976,7 @@ test("successful alias responses preserve subscription info and filter internal 
 test("stale cache responses retain snapshots while refreshing in the background", async () => {
   const app = setup();
   await app.request();
-  const cacheKey = keys.KV_KEYS.subCache("phone", "clash");
+  const [cacheKey] = oneOutputEntry(app);
   const cache = JSON.parse(app.stored.get(cacheKey));
   cache.updatedAtMs = Date.now() - 600_000;
   app.stored.set(cacheKey, JSON.stringify(cache));
@@ -667,8 +984,213 @@ test("stale cache responses retain snapshots while refreshing in the background"
   await Promise.all(app.background);
   assert.equal(app.background.length, 1);
   const logs = await app.logs();
-  assert.equal(logs.length, 2);
+  assert.equal(logs.length, 3);
   logs.forEach((log) => assertSnapshot(log, 200));
+});
+
+test("source authentication failure prevents a stale rendered Alias output from being reused", async (t) => {
+  let now = Date.parse("2026-12-27T12:00:00.000Z");
+  t.mock.method(Date, "now", () => now);
+  let sourceStatus = 200;
+  let failGenerationReads = false;
+  const app = setup({
+    beforeKvRead: (key) => {
+      if (failGenerationReads && key.startsWith("cache:generation:")) throw new Error("KV unavailable");
+    },
+    sourceFetch: async () => sourceStatus === 200
+      ? new Response(SOURCE_BODY, {
+          headers: {
+            "content-type": "text/plain",
+            etag: '"synthetic-v1"',
+            "subscription-userinfo": SOURCE_USER_INFO,
+          },
+        })
+      : new Response("denied", { status: sourceStatus }),
+    convert: async () => new Response("previous rendered output", {
+      headers: { "content-type": "application/yaml" },
+    }),
+  });
+
+  const initial = await app.request();
+  assert.equal(await initial.text(), "previous rendered output");
+  const [outputKey, outputRaw] = oneOutputEntry(app);
+  const oldOutput = JSON.parse(outputRaw);
+  const sourceGeneration = await app.getCacheGeneration("source", "airport");
+  now += 600_000;
+  app.stored.set(outputKey, JSON.stringify({
+    ...oldOutput,
+    updatedAtMs: now - 600_000,
+  }));
+  sourceStatus = 403;
+
+  const stale = await app.request();
+  assert.equal(stale.status, 200);
+  assert.equal(await stale.text(), "previous rendered output");
+  assert.ok((await app.logs()).some((log) => log.diagnostic.outputCache === "stale"));
+  assert.equal(app.background.length, 1);
+  await Promise.all(app.background);
+
+  const invalidatedGeneration = await app.getCacheGeneration("source", "airport");
+  assert.notEqual(invalidatedGeneration, sourceGeneration);
+  failGenerationReads = true;
+  const outage = await app.request();
+  assert.equal(outage.status, 500);
+  assert.equal(await outage.text(), "");
+  failGenerationReads = false;
+  const rejected = await app.request();
+  assert.equal(rejected.status, 500);
+  assert.notEqual(await rejected.text(), "previous rendered output");
+  assert.equal(app.conversions, 3, "source identities reach role validation even without snapshots");
+  assert.equal(app.sourceFetches, 3);
+  assert.equal(outputEntries(app).length, 1);
+  const logs = await app.logs();
+  const refreshLog = logs.find((log) => log.diagnostic.outputCache === "refresh");
+  assert.equal(refreshLog.status, 500, "background refresh records the auth failure");
+  assert.equal(refreshLog.diagnostic.code, "SOURCE_UNAVAILABLE");
+  assert.ok(logs.some((log) => log.status === 500));
+});
+
+test("manual refresh shares the delivery UA and retains a prior valid snapshot on 503", async (t) => {
+  for (const key of ["SUB_SOURCE_UA_DEFAULT", "SUB_SOURCE_UA_TARGET_CLASH"]) {
+    const previous = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (previous !== undefined) process.env[key] = previous; });
+  }
+  const userAgents = [];
+  let unavailable = false;
+  const app = setup({
+    sourceFetch: async (_input, init) => {
+      userAgents.push(init.headers.get("user-agent"));
+      return unavailable ? new Response("", { status: 503 }) : new Response(SOURCE_BODY, {
+        headers: { "content-type": "text/plain", "subscription-userinfo": SOURCE_USER_INFO },
+      });
+    },
+  });
+  assert.equal((await app.request()).status, 200);
+  assert.equal((await app.refreshSource("airport")).status, 200);
+  assert.equal((await app.request()).status, 200);
+  unavailable = true;
+  const refresh = await app.refreshSource("airport");
+  assert.equal(refresh.status, 502);
+  assert.equal((await refresh.json()).outcome, "fallback");
+  assert.equal((await app.request()).status, 200);
+  assert.deepEqual(userAgents, ["clash.meta", "clash.meta", "clash.meta"]);
+  assert.equal(app.conversions, 1);
+});
+
+test("invalidating a single-node Source regenerates its cached Alias output", async () => {
+  const resolved = createResolved();
+  resolved.sources[0] = { ...resolved.sources[0], kind: "node", input: "http://node.example:8080" };
+  const app = setup({ resolved });
+  assert.equal((await app.request()).status, 200);
+  assert.equal((await app.request()).status, 200);
+  assert.equal(app.conversions, 1);
+  assert.equal((await app.refreshSource("airport")).status, 200);
+  assert.equal((await app.request()).status, 200);
+  assert.equal(app.conversions, 2);
+  assert.equal(app.sourceFetches, 0);
+});
+
+test("unavailable source metadata reaches role validation and diagnostics identify the source", async () => {
+  const resolved = createResolved();
+  resolved.sources.push({
+    ...resolved.sources[0], id: "unavailable-source", tags: [], input: "https://unavailable.example/list",
+  });
+  const app = setup({
+    resolved,
+    sourceFetch: async (input) => String(input) === SOURCE_INPUT ? new Response(SOURCE_BODY, {
+      headers: { "subscription-userinfo": SOURCE_USER_INFO },
+    }) : new Response("", { status: 503 }),
+    convert: async (_input, _init, managed) => {
+      assert.equal(managed.sources[1].id, "unavailable-source");
+      assert.equal(managed.sources[1].input, "");
+      assert.equal(managed.sources[1].subscription, undefined);
+      return new Response(null, { status: 422, headers: {
+        "x-sub-error-code": "INVALID_SOURCE_ROLE", "x-sub-error-stage": "parse",
+        "x-sub-error-source-group": "main", "x-sub-error-source-index": "2",
+      } });
+    },
+  });
+  const response = await app.request();
+  assert.equal(response.status, 422);
+  assert.equal(await response.text(), "");
+  assert.equal((await app.logs())[0].diagnostic.sourceId, "unavailable-source");
+  const preview = await app.previewProfile(
+    new Request("https://admin.example/preview"), { ...resolved.profile, target: "clash" },
+    resolved.template, resolved.sources,
+  );
+  assert.equal(preview.status, 422);
+  assert.equal((await preview.json()).sourceId, "unavailable-source");
+  assert.equal(outputEntries(app).length, 0);
+});
+
+test("PullLog retains the Alias and excludes raw UA on both success and resolution failure", async () => {
+  const app = setup();
+  assert.equal((await app.request("Agent token=UA_W7", "https://sub.example/phone?target=clash")).status, 200);
+  assert.equal((await app.request("Agent token=UA_W7", "https://sub.example/phone?target=auto")).status, 400);
+  const logs = await app.logs();
+  assert.equal(logs.length, 2);
+  assert.ok(logs.every((log) => log.alias === "phone" && log.ua === ""));
+  assert.ok(!JSON.stringify(logs).includes("UA_W7"));
+});
+
+test("late background output refresh cannot write after Alias generation invalidation", async (t) => {
+  let now = Date.parse("2026-12-27T12:00:00.000Z");
+  t.mock.method(Date, "now", () => now);
+  let holdConversion = false;
+  let releaseConversion;
+  let conversionStarted;
+  const started = new Promise((resolve) => { conversionStarted = resolve; });
+  t.after(() => {
+    releaseConversion?.(new Response("released after test", { status: 500 }));
+  });
+  const app = setup({
+    convert: async () => {
+      if (!holdConversion) return new Response("initial rendered output", {
+        headers: { "content-type": "application/yaml" },
+      });
+      conversionStarted();
+      return new Promise((resolve) => { releaseConversion = resolve; });
+    },
+  });
+
+  const initial = await app.request();
+  assert.equal(await initial.text(), "initial rendered output");
+  const [outputKey, outputRaw] = oneOutputEntry(app);
+  const oldOutput = JSON.parse(outputRaw);
+  now += 600_000;
+  app.stored.set(outputKey, JSON.stringify({
+    ...oldOutput,
+    updatedAtMs: now - 600_000,
+  }));
+  holdConversion = true;
+
+  const stale = await app.request();
+  assert.equal(await stale.text(), "initial rendered output");
+  const staleLog = (await app.logs()).find((log) => log.diagnostic.outputCache === "stale");
+  const parentGenerationId = staleLog.diagnostic.generationId;
+  assert.equal(app.background.length, 1);
+  await started;
+  const aliasGeneration = await app.getCacheGeneration("alias", "phone");
+  await app.invalidateCacheGeneration("alias", "phone");
+  releaseConversion(new Response("late refreshed output", {
+    headers: { "content-type": "application/yaml" },
+  }));
+  await Promise.all(app.background);
+
+  assert.equal(app.stored.get(outputKey), JSON.stringify({
+    ...oldOutput,
+    updatedAtMs: now - 600_000,
+  }));
+  assert.notEqual(await app.getCacheGeneration("alias", "phone"), aliasGeneration);
+  const logs = await app.logs();
+  const refreshLog = logs.find((log) => log.diagnostic.outputCache === "refresh");
+  assert.equal(staleLog.requestId, refreshLog.requestId);
+  assert.equal(refreshLog.status, 500);
+  assert.equal(refreshLog.diagnostic.outputCache, "refresh");
+  assert.equal(refreshLog.diagnostic.code, "SOURCE_UNAVAILABLE");
+  assert.equal(typeof refreshLog.diagnostic.generationId, "string");
+  assert.notEqual(refreshLog.diagnostic.generationId, parentGenerationId);
 });
 
 test("converter revisions invalidate full configurations and node lists", async () => {
@@ -692,7 +1214,7 @@ test("partial results and revision mismatches never replace a complete configura
     convert: async () => new Response("configuration", { headers }),
   });
   assert.equal((await app.request()).status, 200);
-  const key = keys.KV_KEYS.subCache("phone", "clash");
+  const [key] = oneOutputEntry(app);
   const entry = JSON.parse(app.stored.get(key));
   entry.updatedAtMs = Date.now() - 600_000;
   const previous = JSON.stringify(entry);
@@ -741,7 +1263,7 @@ test("converter HTTP errors retain the resolved identity", async () => {
   assert.equal(log.diagnostic.upstreamStatus, 500);
   assert.equal(log.diagnostic.sourceId, "airport");
   assert.equal(log.diagnostic.sourceName, "Airport");
-  assert.equal(log.diagnostic.sourceHost, "source.example");
+  assert.equal(log.diagnostic.sourceHost, undefined);
   assert.equal(log.diagnostic.sourcePort, undefined);
   assert.ok(log.requestId);
 });

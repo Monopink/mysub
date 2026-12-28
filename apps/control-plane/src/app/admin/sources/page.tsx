@@ -16,9 +16,10 @@ import {
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
+import { CacheAction } from "@/app/admin/_components/cache-action";
 import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
 
-type SourceSortKey = "name" | "url" | "enabled" | "updatedAt";
+type SourceSortKey = "name" | "kind" | "input" | "enabled" | "updatedAt";
 
 export default function SourcesPage() {
   const [items, setItems] = useState<Source[]>([]);
@@ -90,7 +91,8 @@ export default function SourcesPage() {
               <THead>
                 <TR>
                   <SortableTH direction={sort.key === "name" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "name"))}>Name</SortableTH>
-                  <SortableTH direction={sort.key === "url" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "url"))}>URL</SortableTH>
+                  <SortableTH direction={sort.key === "kind" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "kind"))}>Kind</SortableTH>
+                  <SortableTH direction={sort.key === "input" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "input"))}>Input</SortableTH>
                   <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
                   <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
                   <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
@@ -103,7 +105,13 @@ export default function SourcesPage() {
                       <div className="font-medium">{item.name}</div>
                       <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
                     </TD>
-                    <TD className="max-w-sm break-all">{item.url}</TD>
+                    <TD>{item.kind}</TD>
+                    <TD className="max-w-sm break-all">
+                      <div>{item.input}</div>
+                      {item.tags.length > 0 ? (
+                        <div className="text-xs text-[var(--muted-foreground)]">{item.tags.join(", ")}</div>
+                      ) : null}
+                    </TD>
                     <TD>{item.enabled ? "yes" : "no"}</TD>
                     <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                     <TD>
@@ -114,6 +122,12 @@ export default function SourcesPage() {
                         >
                           Edit
                         </LinkButton>
+                          <CacheAction
+                            scope="source"
+                            id={item.id}
+                            label={item.kind === "subscription" ? "Refresh" : "Invalidate"}
+                            showLastSuccess
+                          />
                         <Button
                           variant="destructive"
                           onClick={() => onDelete(item.id)}

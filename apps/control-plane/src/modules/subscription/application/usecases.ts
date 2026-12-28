@@ -7,6 +7,7 @@ import type {
 } from "@/modules/subscription/domain/entities";
 import { assertAlias, assertTarget } from "@/modules/subscription/domain/rules";
 import type { SubscriptionRepository } from "@/modules/subscription/application/ports";
+import { KV_SCHEMA_VERSION } from "@/modules/subscription/infrastructure/kvKeys";
 
 export class SubscriptionService {
   constructor(
@@ -16,7 +17,7 @@ export class SubscriptionService {
 
   async health(): Promise<{ ok: true; schema: string }> {
     await this.repository.ensureSchemaVersion();
-    return { ok: true, schema: "1.0.0" };
+    return { ok: true, schema: KV_SCHEMA_VERSION };
   }
 
   listProfiles(): Promise<Profile[]> {
