@@ -687,7 +687,7 @@ pub async fn sub_process_with_quanx_mitm(
     let config = match builder.build() {
         Ok(cfg) => cfg,
         Err(e) => {
-            error!("Failed to build subconverter config");
+            error!("Failed to build conversion config");
             return Ok(SubResponse::error(
                 format!("Configuration error: {}", e),
                 400,
@@ -697,7 +697,7 @@ pub async fn sub_process_with_quanx_mitm(
 
     // Run subconverter directly instead of spawning a thread
     // This is necessary for WebAssembly compatibility
-    debug!("Running subconverter for {}", target.to_str());
+    debug!("Running conversion for {}", target.to_str());
     let subconverter_result = subconverter_with_quanx_mitm(config, mitm).await;
 
     match subconverter_result {
@@ -711,7 +711,7 @@ pub async fn sub_process_with_quanx_mitm(
                 _ => "text/plain",
             };
 
-            debug!("Subconverter completed successfully");
+            debug!("Conversion completed successfully");
             let mut headers = result.headers;
             headers.insert("x-sub-target".into(), selection.target.to_str());
             headers.insert("vary".into(), "User-Agent".into());
@@ -733,7 +733,7 @@ pub async fn sub_process_with_quanx_mitm(
             )
         }
         Err(e) => {
-            error!("Subconverter conversion failed with status {}", e.status_code());
+            error!("Conversion failed with status {}", e.status_code());
             let mut response = SubResponse::error("Conversion failed".into(), e.status_code());
             if let Some((code, stage, source_group, source_index, upstream_status)) = e.diagnostic()
             {

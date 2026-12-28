@@ -57,7 +57,7 @@ pub async fn sub_handler(req: HttpRequest, query: web::Query<SubconverterQuery>)
     match sub_process(Some(req_url), modified_query).await {
         Ok(response) => response.to_http_response(),
         Err(e) => {
-            error!("Subconverter process error: {}", e);
+            error!("Conversion request failed: {}", e);
             HttpResponse::InternalServerError().body(format!("Internal server error: {}", e))
         }
     }
@@ -86,6 +86,7 @@ pub async fn simple_handler(
         match sub_process(Some(req_url), modified_query).await {
             Ok(response) => response.to_http_response(),
             Err(error) => {
+                error!("Conversion request failed: {}", error);
                 HttpResponse::InternalServerError().body(format!("Internal server error: {error}"))
             }
         }
@@ -112,7 +113,7 @@ pub async fn surge_to_clash_handler(
     match sub_process(Some(req_url), modified_query).await {
         Ok(response) => response.to_http_response(),
         Err(e) => {
-            error!("Subconverter process error: {}", e);
+            error!("Conversion request failed: {}", e);
             HttpResponse::InternalServerError().body(format!("Internal server error: {}", e))
         }
     }

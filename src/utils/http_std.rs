@@ -17,7 +17,6 @@ impl Default for ProxyConfig {
         ProxyConfig { proxy: None }
     }
 }
-
 /// HTTP response structure
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -106,10 +105,18 @@ pub async fn web_get_async(
 
     let client = client_builder.finish();
 
-    // Build request with headers if specified
-    let mut client_request = client
-        .get(url)
-        .insert_header(("User-Agent", "subconverter-rs"));
+    let has_user_agent = headers.is_some_and(|custom_headers| {
+        custom_headers
+            .keys()
+            .any(|key| key.to_string().eq_ignore_ascii_case("user-agent"))
+    });
+    let mut client_request = client.get(url);
+    if !has_user_agent {
+        client_request = client_request.insert_header((
+            "User-Agent",
+            concat!("MySub/", env!("CARGO_PKG_VERSION")),
+        ));
+    }
     if let Some(custom_headers) = headers {
         for (key, value) in custom_headers {
             client_request = client_request.insert_header((key.to_string(), value.to_string()));
@@ -283,5 +290,74 @@ pub fn get_sub_info_from_response(
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{web_get_async, ProxyConfig};
+    use case_insensitive_string::CaseInsensitiveString;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    async fn request_user_agents(
+        headers: Option<HashMap<CaseInsensitiveString, String>>,
+    ) -> Vec<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let capture = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let length = stream.read(&mut chunk).unwrap();
+                if length == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..length]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+
+            String::from_utf8(request)
+                .unwrap()
+                .lines()
+                .filter_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("user-agent")
+                        .then(|| value.trim().to_string())
+                })
+                .collect()
+        });
+
+        let response = web_get_async(
+            &format!("http://{address}/ua"),
+            &ProxyConfig::default(),
+            headers.as_ref(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status, 200);
+        capture.join().unwrap()
+    }
+
+    #[actix_web::test]
+    async fn native_get_uses_one_mysub_user_agent_and_honors_case_insensitive_override() {
+        let default_headers = request_user_agents(None).await;
+        assert_eq!(
+            default_headers,
+            [format!("MySub/{}", env!("CARGO_PKG_VERSION"))]
+        );
+
+        let explicit_headers = [(
+            CaseInsensitiveString::new("uSeR-aGeNt"),
+            "fixture-fetcher/1".to_string(),
+        )]
+        .into();
+        let overridden_headers = request_user_agents(Some(explicit_headers)).await;
+        assert_eq!(overridden_headers, ["fixture-fetcher/1"]);
     }
 }

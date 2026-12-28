@@ -119,7 +119,7 @@ async fn main() -> std::io::Result<()> {
 
         let max_concur_threads = Settings::current().max_concur_threads;
 
-        info!("Subconverter starting on {}", listen_address);
+        info!("MySub Converter starting on {}", listen_address);
 
         // Start web server
         HttpServer::new(move || {
@@ -127,7 +127,7 @@ async fn main() -> std::io::Result<()> {
                 // Register web handlers
                 .configure(web_handlers::config)
                 // For health check
-                .route("/", web::get().to(|| async { "Subconverter is running!" }))
+                .route("/", web::get().to(|| async { "MySub Converter is running!" }))
         })
         .bind(listen_address)?
         .workers(max_concur_threads as usize)

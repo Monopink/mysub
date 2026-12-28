@@ -515,7 +515,7 @@ export function ProfileForm({
       <div className="rounded-md border border-[var(--border)] p-3">
         <div className="mb-3 text-sm font-medium">Converter Options</div>
         <p className="mb-1 text-xs text-[var(--muted-foreground)]">
-          Each parameter has a dedicated switch. Disabled means not sent to subconverter.
+          Enable a parameter to include it in the conversion request.
         </p>
         <p className="mb-3 text-xs text-[var(--muted-foreground)]">
           For standard Clash output, keep <code>new_name=true</code> and avoid <code>list=true</code>.
