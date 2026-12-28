@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { AliasMapping, Profile, Template } from "@/modules/subscription/domain/entities";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {
 } from "@/app/admin/_lib/api";
 import { formatAlias } from "@/app/admin/_lib/format-alias";
 import { ProfilePreview } from "./_components/profile-preview";
+import { RowActionItem, RowActions } from "@/app/admin/_components/row-actions";
 import {
   InlineError,
   LinkButton,
@@ -41,6 +42,8 @@ export default function ProfilesPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const [previewProfile, setPreviewProfile] = useState<Profile | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const sortedItems = useMemo(
     () =>
       sortTableRows(items, sort.direction, (item) => {
@@ -146,7 +149,13 @@ export default function ProfilesPage() {
                     <Fragment key={item.id}>
                       <TR className={profileAliases ? "border-b-0" : undefined}>
                         <TD>
-                          <div className="font-medium">{item.name}</div>
+                          <LinkButton
+                            href={`/admin/profiles/${encodeURIComponent(item.id)}/edit`}
+                            variant="ghost"
+                            className="h-auto px-0 py-0 font-medium"
+                          >
+                            {item.name}
+                          </LinkButton>
                           <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
                         </TD>
                         <TD>{item.target}</TD>
@@ -158,26 +167,21 @@ export default function ProfilesPage() {
                         <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                         <TD>
                           <div className="flex justify-end gap-2 whitespace-nowrap">
-                            <ProfilePreview profile={item} />
-                            <LinkButton
-                              href={`/admin/profiles/${encodeURIComponent(item.id)}/edit`}
-                              variant="outline"
-                            >
-                              Edit
-                            </LinkButton>
-                            <LinkButton
-                              href={`/admin/profiles/new?from=${encodeURIComponent(item.id)}`}
-                              variant="outline"
-                            >
-                              Duplicate
-                            </LinkButton>
-                            <Button
-                              variant="destructive"
-                              onClick={() => onDelete(item.id)}
-                              disabled={deletingId === item.id}
-                            >
-                              Delete
+                            <Button variant="outline" onClick={(event) => { previewTrigger.current = event.currentTarget; setPreviewProfile(item); }}>
+                              Preview
                             </Button>
+                            <RowActions>
+                              <RowActionItem href={`/admin/profiles/new?from=${encodeURIComponent(item.id)}`}>
+                                Duplicate
+                              </RowActionItem>
+                              <RowActionItem
+                                destructive
+                                onSelect={() => void onDelete(item.id)}
+                                disabled={deletingId === item.id}
+                              >
+                                Delete
+                              </RowActionItem>
+                            </RowActions>
                           </div>
                         </TD>
                       </TR>
@@ -202,6 +206,12 @@ export default function ProfilesPage() {
           </div>
         </CardContent>
       </Card>
+      <ProfilePreview
+        profile={previewProfile}
+        open={previewProfile !== null}
+        onClose={() => setPreviewProfile(null)}
+        returnFocus={previewTrigger}
+      />
     </div>
   );
 }

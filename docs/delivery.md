@@ -177,6 +177,13 @@ days and prioritize the current Profile. Auto needs a recognizable client
 User-Agent. Fixed targets accept an empty value. The preview sends the
 selected value in its request body and leaves the saved Profile unchanged.
 
+Pull Logs displays request and generation times in the administrator's browser
+timezone. Date filters cover local calendar days, including daylight-saving
+changes. The client sends exact start-inclusive and end-exclusive instants;
+the control plane reads the intersecting UTC date partitions and filters by
+those instants. Storage timestamps remain UTC. Requests without explicit
+instants keep the API's UTC calendar-day behavior.
+
 The authenticated admin preview resolves a target and reads or refreshes
 subscription snapshots. When at least one input is available, it sends all
 authorized source descriptors and the usable contents to the Converter.

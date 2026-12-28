@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Template } from "@/modules/subscription/domain/entities";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
@@ -16,6 +15,7 @@ import {
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
+import { RowActionItem, RowActions } from "@/app/admin/_components/row-actions";
 import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
 
 type TemplateSortKey = "name" | "ref" | "enabled" | "updatedAt";
@@ -114,13 +114,15 @@ export default function TemplatesPage() {
                         >
                           Edit
                         </LinkButton>
-                        <Button
-                          variant="destructive"
-                          onClick={() => onDelete(item.id)}
-                          disabled={deletingId === item.id}
-                        >
-                          Delete
-                        </Button>
+                        <RowActions>
+                          <RowActionItem
+                            destructive
+                            onSelect={() => void onDelete(item.id)}
+                            disabled={deletingId === item.id}
+                          >
+                            Delete
+                          </RowActionItem>
+                        </RowActions>
                       </div>
                     </TD>
                   </TR>

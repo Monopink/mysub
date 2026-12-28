@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import type { PullLogEntry } from "@/modules/subscription/domain/entities";
+import type { PullDiagnostic, PullLogEntry } from "@/modules/subscription/domain/entities";
 import { Button } from "@/components/ui/button";
 import { TD, TR } from "@/components/ui/table";
 import { formatAlias } from "@/app/admin/_lib/format-alias";
 import { cn } from "@/lib/utils";
+import { localTimestamp } from "@/app/admin/_lib/local-time";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
@@ -122,6 +123,7 @@ function DetailField({
   wide?: boolean;
   monospace?: boolean;
 }) {
+  if (!value) return null;
   return (
     <div className={cn("min-w-0", wide && "sm:col-span-2")}>
       <dt className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--muted-foreground)]">
@@ -140,6 +142,38 @@ function DetailField({
   );
 }
 
+function SourceTable({ sources }: { sources: NonNullable<PullDiagnostic["sources"]> }) {
+  return (
+    <div className="min-w-0 sm:col-span-2">
+      <dt className="mb-2 text-xs font-medium text-[var(--muted-foreground)]">Sources</dt>
+      <dd className="overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead><tr className="border-b border-[var(--border)]"><th className="py-2 pr-4">Source</th><th className="py-2 pr-4">Status</th><th className="py-2">Nodes</th></tr></thead>
+          <tbody>{sources.map(source => (
+            <tr key={source.id} className="border-b border-[var(--border)] last:border-0">
+              <td className="py-2 pr-4"><span className="font-medium">{source.name || source.id}</span><span className="ml-2 text-[var(--muted-foreground)]">{source.id}</span></td>
+              <td className="py-2 pr-4">{source.status}</td><td className="py-2">{source.nodes ?? "—"}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </dd>
+    </div>
+  );
+}
+
+function DetailSection({ title, children, collapsed = false }: {
+  title: string;
+  children: React.ReactNode;
+  collapsed?: boolean;
+}) {
+  return (
+    <details open={!collapsed} className="rounded-lg border border-[var(--border)] bg-[var(--card)]">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{title}</summary>
+      <dl className="grid min-w-0 gap-x-6 gap-y-4 border-t border-[var(--border)] p-4 sm:grid-cols-2">{children}</dl>
+    </details>
+  );
+}
+
 export function PullLogRow({
   item,
   expanded,
@@ -151,7 +185,6 @@ export function PullLogRow({
 }) {
   const detailsId = useId();
   const diagnostic = item.diagnostic;
-  const sourceDetails = diagnostic?.generatedSources ?? diagnostic?.sources;
   const pullLog = item as typeof item & {
     resource?: string | null;
     tsMs?: number;
@@ -164,11 +197,11 @@ export function PullLogRow({
   const timestampUtc = Number.isFinite(timestampMs)
     ? date.toISOString()
     : item.ts;
-  const generatedAtUtc =
+  const generatedAtLocal =
     typeof diagnostic?.generatedAtMs === "number" &&
     Number.isFinite(diagnostic.generatedAtMs)
-      ? new Date(diagnostic.generatedAtMs).toISOString()
-      : "Not recorded";
+      ? localTimestamp(diagnostic.generatedAtMs)
+      : "";
   const aliasAtDownload = formatAlias(item.alias, item.aliasDescription);
   const aliasLabel = formatAlias(
     item.alias,
@@ -194,12 +227,12 @@ export function PullLogRow({
         <TD>
           <time
             dateTime={timestampUtc}
-            title={timestampUtc}
+            title={localTimestamp(timestampMs)}
             className="block whitespace-nowrap text-xs leading-5 tabular-nums"
           >
-            <span className="block">{Number.isFinite(timestampMs) ? timestampUtc.slice(0, 10) : "Invalid timestamp"}</span>
+            <span className="block">{Number.isFinite(timestampMs) ? date.toLocaleDateString() : "Invalid timestamp"}</span>
             <span className="block text-[var(--muted-foreground)]">
-              {Number.isFinite(timestampMs) ? `${timestampUtc.slice(11, 23)} UTC` : "—"}
+              {Number.isFinite(timestampMs) ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23" }) : "—"}
             </span>
           </time>
         </TD>
@@ -275,10 +308,13 @@ export function PullLogRow({
       {expanded && (
         <TR id={detailsId} className="bg-[var(--muted)]/30">
           <TD colSpan={7} className="p-4">
-            <dl
+            <div
               aria-label={`Request details for ${item.alias}`}
-              className="grid max-w-full gap-x-6 gap-y-4 sm:grid-cols-2"
+              className="grid min-w-0 gap-3"
             >
+              <DetailSection title="Request and response">
+              <DetailField label="Time (local)" value={localTimestamp(timestampMs)} />
+              <DetailField label="Alias at download" value={aliasAtDownload} />
               <DetailField
                 label="Profile at download"
                 value={
@@ -308,8 +344,13 @@ export function PullLogRow({
                       : "Not recorded"
                 }
               />
-              <DetailField label="Request ID" value={item.requestId || "Not recorded"} monospace />
-              {diagnostic && (
+              <DetailField label="Resource" value={pullLog.resource || ""} monospace />
+              <DetailField label="Status" value={String(item.status)} />
+              <DetailField label="Latency" value={`${item.latencyMs.toLocaleString()} ms`} />
+              <DetailField label="Response size" value={`${item.resultBytes.toLocaleString()} bytes`} />
+              </DetailSection>
+              {diagnostic && (item.status >= 400 || item.error) && (
+                <DetailSection title="Failure diagnosis">
                 <>
                   <DetailField label="Error code" value={diagnostic.code} monospace />
                   <DetailField label="Error stage" value={diagnostic.stage} monospace />
@@ -317,7 +358,7 @@ export function PullLogRow({
                     label="Source position"
                     value={
                       diagnostic.sourceIndex === undefined
-                        ? "Not recorded"
+                        ? ""
                         : `${diagnostic.sourceGroup || "source"} #${diagnostic.sourceIndex}`
                     }
                   />
@@ -354,52 +395,45 @@ export function PullLogRow({
                       />
                     </>
                   )}
-                  <DetailField
-                    label="Forwarded rulesets"
-                    value={diagnostic.forwardedRulesets?.toString() ?? "Not recorded"}
-                  />
-                  {sourceDetails && (
-                    <DetailField
-                      label={diagnostic.generatedSources ? "Sources at generation" : "Sources"}
-                      value={sourceDetails
-                        .map((source) =>
-                          `${source.name || source.id || "Source"} · ${source.status || "unknown"} · ${source.nodes === undefined ? "nodes not recorded" : `${source.nodes} nodes`}`
-                        )
-                        .join("\n") || "No sources recorded"}
-                      wide
-                    />
-                  )}
-                  <DetailField label="Groups" value={diagnostic.groups?.toString() ?? "Not recorded"} />
-                  <DetailField label="Source cache" value={diagnostic.sourceCache || "Not recorded"} monospace />
+                  <DetailField label="Error" value={item.error || ""} copy wide monospace />
+                </>
+                </DetailSection>
+              )}
+              {diagnostic && (
+                <>
+                <DetailSection title="Sources and cache · this request">
+                  <DetailField label="Source cache" value={diagnostic.sourceCache || ""} monospace />
+                  <DetailField label="Output cache" value={diagnostic.outputCache || ""} monospace />
+                  <DetailField label="Partial result" value={diagnostic.partial === undefined ? "" : diagnostic.partial ? "Yes" : "No"} />
+                  <DetailField label="Groups" value={diagnostic.groups?.toString() ?? ""} />
+                  <DetailField label="Forwarded rulesets" value={diagnostic.forwardedRulesets?.toString() ?? ""} />
+                  {diagnostic.sources && <SourceTable sources={diagnostic.sources} />}
+                </DetailSection>
+                {(diagnostic.generationId || generatedAtLocal || diagnostic.generatedSources || diagnostic.generatedSourceCache) && (
+                <DetailSection title="Original generation" collapsed>
                   {diagnostic.generatedSourceCache && (
                     <DetailField label="Source cache at generation" value={diagnostic.generatedSourceCache} monospace />
                   )}
-                  <DetailField label="Output cache" value={diagnostic.outputCache || "Not recorded"} monospace />
-                  <DetailField label="Generation ID" value={diagnostic.generationId || "Not recorded"} monospace />
+                  <DetailField label="Generation ID" value={diagnostic.generationId || ""} monospace />
                   <DetailField
-                    label="Generated at (UTC)"
-                    value={generatedAtUtc}
+                    label="Generated at (local)"
+                    value={generatedAtLocal}
                     monospace
                   />
-                  <DetailField label="Generation elapsed" value={diagnostic.elapsedMs === undefined ? "Not recorded" : `${diagnostic.elapsedMs} ms`} />
-                  <DetailField label="Partial result" value={diagnostic.partial === undefined ? "Not recorded" : diagnostic.partial ? "Yes" : "No"} />
+                  <DetailField label="Generation elapsed" value={diagnostic.elapsedMs === undefined ? "" : `${diagnostic.elapsedMs} ms`} />
+                  {diagnostic.generatedSources && <SourceTable sources={diagnostic.generatedSources} />}
+                </DetailSection>
+                )}
                 </>
               )}
-              <DetailField label="Resource" value={pullLog.resource || "Not recorded"} monospace />
-              <DetailField label="Alias at download" value={aliasAtDownload} />
+              {item.error && !diagnostic && <DetailSection title="Failure"><DetailField label="Error" value={item.error} copy wide monospace /></DetailSection>}
+              <DetailSection title="User-Agent and request identifiers" collapsed>
               <DetailField label="IP" value={item.ip} copy monospace />
-              <DetailField label="Timestamp (UTC, ms)" value={timestampUtc} monospace />
-              <DetailField
-                label="Latency"
-                value={`${item.latencyMs.toLocaleString()} ms`}
-              />
-              <DetailField
-                label="Response size"
-                value={`${item.resultBytes.toLocaleString()} bytes`}
-              />
+              <DetailField label="Request ID" value={item.requestId || ""} copy monospace />
+              <DetailField label="Timestamp (UTC)" value={timestampUtc} copy monospace />
               <DetailField label="UA" value={item.ua} copy wide monospace />
-              <DetailField label="Error" value={item.error || ""} copy wide monospace />
-            </dl>
+              </DetailSection>
+            </div>
           </TD>
         </TR>
       )}

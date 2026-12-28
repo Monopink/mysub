@@ -37,7 +37,7 @@ export default async function AdminLayout({
   await ensureAdminPageAccess();
   return (
     <div className="min-h-screen">
-      <header className="border-b border-[var(--border)] bg-[var(--card)]">
+      <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--card)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <Link
             href="/admin/aliases"

@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Source } from "@/modules/subscription/domain/entities";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
@@ -16,10 +15,22 @@ import {
   LinkButton,
   PageTitle,
 } from "@/app/admin/_components/common";
-import { CacheAction } from "@/app/admin/_components/cache-action";
+import { CacheAction, SourceCacheStatus } from "@/app/admin/_components/cache-action";
+import { RowActionItem, RowActions } from "@/app/admin/_components/row-actions";
 import { nextTableSort, sortTableRows, type TableSortState } from "@/app/admin/_lib/table-sort";
 
 type SourceSortKey = "name" | "kind" | "input" | "enabled" | "updatedAt";
+
+function summarizeInput(value: string, kind: Source["kind"]): string {
+  try {
+    const url = new URL(value);
+    return kind === "subscription"
+      ? `${url.protocol}//${url.host}`
+      : `${url.protocol}••••`;
+  } catch {
+    return value.trim() ? `${kind} input ••••` : "—";
+  }
+}
 
 export default function SourcesPage() {
   const [items, setItems] = useState<Source[]>([]);
@@ -30,6 +41,7 @@ export default function SourcesPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const [cacheStatusVersions, setCacheStatusVersions] = useState<Record<string, number>>({});
   const sortedItems = useMemo(
     () => sortTableRows(items, sort.direction, (item) => item[sort.key]),
     [items, sort]
@@ -94,7 +106,7 @@ export default function SourcesPage() {
                   <SortableTH direction={sort.key === "kind" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "kind"))}>Kind</SortableTH>
                   <SortableTH direction={sort.key === "input" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "input"))}>Input</SortableTH>
                   <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
-                  <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
+                  <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Status</SortableTH>
                   <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
                 </TR>
               </THead>
@@ -104,16 +116,23 @@ export default function SourcesPage() {
                     <TD>
                       <div className="font-medium">{item.name}</div>
                       <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
-                    </TD>
-                    <TD>{item.kind}</TD>
-                    <TD className="max-w-sm break-all">
-                      <div>{item.input}</div>
                       {item.tags.length > 0 ? (
                         <div className="text-xs text-[var(--muted-foreground)]">{item.tags.join(", ")}</div>
                       ) : null}
                     </TD>
+                    <TD>{item.kind}</TD>
+                    <TD className="max-w-xs">
+                      <div className="max-w-56 truncate">
+                        {summarizeInput(item.input, item.kind)}
+                      </div>
+                    </TD>
                     <TD>{item.enabled ? "yes" : "no"}</TD>
-                    <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
+                    <TD>
+                      <div className="text-xs" title={new Date(item.updatedAt).toLocaleString()}>
+                        Updated {new Date(item.updatedAt).toLocaleDateString()}
+                      </div>
+                      {item.kind === "subscription" ? <SourceCacheStatus id={item.id} refreshKey={cacheStatusVersions[item.id] ?? 0} /> : <div className="text-xs text-[var(--muted-foreground)]">Last fetched —</div>}
+                    </TD>
                     <TD>
                       <div className="flex justify-end gap-2 whitespace-nowrap">
                         <LinkButton
@@ -126,15 +145,22 @@ export default function SourcesPage() {
                             scope="source"
                             id={item.id}
                             label={item.kind === "subscription" ? "Refresh" : "Invalidate"}
-                            showLastSuccess
+                            onComplete={() => {
+                              setCacheStatusVersions((current) => ({
+                                ...current,
+                                [item.id]: (current[item.id] ?? 0) + 1,
+                              }));
+                            }}
                           />
-                        <Button
-                          variant="destructive"
-                          onClick={() => onDelete(item.id)}
-                          disabled={deletingId === item.id}
-                        >
-                          Delete
-                        </Button>
+                        <RowActions>
+                          <RowActionItem
+                            destructive
+                            onSelect={() => void onDelete(item.id)}
+                            disabled={deletingId === item.id}
+                          >
+                            Delete
+                          </RowActionItem>
+                        </RowActions>
                       </div>
                     </TD>
                   </TR>

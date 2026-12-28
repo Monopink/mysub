@@ -134,3 +134,26 @@ test("requires admin authorization before reading any pull logs", async () => {
   assert.equal(response.status, 401);
   assert.deepEqual(route.datesRead, []);
 });
+
+test("local calendar range reads adjacent UTC partitions and excludes the next local day", async () => {
+  const route = await loadRoute();
+  route.storedLogs.set("2026-12-26", [
+    log("2026-12-26T14:59:59.999Z"),
+    log("2026-12-26T15:00:00.000Z"),
+  ]);
+  route.storedLogs.set("2026-12-27", [
+    log("2026-12-27T14:59:59.999Z"),
+    log("2026-12-27T15:00:00.000Z"),
+  ]);
+  const query = new URLSearchParams({
+    dateFrom: "2026-12-27", dateTo: "2026-12-27",
+    fromMs: String(Date.parse("2026-12-26T15:00:00Z")),
+    toMs: String(Date.parse("2026-12-27T15:00:00Z")),
+  });
+  const response = await route.GET(new Request(`https://control.example/api/admin/logs/pulls?${query}`));
+  assert.equal(response.status, 200);
+  assert.deepEqual(route.datesRead, ["2026-12-26", "2026-12-27"]);
+  assert.deepEqual((await response.json()).items.map(entry => entry.ts), [
+    "2026-12-27T14:59:59.999Z", "2026-12-26T15:00:00.000Z",
+  ]);
+});

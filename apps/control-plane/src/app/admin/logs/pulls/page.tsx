@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,11 +20,12 @@ import {
 import { nextTableSort, type TableSortState } from "@/app/admin/_lib/table-sort";
 import { InlineError, PageTitle } from "@/app/admin/_components/common";
 import { PullLogRow } from "./_components/pull-log-row";
+import { localDateInput, localDateRange } from "@/app/admin/_lib/local-time";
 
 function dateOnly(offsetDays = 0): string {
   const date = new Date();
-  date.setUTCDate(date.getUTCDate() + offsetDays);
-  return date.toISOString().slice(0, 10);
+  date.setDate(date.getDate() + offsetDays);
+  return localDateInput(date);
 }
 
 const schema = z.object({
@@ -48,6 +49,7 @@ const DEFAULT_FORM: FormValue = {
 };
 
 export default function PullLogsPage() {
+  const [timezone, setTimezone] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<PullLogsResponse | null>(null);
@@ -64,6 +66,13 @@ export default function PullLogsPage() {
     defaultValues: DEFAULT_FORM,
   });
 
+  useEffect(() => {
+    const defaults = { ...DEFAULT_FORM, dateFrom: dateOnly(-1), dateTo: dateOnly(0) };
+    form.reset(defaults);
+    setAppliedFilter(defaults);
+    setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }, [form]);
+
   async function load(
     nextOffset = 0,
     filters = form.getValues(),
@@ -76,6 +85,7 @@ export default function PullLogsPage() {
       const response = await listPullLogs({
         dateFrom: value.dateFrom,
         dateTo: value.dateTo,
+        ...localDateRange(value.dateFrom, value.dateTo),
         alias: value.alias.trim() || undefined,
         status: value.status.trim() || undefined,
         hideUnmatched: value.hideUnmatched,
@@ -118,6 +128,9 @@ export default function PullLogsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Filters</CardTitle>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Dates and times use your browser timezone{timezone ? ` · ${timezone}` : ""}
+          </p>
         </CardHeader>
         <CardContent>
           <form
@@ -179,11 +192,12 @@ export default function PullLogsPage() {
                 variant="outline"
                 disabled={loading}
                 onClick={() => {
-                  form.reset(DEFAULT_FORM);
+                  const defaults = { ...DEFAULT_FORM, dateFrom: dateOnly(-1), dateTo: dateOnly(0) };
+                  form.reset(defaults);
                   setResult(null);
                   setError("");
                   setOffset(0);
-                  setAppliedFilter(DEFAULT_FORM);
+                  setAppliedFilter(defaults);
                   setExpandedIndex(null);
                 }}
               >

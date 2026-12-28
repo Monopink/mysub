@@ -221,6 +221,8 @@ export type PullLogSortField = "ts" | "alias" | "clientName" | "status" | "laten
 export async function listPullLogs(params: {
   dateFrom: string;
   dateTo: string;
+  fromMs?: number;
+  toMs?: number;
   alias?: string;
   status?: string;
   hideUnmatched?: boolean;
@@ -232,6 +234,8 @@ export async function listPullLogs(params: {
   const query = new URLSearchParams();
   query.set("dateFrom", params.dateFrom);
   query.set("dateTo", params.dateTo);
+  if (params.fromMs !== undefined) query.set("fromMs", String(params.fromMs));
+  if (params.toMs !== undefined) query.set("toMs", String(params.toMs));
   if (params.alias) {
     query.set("alias", params.alias);
   }

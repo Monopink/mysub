@@ -5,7 +5,7 @@ import { getSubscriptionService } from "@/modules/subscription/interface/contain
 import { requireAdminAccess } from "@/modules/subscription/interface/adminAuth";
 
 function fail(message: string, status = 400, details: unknown = null): NextResponse {
-  return NextResponse.json({ error: message, details }, { status });
+  return NextResponse.json({ error: message, details }, { status, headers: { "cache-control": "private, no-store" } });
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -128,6 +128,20 @@ export async function GET(request: Request) {
       );
     }
 
+    const fromMsRaw = url.searchParams.get("fromMs");
+    const toMsRaw = url.searchParams.get("toMs");
+    const rangeStartMs = fromMsRaw === null ? rangeFrom.getTime() : Number(fromMsRaw);
+    const rangeEndExclusiveMs = toMsRaw === null ? rangeTo.getTime() + DAY_MS : Number(toMsRaw);
+    if ((fromMsRaw === null) !== (toMsRaw === null) ||
+        fromMsRaw === "" || toMsRaw === "" ||
+        !Number.isSafeInteger(rangeStartMs) || !Number.isSafeInteger(rangeEndExclusiveMs) ||
+        Math.abs(rangeStartMs - rangeFrom.getTime()) > DAY_MS ||
+        Math.abs(rangeEndExclusiveMs - (rangeTo.getTime() + DAY_MS)) > DAY_MS ||
+        rangeEndExclusiveMs <= rangeStartMs ||
+        rangeEndExclusiveMs - rangeStartMs > (MAX_DATE_RANGE_DAYS + 1) * DAY_MS) {
+      return fail("invalid time range", 400, "fromMs/toMs must describe the selected local date range");
+    }
+
     let statusFilter: number | null = null;
     if (statusRaw) {
       const parsed = Number.parseInt(statusRaw, 10);
@@ -139,13 +153,14 @@ export async function GET(request: Request) {
 
     const svc = getSubscriptionService();
 
-    const dates = datesInRange(rangeFrom, rangeTo);
+    const dates = datesInRange(
+      new Date(Math.floor(rangeStartMs / DAY_MS) * DAY_MS),
+      new Date(Math.floor((rangeEndExclusiveMs - 1) / DAY_MS) * DAY_MS),
+    );
     const [chunks, aliases] = await Promise.all([
       Promise.all(dates.map((date) => svc.listPullLogsByDate(date))),
       svc.listAliases(),
     ]);
-    const rangeStartMs = rangeFrom.getTime();
-    const rangeEndExclusiveMs = rangeTo.getTime() + DAY_MS;
     const logsInRange = chunks
       .flat()
       .filter((log) => {
@@ -175,7 +190,7 @@ export async function GET(request: Request) {
       sortBy: sortByRaw,
       sortDirection: sortDirectionRaw,
       ...page,
-    });
+    }, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
     return fail("failed to list pull logs", 500, String(error));
   }

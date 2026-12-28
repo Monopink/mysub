@@ -23,6 +23,7 @@ import {
 } from "@/app/admin/_lib/api";
 import { Modal } from "@/app/admin/_components/modal";
 import { CacheAction } from "@/app/admin/_components/cache-action";
+import { RowActionItem, RowActions } from "@/app/admin/_components/row-actions";
 import {
   InlineError,
   LinkButton,
@@ -237,7 +238,9 @@ export default function AliasesPage() {
                       <TD className="max-w-xs [overflow-wrap:anywhere]">{item.alias}</TD>
                       <TD className="max-w-xs [overflow-wrap:anywhere]">{item.description || "—"}</TD>
                       <TD>
-                        <div className="font-medium">{profile?.name ?? item.profileId}</div>
+                        {profile ? (
+                          <LinkButton href={`/admin/profiles/${encodeURIComponent(profile.id)}/edit`} variant="ghost" className="h-auto px-0 py-0 font-medium">{profile.name}</LinkButton>
+                        ) : <div className="font-medium">{item.profileId}</div>}
                         {profile ? (
                           <div className="text-xs text-[var(--muted-foreground)]">
                             {configNamesById.get(profile.templateId) ?? profile.templateId}
@@ -273,25 +276,17 @@ export default function AliasesPage() {
                           <Button variant="outline" onClick={() => openEdit(item)}>
                             Edit
                           </Button>
-                          <CacheAction scope="alias" id={item.alias} label="Clear cache" />
-                          <LinkButton href={`/admin/aliases/${encodeURIComponent(item.alias)}/advanced`} variant="outline">
-                            Advanced
-                          </LinkButton>
-                          {profile ? (
-                            <LinkButton
-                              href={`/admin/profiles/${encodeURIComponent(profile.id)}/edit`}
-                              variant="outline"
+                          <RowActions>
+                            <CacheAction scope="alias" id={item.alias} label="Clear cache" menuItem />
+                            <RowActionItem href={`/admin/aliases/${encodeURIComponent(item.alias)}/advanced`}>Advanced</RowActionItem>
+                            <RowActionItem
+                              destructive
+                              onSelect={() => void onDelete(item.alias)}
+                              disabled={deletingAlias === item.alias}
                             >
-                              Profile
-                            </LinkButton>
-                          ) : null}
-                          <Button
-                            variant="destructive"
-                            onClick={() => onDelete(item.alias)}
-                            disabled={deletingAlias === item.alias}
-                          >
-                            Delete
-                          </Button>
+                              Delete
+                            </RowActionItem>
+                          </RowActions>
                         </div>
                       </TD>
                     </TR>
