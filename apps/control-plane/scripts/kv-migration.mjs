@@ -92,32 +92,6 @@ export function createMigrationPlan(entries, mapping) {
       if (!sources.has(id)) fail(`profile ${profile.value.id} references missing source:${id}`);
     }
     const templateRef = scenario.templateRef.trim();
-    const roleAwareScenario = [
-      "embedded://base/config/personal.ini",
-      "embedded://base/config/shared.ini",
-    ].includes(templateRef);
-    if (roleAwareScenario) {
-      let enabledPrimaryCount = 0;
-      for (const id of sourceIds) {
-        const { kind, tags, enabled } = sources.get(id);
-        const primary = tags.includes("primary");
-        const backup = tags.includes("backup");
-        if (kind === "node") {
-          if (primary || backup) {
-            fail(`node source ${id} in ${profile.value.id} cannot have primary/backup role tags`);
-          }
-          continue;
-        }
-        if (enabled === false) continue;
-        if (primary === backup) {
-          fail(`enabled subscription source ${id} in ${profile.value.id} requires exactly one primary or backup tag`);
-        }
-        if (primary) enabledPrimaryCount += 1;
-      }
-      if (profile.value.enabled !== false && enabledPrimaryCount === 0) {
-        fail(`enabled Personal/Shared profile ${profile.value.id} requires at least one enabled primary subscription`);
-      }
-    }
     if (typeof profile.value.templateId !== "string") {
       fail(`profile ${profile.value.id} has no templateId`);
     }

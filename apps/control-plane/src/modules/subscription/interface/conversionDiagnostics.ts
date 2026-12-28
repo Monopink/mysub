@@ -13,7 +13,6 @@ const errorMessages: Record<SubscriptionErrorCode, string> = {
   TARGET_RESOLUTION_FAILED: "Target resolution failed",
   NO_ENABLED_SOURCES: "No enabled sources are configured",
   INVALID_SOURCE_LINK: "Source link format is invalid",
-  INVALID_SOURCE_ROLE: "Source must have exactly one configured role tag",
   SOURCE_FETCH_FAILED: "Source could not be reached",
   SOURCE_HTTP_ERROR: "Source returned an HTTP error",
   SOURCE_CONTENT_INVALID: "Source content could not be parsed",

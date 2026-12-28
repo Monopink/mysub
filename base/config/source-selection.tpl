@@ -1,4 +1,3 @@
-source_role_tags=primary,backup
 node_drop_pool=excluded
 node_pool=excluded`!!ORIGINAL=(?i).*(到期时间|剩余流量|重要提示|官网|资源服).*
 node_pool=individual`!!SOURCE_KIND=^node$
@@ -6,6 +5,7 @@ node_pool=media`!!ORIGINAL=(?i).*(仅限.*emby|emby.*仅限|only.*emby|emby.*onl
 node_pool=backup`!!SOURCE_TAG=^backup$
 node_pool=backup`!!SOURCE_TAG=^primary$`!!NUMBER_GT=2:.*?(\d+(?:\.\d+)?)x.*
 node_pool=primary`!!SOURCE_TAG=^primary$
+node_pool=unassigned`.*
 
 ; Prefer every explicit region name over all flag-only matches.
 node_region=hk`!!ORIGINAL=(?i).*(香港|hong kong).*

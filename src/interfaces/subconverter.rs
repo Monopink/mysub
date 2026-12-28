@@ -622,7 +622,6 @@ impl ConversionError {
                     }
                     SourceParseError::ScriptUnsupported => ("SOURCE_UNSUPPORTED", "parse", None),
                     SourceParseError::InvalidLink => ("INVALID_SOURCE_LINK", "parse", None),
-                    SourceParseError::InvalidSourceRole => ("INVALID_SOURCE_ROLE", "parse", None),
                 };
                 Some((
                     code,
@@ -998,14 +997,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     let mut main_source_sub_infos: Vec<Option<String>> = Vec::new();
     let global = Arc::clone(&Settings::current());
 
-    if let Err(position) = config.node_policy.validate_sources(&config.managed_sources) {
-        return Err(ConversionError::Source {
-            group: SourceGroup::Main,
-            position,
-            reason: SourceParseError::InvalidSourceRole,
-        });
-    }
-
     info!(
         "Processing subscription conversion request to {}",
         config.target.to_str()
@@ -1057,7 +1048,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         };
     for (index, (input, managed)) in inputs.enumerate() {
         // The control plane can supply the identity of an unavailable source.
-        // Its role has already been checked, so only node parsing is skipped.
         if managed.is_some_and(|source| {
             source.kind == SourceKind::Subscription
                 && source.input.is_empty()

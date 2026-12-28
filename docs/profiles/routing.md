@@ -2,12 +2,14 @@
 
 ## Source Pools and Regions
 
-Personal and Shared classify managed sources through the common
-[`source-selection.tpl`](../../base/config/source-selection.tpl). Each
-subscription must have exactly one configured role tag. Single-node sources
-use the `individual` pool and do not need a role. Classification is first
-match: excluded notice entries, individual nodes, Emby-only entries, backup
-sources, primary entries over 2x, then the remaining primary entries.
+Personal and Shared use [`source-selection.tpl`](../../base/config/source-selection.tpl)
+to group nodes from the Profile's enabled sources. `primary` and `backup`
+are optional grouping tags. After excluding notice entries, the first match
+wins. Single-node sources stay in `individual` regardless of tags. Emby-only
+subscription entries go to the media pool. `backup` takes precedence when
+both tags are present. `primary` entries over 2x go to the backup pool and
+the rest go to the primary pool. Other subscription nodes remain available
+through Manual without being assigned either tag.
 
 Region classification uses the original node name and is first match. The
 all-region text rules run before any flag-only rule. Within the text rules,
@@ -19,11 +21,13 @@ Traffic groups require the primary pool and the `69yun` source tag; Special
 groups require the backup pool and `yiyuan`. Global and Overseas also include
 single-node sources directly.
 
-Global and Overseas place the required Main Fallback first. Their first
-effective path stays in Primary when the converter prunes empty regional,
-Traffic, and Special groups and their references. Backup remains a manual
-choice. Empty selector fields select no nodes. Business selectors add direct
-members from Primary, with region restrictions for TikTok and Taiwan.
+Global and Overseas default to Main Fallback when the primary pool has
+eligible nodes. Otherwise the converter omits the empty groups and Manual
+becomes the first choice. Manual includes every eligible node and must have
+a usable proxy. This choice happens at generation time. A failed health
+check on the device does not switch a primary group to the backup pool.
+Empty selector fields select no nodes. Business selectors add direct members
+from Primary, with region restrictions for TikTok and Taiwan.
 
 ## Shared Policy
 

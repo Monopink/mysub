@@ -1,6 +1,6 @@
 {% import "embedded://base/policy/render.tpl" as policy %}
 {% set native_policy_keys = [
-    "global", "overseas", "domestic", "block", "manual", "individual", "ai",
+    "global", "overseas", "domestic", "block", "manual", "ai",
     "tiktok_shop", "tiktok", "telegram", "social", "google", "crypto_exchanges",
     "spotify", "youtube", "onedrive", "microsoft", "icloud_private_relay",
     "apple", "paypal", "taiwan", "provider_restricted_sites", "ip_attribution",
@@ -19,7 +19,7 @@ reserve_node_name={{ policy.name(key) }}
 {% endfor %}
 {% if source_selection_enabled | default(false) %}
 {% include "embedded://base/config/source-selection.tpl" %}
-require_proxy_group={{ policy.name("main_fallback") }}
+require_proxy_group={{ policy.name("manual") }}
 {% endif %}
 enable_rule_generator=false
 quanx_rule_base={{ quanx_rule_base }}
@@ -30,6 +30,7 @@ quanx_resource=backup`!!POOL=^backup$
 quanx_resource=individual`!!POOL=^individual$
 quanx_resource=media`!!POOL=^media$&&!!SOURCE_TAG=^maoxiong$
 quanx_resource=media-other`!!POOL=^media$&&!!NOT_SOURCE_TAG=^maoxiong$
+quanx_resource=unassigned`!!POOL=^unassigned$
 {% endif %}
 {% for key in excluded_native_policies %}
 exclude_proxy_group={{ policy.name(key) }}

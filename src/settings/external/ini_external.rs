@@ -147,8 +147,6 @@ impl IniExternalSettings {
             "reserve_node_name" => self.node_policy.reserved_names.push(value.to_owned()),
             "node_region" => self.node_policy.regions.push(value.to_owned()),
             "node_drop_pool" => self.node_policy.drop_pools.push(value.to_owned()),
-            "source_role_tags" => self.node_policy.source_roles = value.split(',').map(str::trim)
-                .filter(|tag| !tag.is_empty()).map(str::to_owned).collect(),
             "require_proxy_group" => self.required_proxy_groups.push(value.to_owned()),
             "emoji" => {
                 self.emojis.push(value.to_string());

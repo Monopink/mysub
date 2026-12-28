@@ -1,7 +1,7 @@
 {% import "embedded://base/policy/render.tpl" as policy %}
 [custom]
 {% include "embedded://base/config/source-selection.tpl" %}
-require_proxy_group={{ policy.name("main_fallback") }}
+require_proxy_group={{ policy.name("manual") }}
 exclude_proxy_group={{ policy.name("carrier_login") }}
 exclude_proxy_group={{ policy.name("icloud_private_relay") }}
 {% for key in excluded_policies %}

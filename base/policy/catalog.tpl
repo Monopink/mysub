@@ -4,7 +4,6 @@
     "domestic": {"en": "Domestic", "zh": "墙内", "icon": "Direct.png"},
     "block": {"en": "Block", "zh": "拦截", "icon": "Advertising.png"},
     "manual": {"en": "Manual", "zh": "手动选择", "icon": "Static.png"},
-    "individual": {"en": "Individual", "zh": "单节点", "icon": "Static.png"},
     "ai": {"en": "AI Services", "zh": "AI 服务", "icon": "ChatGPT.png"},
     "tiktok_shop": {"en": "TikTok Shop", "zh": "TikTokShop", "icon": "TikTok_1.png"},
     "tiktok": {"en": "TikTok", "icon": "TikTok_1.png"},

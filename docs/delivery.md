@@ -145,10 +145,13 @@ runtime logs and external log sinks also exclude full Alias and credentials.
 
 ## Managed sources and conversion errors
 
-Each Source has an explicit kind, input, and administrator tags. A Profile
-selects enabled sources in its saved order. The converter receives their
-stable IDs, kinds, tags and inputs in the Service Binding request body.
-Pull logs retain safe source metadata.
+Each Source has an explicit kind, input, and a list of administrator tags
+that may be empty. A Profile selects enabled sources in its saved order.
+The converter receives their stable IDs, kinds, tags and inputs in the
+Service Binding request body. Personal and Shared use `primary` and `backup`
+for [grouping](profiles/routing.md#source-pools-and-regions). Changing those
+tags can change groups and Quantumult X resource membership while preserving
+the set of eligible nodes. Pull logs retain safe source metadata.
 
 Select `subscription` to fetch an HTTP(S) URL. Select `node` to parse an
 HTTP(S), SOCKS5 or other supported proxy URI locally. A direct HTTP proxy can
@@ -159,13 +162,12 @@ the same parser for a no-store preview with protocol, address, port, an
 authentication indicator, TLS and a redacted remark. URI-like remarks are
 replaced as a whole, including when their URI delimiters are percent-encoded.
 
-The authenticated admin preview resolves a target, reads or refreshes
-subscription snapshots, and sends all authorized source descriptors and
-the usable source contents through the Converter's preview operation.
-Missing subscriptions still participate in role validation, which can
-identify the offending Source ID. Preview returns the resolved
-target and client, per-source status and source/eligible node counts, safe
-skip-reason counts, and group membership names. Names that resemble sensitive
+The authenticated admin preview resolves a target and reads or refreshes
+subscription snapshots. When at least one input is available, it sends all
+authorized source descriptors and the usable contents to the Converter.
+Preview returns the resolved target and client, each source's status and
+node counts before and after filtering, counts by skip reason, and group
+membership names. Names that resemble sensitive
 values are redacted. The response is private and `no-store`; preview does not
 write a final output-cache entry or alter one. Its `partial` flag reports
 whether every configured source was included in the preview conversion.

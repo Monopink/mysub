@@ -42,7 +42,7 @@ fn personal_and_shared_compose_distinct_scenarios_without_group_name_collisions(
 fn source_classification_is_ordered_and_region_groups_require_primary_pool() {
     let personal = render(include_str!("../base/config/personal.ini"), "clash");
     let selection = config_lines(&personal, "node_pool=");
-    assert_eq!(selection.len(), 6);
+    assert_eq!(selection.len(), 7);
     assert!(selection[0].starts_with("node_pool=excluded`"));
     assert!(selection[1].starts_with("node_pool=individual`"));
     assert!(selection[2].starts_with("node_pool=media`"));
@@ -50,9 +50,9 @@ fn source_classification_is_ordered_and_region_groups_require_primary_pool() {
     assert!(selection[3].starts_with("node_pool=backup`"));
     assert!(selection[4].contains("!!NUMBER_GT=2:"));
     assert!(selection[5].starts_with("node_pool=primary`"));
-    assert!(personal.contains("source_role_tags=primary,backup"));
+    assert!(selection[6].starts_with("node_pool=unassigned`"));
     assert!(personal.contains("node_drop_pool=excluded"));
-    assert!(personal.contains("require_proxy_group=Main Fallback"));
+    assert!(personal.contains("require_proxy_group=Manual"));
 
     let automatic = config_lines(&personal, "custom_proxy_group=")
         .into_iter()
@@ -120,7 +120,7 @@ fn personal_and_shared_entries_keep_their_expected_labels_and_nobase_omits_clien
     assert!(personal.contains("custom_proxy_group=Global`"));
     assert!(shared.contains("custom_proxy_group=墙外`"));
     assert!(nobase.contains("custom_proxy_group=Global`"));
-    assert!(nobase.contains("require_proxy_group=Main Fallback"));
+    assert!(nobase.contains("require_proxy_group=Manual"));
     for base in [
         "clash_rule_base=",
         "surge_rule_base=",
@@ -161,7 +161,7 @@ fn quanx_scenario_entries_keep_source_selection_configuration() {
 #[test]
 fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
     let resource_template = include_str!("../base/config/quanx-native.tpl");
-    for id in ["primary", "backup", "individual", "media", "media-other"] {
+    for id in ["primary", "backup", "individual", "media", "media-other", "unassigned"] {
         assert!(
             resource_template.contains(&format!("quanx_resource={id}`")),
             "missing Quantumult X resource {id}"
@@ -181,6 +181,8 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
     assert!(personal.contains("quanx_resource=primary`!!POOL=^primary$"));
     assert!(shared.contains("quanx_resource=primary`!!POOL=^primary$"));
     assert!(!apple_tv.contains("quanx_resource="));
+    assert!(!personal.contains("reserve_node_name=Individual"));
+    assert!(!shared.contains("reserve_node_name=单节点"));
     for name in ["Global", "Manual", "Main Fallback", "Backup Fallback"] {
         assert!(
             personal.contains(&format!("reserve_node_name={name}")),
@@ -196,6 +198,13 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
 
     let native = render(include_str!("../base/base/quanx-main.conf"), "quanx");
     assert!(!native.contains("{{"));
+    assert!(!native.contains("static=Individual,"));
+    let universal = render(include_str!("../base/base/quanx-universal.conf"), "quanx");
+    assert!(!universal.contains("static=单节点,"));
+    for name in ["墙外", "海外"] {
+        let group = config_lines(&universal, &format!("static={name},"));
+        assert!(group[0].contains("resource-tag-regex=^individual$"));
+    }
     let policy_lines = config_lines(&native, "static=");
     let selector = |line: &str| {
         line.split(", ")
@@ -230,8 +239,7 @@ fn quanx_native_resources_are_partitioned_only_for_personal_and_shared() {
         assert!(line.contains("resource-tag-regex=^primary$"), "{line}");
     }
     for (name, resource) in [
-        ("Manual", "^(primary|backup|individual|media|media-other)$"),
-        ("Individual", "^individual$"),
+        ("Manual", "^(primary|backup|individual|media|media-other|unassigned)$"),
         ("Maoxiong Emby", "^media$"),
         ("Backup Fallback", "^backup$"),
     ] {

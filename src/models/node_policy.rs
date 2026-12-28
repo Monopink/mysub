@@ -1,4 +1,3 @@
-use crate::parser::subparser::{ManagedSource, SourceKind};
 use crate::utils::matcher::NodeSelector;
 use crate::Proxy;
 
@@ -7,7 +6,6 @@ pub struct NodePolicy {
     pub pools: Vec<String>,
     pub regions: Vec<String>,
     pub drop_pools: Vec<String>,
-    pub source_roles: Vec<String>,
     pub quanx_resources: Vec<String>,
     pub reserved_names: Vec<String>,
 }
@@ -26,20 +24,6 @@ impl NodePolicy {
             }
         }
         Ok(resources)
-    }
-
-    pub fn validate_sources(&self, sources: &[ManagedSource]) -> Result<(), usize> {
-        if self.source_roles.is_empty() {
-            return Ok(());
-        }
-        for (position, source) in sources.iter().enumerate() {
-            if source.kind == SourceKind::Subscription
-                && self.source_roles.iter().filter(|role| source.tags.contains(role)).count() != 1
-            {
-                return Err(position + 1);
-            }
-        }
-        Ok(())
     }
 
     pub fn apply(&self, nodes: &mut Vec<Proxy>) -> Result<(), String> {

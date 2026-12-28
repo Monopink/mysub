@@ -469,7 +469,7 @@ export async function previewProfile(
     return context && loadSourceSnapshot(context, validateFetchedSubscription);
   }));
   const convert = sources.map((source, index) => managedSource(source, contexts[index]));
-  if (!convert.length) return failure("SOURCE_UNAVAILABLE", "fetch", 502);
+  if (!convert.some(hasSourceInput)) return failure("SOURCE_UNAVAILABLE", "fetch", 502);
   const response = await proxyConverter(request, buildConverterUrl("preview", profile, template, selection), {
     sources: convert, sourceUserAgent, preview: true,
   });
@@ -478,9 +478,6 @@ export async function previewProfile(
   if (code) return failure(code, "convert", 502);
   if (!response.ok) {
     const { pullDiagnostic } = conversionFailureFromHeaders(response.headers, convert);
-    if (pullDiagnostic.code !== "INVALID_SOURCE_ROLE" && !convert.some(hasSourceInput)) {
-      return failure("SOURCE_UNAVAILABLE", "fetch", 502);
-    }
     return failure(pullDiagnostic.code, pullDiagnostic.stage, aliasErrorStatus(response.status),
       pullDiagnostic.sourceId);
   }
@@ -730,13 +727,10 @@ async function deliver(
     error: conversionMessage(code),
     diagnostic: { code, stage: "fetch" },
   });
-  let delivery = current && managedSources.length
+  let delivery = current && managedSources.some(hasSourceInput)
     ? await fetchAndBuildResponse(request, sourceUserAgent, upstreamUrl, selected.conversionRevision,
         managedSources, options)
     : unavailable("SOURCE_UNAVAILABLE");
-  if (!managedSources.some(hasSourceInput) && delivery.diagnostic?.code !== "INVALID_SOURCE_ROLE") {
-    delivery = unavailable("SOURCE_UNAVAILABLE");
-  }
   if (!await generationCurrent(refreshed)) delivery = unavailable("SOURCE_UNAVAILABLE");
   const diagnostic: PullDiagnostic = {
     ...(delivery.diagnostic ?? { code: "CONVERSION_FAILED", stage: "convert" }),

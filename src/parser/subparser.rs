@@ -190,8 +190,6 @@ pub enum SourceParseError {
     InvalidEmbedded,
     #[error("source link has an unsupported format")]
     InvalidLink,
-    #[error("source must have exactly one configured role tag")]
-    InvalidSourceRole,
 }
 
 /// Transform of C++ addNodes function

@@ -63,11 +63,15 @@ exporter leaves the local section empty. `node_list_url` provides the
 node-only URL derived from the public Alias or standalone request. A base
 can use a resource tag to track nodes updated by the device.
 
-Personal and Shared Quantumult X profiles split managed nodes into `primary`,
-`backup`, `individual`, `media`, and `media-other` resources. The Manual policy
-includes every resource. `media` is reserved for the Maoxiong Emby policy;
+Personal and Shared Quantumult X profiles assign each eligible node to one
+resource. The Manual policy includes all of them. Global and Overseas also
+list nodes from the `individual` resource directly. Alongside `primary` and
+`backup`, `unassigned` carries ordinary subscription nodes with neither
+grouping tag. `media` is reserved for the Maoxiong Emby policy.
 `media-other` keeps other explicitly classified media nodes available for
-manual selection without adding them to that policy. Apple TV keeps its
+manual selection without adding them to that policy. The full profile links
+only nonempty resources. Refresh it after changing tags to pick up new
+resource URLs and changes to the available policies. Apple TV keeps its
 separate native resource behavior. Each native template reserves catalog
 policy names in its active language so node naming stays consistent across
 full and derived resource output.

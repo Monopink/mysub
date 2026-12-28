@@ -49,33 +49,38 @@ test("preflight requires explicit, exact source and scenario mappings before pro
     /source saved-b requires an explicit kind and string tags/
   );
   assert.throws(
-    () => createMigrationPlan(fixture(), { ...mapping, sources: { ...mapping.sources, "saved-b": { kind: "subscription", tags: [] } } }),
-    /enabled subscription source saved-b .*requires exactly one/
+    () => createMigrationPlan(fixture(), { ...mapping, sources: { ...mapping.sources, "saved-b": { kind: "subscription", tags: "backup" } } }),
+    /source saved-b requires an explicit kind and string tags/
   );
 });
 
-test("preflight rejects conflicting and node role tags after trimming", () => {
-  const conflicting = structuredClone(mapping);
-  conflicting.sources["saved-a"].tags = ["primary", " backup "];
-  assert.throws(
-    () => createMigrationPlan(fixture(), conflicting),
-    /enabled subscription source saved-a .*requires exactly one/
-  );
-
-  const taggedNode = structuredClone(mapping);
-  taggedNode.sources["saved-c"].tags = [" primary "];
-  assert.throws(
-    () => createMigrationPlan(fixture(), taggedNode),
-    /node source saved-c .*cannot have primary\/backup role tags/
-  );
+test("preflight accepts empty, arbitrary, backup-only, dual, and tagged node labels", () => {
+  const cases = [
+    { tags: [], expected: [] },
+    { tags: ["provider-a"], expected: ["provider-a"] },
+    { tags: ["primary"], expected: ["primary"] },
+    { tags: ["backup"], expected: ["backup"] },
+    { tags: ["primary", "backup"], expected: ["primary", "backup"] },
+  ];
+  for (const { tags, expected } of cases) {
+    const candidate = structuredClone(mapping);
+    candidate.sources["saved-a"].tags = tags;
+    candidate.sources["saved-c"].tags = [" primary "];
+    const plan = createMigrationPlan(fixture(), candidate);
+    const sources = new Map(plan.writes
+      .filter(({ key }) => key.startsWith("source:"))
+      .map(({ key, value }) => [key, value]));
+    assert.deepEqual(sources.get("source:saved-a").tags, expected);
+    assert.deepEqual(sources.get("source:saved-c").tags, ["primary"]);
+  }
 });
 
-test("preflight counts a repeated trimmed primary as one role and writes canonical tags", () => {
+test("preflight trims, drops empty labels, and de-duplicates in first-seen order", () => {
   const repeated = structuredClone(mapping);
-  repeated.sources["saved-a"].tags = [" primary ", "primary", " provider-a ", "", "provider-a"];
+  repeated.sources["saved-a"].tags = [" provider-a ", "primary", "", "provider-a", " backup "];
   const plan = createMigrationPlan(fixture(), repeated);
   assert.deepEqual(plan.writes.find(({ key }) => key === "source:saved-a").value.tags,
-    ["primary", "provider-a"]);
+    ["provider-a", "primary", "backup"]);
 });
 
 test("synthetic plan preserves IDs, ordering, Alias CA, and unrelated records while dropping legacy cache", () => {
@@ -100,12 +105,7 @@ test("synthetic plan preserves IDs, ordering, Alias CA, and unrelated records wh
   assert.deepEqual(fixture().find(({ key }) => key === "log:pull:2026-12-28:one").value, JSON.stringify({ alias: "phone" }));
 });
 
-test("backup is optional and generic external Profiles do not receive Personal/Shared role policy", () => {
-  const noBackupMapping = structuredClone(mapping);
-  noBackupMapping.sources["saved-b"].tags = ["primary"];
-  const noBackup = createMigrationPlan(fixture(), noBackupMapping);
-  assert.equal(noBackup.toSchema, "2.0.0");
-
+test("preflight preserves tag values for embedded and external templates", () => {
   const genericMapping = structuredClone(mapping);
   genericMapping.scenarios["prof-main"].templateRef = "https://example.invalid/custom.ini";
   genericMapping.scenarios["prof-universal"].templateRef = "https://example.invalid/other.ini";

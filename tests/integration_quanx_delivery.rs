@@ -269,7 +269,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         managed_sources: partitioned.managed_sources[1..].to_vec(),
         ..partitioned
     };
-    assert_ne!(
+    assert_eq!(
         sub_process(Some("https://sub.example/phone".into()), backup_only)
             .await.unwrap().status_code,
         200

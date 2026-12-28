@@ -77,18 +77,18 @@ npm run kv:migration -- apply --plan D:\secure\mysub-v2-plan.json --out D:\secur
 Inspect the plan and `verify.json` against the backup and the approved mapping.
 The preflight stops on missing or extra source IDs, missing or extra profile
 scenario mappings, ambiguous shared-template mappings, unknown source kinds,
-missing inputs, broken Profile-to-Template/Source references, or invalid
-Personal/Shared source roles. Preflight trims tags, drops empty tags and
-deduplicates them before validating roles. The plan writes those same tags.
-For each enabled subscription referenced by a
-Personal or Shared Profile, its explicit tags must contain exactly one of
-`primary` and `backup`; an enabled Profile requires at least one enabled
-primary. Backup is optional. Node sources carry neither role; disabled
-subscriptions keep their Profile references and do not need an active role.
-Other Profile types receive no Personal/Shared role policy. `01-data-put.json`
-contains converted Source and Template records. `02-version-put.json` contains
-the `meta:version` marker and must be applied last. Existing legacy cache keys
-are left in place; the V2 output namespace does not read them.
+missing inputs, or broken Profile-to-Template/Source references. Source tags
+may be empty or contain any labels, including on node sources. Preflight trims
+tags, drops empty values, and removes duplicates while preserving the first
+occurrence; the plan writes those normalized tags without assigning roles.
+Personal and Shared use `primary` and `backup` as optional grouping labels in
+their configuration. The existing QuanX partition contract, including
+`unassigned`, is documented in
+[Configuration Composition](configs.md#quantumult-x); migration does not
+assign that classification. `01-data-put.json` contains converted Source and
+Template records. `02-version-put.json` contains the `meta:version` marker and
+must be applied last. Existing legacy cache keys are left in place; the V2
+output namespace does not read them.
 
 ## Deploy and migrate during maintenance
 

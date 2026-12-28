@@ -1040,7 +1040,7 @@ test("source authentication failure prevents a stale rendered Alias output from 
   const rejected = await app.request();
   assert.equal(rejected.status, 500);
   assert.notEqual(await rejected.text(), "previous rendered output");
-  assert.equal(app.conversions, 3, "source identities reach role validation even without snapshots");
+  assert.equal(app.conversions, 1, "delivery skips conversion when no source has usable input");
   assert.equal(app.sourceFetches, 3);
   assert.equal(outputEntries(app).length, 1);
   const logs = await app.logs();
@@ -1091,7 +1091,18 @@ test("invalidating a single-node Source regenerates its cached Alias output", as
   assert.equal(app.sourceFetches, 0);
 });
 
-test("unavailable source metadata reaches role validation and diagnostics identify the source", async () => {
+test("changing Source tags invalidates cached Alias output", async () => {
+  const resolved = createResolved();
+  const app = setup({ resolved });
+  assert.equal((await app.request()).status, 200);
+  assert.equal((await app.request()).status, 200);
+  assert.equal(app.conversions, 1);
+  resolved.sources[0].tags = ["changed-group"];
+  assert.equal((await app.request()).status, 200);
+  assert.equal(app.conversions, 2);
+});
+
+test("partial delivery and preview succeed with one unavailable source without caching", async () => {
   const resolved = createResolved();
   resolved.sources.push({
     ...resolved.sources[0], id: "unavailable-source", tags: [], input: "https://unavailable.example/list",
@@ -1105,22 +1116,64 @@ test("unavailable source metadata reaches role validation and diagnostics identi
       assert.equal(managed.sources[1].id, "unavailable-source");
       assert.equal(managed.sources[1].input, "");
       assert.equal(managed.sources[1].subscription, undefined);
-      return new Response(null, { status: 422, headers: {
-        "x-sub-error-code": "INVALID_SOURCE_ROLE", "x-sub-error-stage": "parse",
-        "x-sub-error-source-group": "main", "x-sub-error-source-index": "2",
-      } });
+      return managed.preview
+        ? Response.json({ summary: { sourceNodes: { airport: 4 }, eligibleNodes: { airport: 3 } } })
+        : new Response("partial output");
     },
   });
   const response = await app.request();
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "partial output");
+  assert.equal((await app.logs())[0].diagnostic.partial, true);
+  const preview = await app.previewProfile(
+    new Request("https://admin.example/preview"), { ...resolved.profile, target: "clash" },
+    resolved.template, resolved.sources,
+  );
+  assert.equal(preview.status, 200);
+  const previewBody = await preview.json();
+  assert.equal(previewBody.partial, true);
+  assert.equal(previewBody.sources[1].status, "missing");
+  assert.equal(outputEntries(app).length, 0);
+});
+
+test("source conversion diagnostics still identify the failed available source", async () => {
+  const app = setup({
+    convert: async () => new Response(null, { status: 422, headers: {
+      "x-sub-error-code": "SOURCE_CONTENT_INVALID", "x-sub-error-stage": "parse",
+      "x-sub-error-source-group": "main", "x-sub-error-source-index": "1",
+    } }),
+  });
+  const response = await app.request();
   assert.equal(response.status, 422);
-  assert.equal(await response.text(), "");
-  assert.equal((await app.logs())[0].diagnostic.sourceId, "unavailable-source");
+  const log = (await app.logs())[0];
+  assert.equal(log.diagnostic.code, "SOURCE_CONTENT_INVALID");
+  assert.equal(log.diagnostic.sourceId, "airport");
+  const resolved = createResolved();
   const preview = await app.previewProfile(
     new Request("https://admin.example/preview"), { ...resolved.profile, target: "clash" },
     resolved.template, resolved.sources,
   );
   assert.equal(preview.status, 422);
-  assert.equal((await preview.json()).sourceId, "unavailable-source");
+  assert.equal((await preview.json()).sourceId, "airport");
+});
+
+test("delivery and preview skip conversion when every source lacks usable input", async () => {
+  const app = setup({
+    sourceFetch: async () => new Response("", { status: 503 }),
+    convert: async () => {
+      throw new Error("converter should not be called without usable source input");
+    },
+  });
+  const response = await app.request();
+  assert.equal(response.status, 500);
+  assert.equal((await app.logs())[0].diagnostic.code, "SOURCE_UNAVAILABLE");
+  const preview = await app.previewProfile(
+    new Request("https://admin.example/preview"), { ...createResolved().profile, target: "clash" },
+    createResolved().template, createResolved().sources,
+  );
+  assert.equal(preview.status, 502);
+  assert.equal((await preview.json()).code, "SOURCE_UNAVAILABLE");
+  assert.equal(app.conversions, 0);
   assert.equal(outputEntries(app).length, 0);
 });
 
