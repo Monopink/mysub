@@ -20,7 +20,6 @@ use crate::utils::http::parse_proxy;
 use crate::{Settings, TemplateArgs};
 use case_insensitive_string::CaseInsensitiveString;
 use log::{error, info, warn};
-use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -75,14 +74,8 @@ pub struct SubconverterConfig {
     pub update_strict: bool,
     /// Managed config prefix
     pub managed_config_prefix: String,
-    /// Upload path
-    pub upload_path: Option<String>,
-    /// Whether to upload the result
-    pub upload: bool,
     /// Proxy for fetching subscriptions
     pub proxy: Option<String>,
-    /// Authentication token
-    pub token: Option<String>,
     /// Whether this request is authorized
     pub authorized: bool,
     /// Subscription information
@@ -134,10 +127,7 @@ impl SubconverterConfigBuilder {
                 filter_script: None,
                 update_strict: false,
                 managed_config_prefix: String::new(),
-                upload_path: None,
-                upload: false,
                 proxy: None,
-                token: None,
                 authorized: false,
                 sub_info: None,
                 rule_bases: RuleBases::default(),
@@ -443,27 +433,9 @@ impl SubconverterConfigBuilder {
         self
     }
 
-    /// Set upload path
-    pub fn upload_path(&mut self, path: Option<String>) -> &mut Self {
-        self.config.upload_path = path;
-        self
-    }
-
-    /// Set whether to upload the result
-    pub fn upload(&mut self, upload: bool) -> &mut Self {
-        self.config.upload = upload;
-        self
-    }
-
     /// Set proxy for fetching subscriptions
     pub fn proxy(&mut self, proxy: Option<String>) -> &mut Self {
         self.config.proxy = proxy;
-        self
-    }
-
-    /// Set authentication token
-    pub fn token(&mut self, token: Option<String>) -> &mut Self {
-        self.config.token = token;
         self
     }
 
@@ -575,18 +547,6 @@ impl SubconverterConfigBuilder {
     }
 }
 
-/// Represents the status of the Gist upload operation
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "status", content = "url")]
-pub enum UploadStatus {
-    /// Upload was not attempted
-    NotAttempted,
-    /// Upload was successful, contains the Gist raw URL
-    Success(String),
-    /// Upload failed, contains the error message
-    Failure(String),
-}
-
 /// Result of subscription conversion
 #[derive(Debug, Clone)]
 pub struct SubconverterResult {
@@ -594,8 +554,6 @@ pub struct SubconverterResult {
     pub content: String,
     /// Response headers
     pub headers: HashMap<String, String>,
-    /// Status of the Gist upload
-    pub upload_status: UploadStatus,
     pub report: crate::models::extra_settings::ConversionReport,
 }
 
@@ -1451,64 +1409,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         );
     }
 
-    let mut upload_status: UploadStatus = UploadStatus::NotAttempted;
-
-    // Upload result if needed
-    if config.upload {
-        // Determine arguments for upload_gist based on C++ logic
-        let (gist_name, write_manage_url) = match &config.target {
-            SubconverterTarget::Clash => ("clash".to_string(), false),
-            SubconverterTarget::ClashR => ("clashr".to_string(), false),
-            SubconverterTarget::Surge(ver) => {
-                let name = format!("surge{}", ver);
-                if config.extra.nodelist {
-                    (format!("{}list", name), true)
-                } else {
-                    (name, true)
-                }
-            }
-            SubconverterTarget::Surfboard => ("surfboard".to_string(), !config.extra.nodelist), /* Only true for config, not list */
-            SubconverterTarget::Mellow => ("mellow".to_string(), !config.extra.nodelist), /* Only true for config, not list */
-            SubconverterTarget::SSSub => ("sssub".to_string(), false),
-            SubconverterTarget::SS => ("ss".to_string(), false),
-            SubconverterTarget::SSR => ("ssr".to_string(), false),
-            SubconverterTarget::V2Ray => ("v2ray".to_string(), false),
-            SubconverterTarget::Trojan => ("trojan".to_string(), false),
-            SubconverterTarget::Mixed => ("sub".to_string(), false), // Corresponds to "sub" in C++
-            SubconverterTarget::Quantumult => ("quan".to_string(), false),
-            SubconverterTarget::QuantumultX => ("quanx".to_string(), false),
-            SubconverterTarget::Loon => ("loon".to_string(), false),
-            SubconverterTarget::SSD => ("ssd".to_string(), false),
-            SubconverterTarget::SingBox => ("singbox".to_string(), false),
-        };
-
-        // Use filename as path if provided, otherwise use the derived gist_name
-        let gist_path = config.filename.clone().unwrap_or_else(|| gist_name.clone());
-
-        info!(
-            "Attempting to upload result to Gist: name='{}', path='{}', write_manage_url={}",
-            gist_name, gist_path, write_manage_url
-        );
-
-        match crate::upload::gist::upload_gist(
-            &gist_name,
-            gist_path,
-            output_content.clone(), // Clone content for upload
-            write_manage_url,
-        )
-        .await
-        {
-            Ok(url) => {
-                info!("Successfully uploaded result to Gist: {}", url);
-                upload_status = UploadStatus::Success(url);
-            }
-            Err(e) => {
-                warn!("Failed to upload result to Gist: {}", e);
-                upload_status = UploadStatus::Failure(e);
-            }
-        }
-    }
-
     info!("Conversion completed");
     response_headers.insert(
         "x-sub-groups".into(),
@@ -1528,7 +1428,6 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         report: config.extra.report,
         content: output_content,
         headers: response_headers,
-        upload_status: upload_status,
     })
 }
 

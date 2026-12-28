@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::constants::regex_black_list::REGEX_BLACK_LIST;
 pub use crate::generator::config::formats::quanx::QuanxMitm;
 use crate::interfaces::subconverter::{
-    subconverter_with_quanx_mitm, ConversionError, SubconverterConfigBuilder, UploadStatus,
+    subconverter_with_quanx_mitm, ConversionError, SubconverterConfigBuilder,
 };
 use crate::models::ruleset::RulesetConfigs;
 use crate::models::{ProxyGroupConfigs, RegexMatchConfigs, SubconverterTarget};
@@ -81,8 +81,6 @@ pub struct SubconverterQuery {
     pub quanx_resource: Option<String>,
     /// Custom group name
     pub group: Option<String>,
-    /// Upload path (optional)
-    pub upload_path: Option<String>,
     /// Include remarks regex, multiple regexes separated by '|'
     pub include: Option<String>,
     /// Exclude remarks regex, multiple regexes separated by '|'
@@ -205,12 +203,6 @@ pub struct SubconverterQuery {
         deserialize_with = "bool_deserializer::deserialize_option_bool"
     )]
     pub strict: Option<bool>,
-    /// Upload to gist
-    #[serde(
-        default,
-        deserialize_with = "bool_deserializer::deserialize_option_bool"
-    )]
-    pub upload: Option<bool>,
     /// Authentication token
     pub token: Option<String>,
     /// Filter script
@@ -290,13 +282,6 @@ pub struct SubResponse {
     pub status_code: u16,
     #[serde(skip)]
     pub report: Option<crate::models::extra_settings::ConversionReport>,
-    #[serde(skip_serializing_if = "is_not_attempted")] // Don't include if upload wasn't attempted
-    pub upload_status: UploadStatus,
-}
-
-// Helper function for skip_serializing_if
-fn is_not_attempted(status: &UploadStatus) -> bool {
-    matches!(status, UploadStatus::NotAttempted)
 }
 
 impl SubResponse {
@@ -307,7 +292,6 @@ impl SubResponse {
             headers: HashMap::new(),
             status_code: 200,
             report: None,
-            upload_status: UploadStatus::NotAttempted, // Default to not attempted
         }
     }
 
@@ -318,17 +302,11 @@ impl SubResponse {
             headers: HashMap::new(),
             status_code,
             report: None,
-            upload_status: UploadStatus::NotAttempted, // Default to not attempted
         }
     }
 
     pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
         self.headers = headers;
-        self
-    }
-
-    pub fn with_upload_status(mut self, status: UploadStatus) -> Self {
-        self.upload_status = status;
         self
     }
 }
@@ -351,9 +329,7 @@ pub async fn sub_process_with_quanx_mitm(
         Err(error) => return Ok(SubResponse::error(error.error, 400)),
     };
     if mitm.is_some()
-        && (selection.target != SubconverterTarget::QuantumultX
-            || query.list != Some(false)
-            || query.upload.unwrap_or_default())
+        && (selection.target != SubconverterTarget::QuantumultX || query.list != Some(false))
     {
         return Ok(SubResponse::error(
             "Invalid Quantumult X MITM output mode".into(),
@@ -681,7 +657,6 @@ pub async fn sub_process_with_quanx_mitm(
     // Process group name
     builder.group_name(query.group.clone());
     builder.filename(query.filename.clone());
-    builder.upload(query.upload.unwrap_or_default());
 
     // Process filter script
     let filter = query.filter.unwrap_or(global.filter_script.clone());
@@ -741,9 +716,8 @@ pub async fn sub_process_with_quanx_mitm(
             headers.insert("x-sub-target".into(), selection.target.to_str());
             headers.insert("vary".into(), "User-Agent".into());
             headers.insert("cache-control".into(), "private, no-store".into());
-            let mut response = SubResponse::ok(result.content, content_type.to_string())
-                .with_headers(headers)
-                .with_upload_status(result.upload_status);
+            let mut response =
+                SubResponse::ok(result.content, content_type.to_string()).with_headers(headers);
             response.report = Some(result.report);
             Ok(response)
         }

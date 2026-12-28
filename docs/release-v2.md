@@ -143,3 +143,14 @@ guard rejects a missing, malformed, or unsupported marker and never initializes
 or upgrades KV at request time. If an interrupted bulk write or read-back
 comparison fails, leave both gates closed, restore from backup, and restart
 from the recorded previous revisions.
+
+## Converter compatibility
+
+V2 removes GitHub Gist uploads. The converter ignores legacy `upload` and
+`upload_path` query parameters. A successful response confirms conversion
+only. Callers that previously relied on an upload must save the response body.
+
+Rust callers must remove references to the upload API, including
+`UploadStatus` and `upload_status`. The unused `SubconverterConfig.token`
+field and `SubconverterConfigBuilder::token()` method were also removed.
+The HTTP `token` parameter and its authorization checks are unchanged.

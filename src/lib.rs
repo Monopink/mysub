@@ -8,7 +8,6 @@ pub mod resources;
 pub mod rulesets;
 pub mod settings;
 pub mod template;
-pub mod upload;
 pub mod utils;
 #[cfg(feature = "web-api")]
 pub mod web_handlers;
