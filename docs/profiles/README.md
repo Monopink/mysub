@@ -2,12 +2,12 @@
 
 | Profile | Entry in `base/config/` | Routing and selection |
 | --- | --- | --- |
-| Main | [main.ini](../../base/config/main.ini) | Full routing policy with English groups and personal additions in its native Quantumult X base. |
-| Universal | [universal.ini](../../base/config/universal.ini) | Shared routing policy with Chinese labels and a reduced native Quantumult X profile. Brand names remain recognizable. |
+| Personal | [personal.ini](../../base/config/personal.ini) | Full English routing policy, personal service groups, LAN and controller enabled, and the Personal Quantumult X base. |
+| Shared | [shared.ini](../../base/config/shared.ini) | Reduced Chinese routing policy with personal groups omitted, LAN and controller disabled, and the Shared Quantumult X base. |
 | Office | [office.ini](../../base/config/office.ini) | Domestic and selected sync traffic use direct routing by default. See [Office policy](office.md). |
 | Lite | [lite.ini](../../base/config/lite.ini) | Single `手动选择` selector, delivered through the standard Clash target. |
 | Apple TV | [apple-tv.ini](../../base/config/apple-tv.ini) | English groups with separate media and Emby policies. See [Apple TV policy](routing.md#apple-tv). |
-| Nobase | [nobase.ini](../../base/config/nobase.ini) | English groups and shared generated routing. The active converter settings supply any inherited client base. |
+| Nobase | [nobase.ini](../../base/config/nobase.ini) | Personal policy and English groups without client base references. The active converter settings supply any inherited client base. |
 
 ## Resources
 
@@ -16,18 +16,19 @@ use the `embedded://` loader for repository templates and declare complete
 upstream or published rule URLs directly. Project-maintained rules live under
 [`public/rules/`](../../public/rules/).
 
-Main, Universal, and Nobase share the group and rule templates included by
-[`shared.ini`](../../base/config/shared.ini). Edit translated labels and default
-icons in the [policy catalog](../../base/policy/catalog.tpl). It uses
-`iCloud 专用代理` for iCloud Private Relay in Chinese. Icons resolve through
-the [render helpers](../../base/policy/render.tpl) and [Qure Color catalog](../../base/policy/qure-icons.tpl).
+Personal, Shared, and Nobase share generated groups, rules, source pools, and
+regions through [`profile-common.tpl`](../../base/config/profile-common.tpl).
+Edit translated labels and default icons in the
+[policy catalog](../../base/policy/catalog.tpl). It uses `iCloud 专用代理`
+for iCloud Private Relay in Chinese. Icons resolve through the
+[render helpers](../../base/policy/render.tpl) and [Qure Color catalog](../../base/policy/qure-icons.tpl).
 Display depends on the client.
 
-Main, Universal, and Apple TV select native Quantumult X bases. Their
+Personal, Shared, and Apple TV select native Quantumult X bases. Their
 `[server_remote]` updates the node list and `[filter_remote]` updates rule
-resources on the device. Universal reuses the Main base with personal add-ons
-disabled and lists native policies to omit in its profile. For per-device
-network settings, see [DNS boundaries](../dns.md).
+resources on the device. Shared uses the reduced native base and lists policies
+to omit from that profile. For per-device network settings, see
+[DNS boundaries](../dns.md).
 
 ## Rule Maintenance
 

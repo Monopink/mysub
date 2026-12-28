@@ -26,8 +26,8 @@ pub fn parse_clash_yaml(content: &str) -> Result<Vec<Proxy>, String> {
 
         let proxy = match serde_yaml::from_value::<ClashProxyYamlInput>(raw_proxy) {
             Ok(value) => value,
-            Err(e) => {
-                warn!("Skipping invalid Clash proxy at index {}: {}", index, e);
+            Err(_) => {
+                warn!("Skipping invalid Clash proxy at index {index}");
                 continue;
             }
         };

@@ -60,8 +60,8 @@ async fn main() -> std::io::Result<()> {
             .as_ref()
             .expect("Output file must be provided with URL");
         info!(
-            "Processing subscription from URL: {} to file: {}",
-            url, output_file
+            "Processing subscription request to output file: {}",
+            output_file
         );
 
         // Create a test app with the same configuration as the web app

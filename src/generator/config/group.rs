@@ -14,7 +14,7 @@ pub fn resolve_proxy_groups<'a>(
     nodes: &[Proxy],
     rulesets: &[RulesetContent],
     allow_literals: bool,
-    ext: &ExtraSettings,
+    ext: &mut ExtraSettings,
 ) -> Result<Vec<(&'a ProxyGroupConfig, Vec<String>)>, String> {
     let mut matches = HashMap::<&str, Vec<String>>::new();
     let mut resolved: Vec<_> = groups
@@ -67,7 +67,143 @@ pub fn resolve_proxy_groups<'a>(
             }
         }
     }
+    for (_, members) in &mut resolved {
+        let mut seen = HashSet::new();
+        members.retain(|member| seen.insert(member.clone()));
+    }
+    if !ext.required_proxy_groups.is_empty() {
+        validate_groups(&resolved, nodes, &ext.required_proxy_groups)?;
+        for rule in rulesets {
+            let is_builtin = matches!(rule.group.as_str(), "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "COMPATIBLE");
+            if !is_builtin && !resolved.iter().any(|(group, _)| group.name == rule.group) {
+                return Err("Ruleset refers to an unknown policy".into());
+            }
+        }
+    }
+    for (group, members) in &resolved {
+        ext.report.groups.insert(group.name.clone(), members.clone());
+    }
     Ok(resolved)
+}
+
+pub(crate) fn validate_groups(
+    groups: &[(&ProxyGroupConfig, Vec<String>)],
+    nodes: &[Proxy],
+    required: &[String],
+) -> Result<(), String> {
+    let node_names: HashSet<_> = nodes.iter().map(|node| node.remark.as_str()).collect();
+    let groups: HashMap<_, _> = groups.iter().map(|(group, members)| {
+        (group.name.as_str(), (group, members))
+    }).collect();
+    let mut visited = HashMap::new();
+    fn visit<'a>(
+        name: &'a str,
+        groups: &HashMap<&'a str, (&&ProxyGroupConfig, &'a Vec<String>)>,
+        nodes: &HashSet<&str>,
+        visited: &mut HashMap<&'a str, Option<bool>>,
+    ) -> Result<bool, String> {
+        if nodes.contains(name) {
+            return Ok(true);
+        }
+        if matches!(name, "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "COMPATIBLE" | "direct" | "reject" | "proxy") {
+            return Ok(false);
+        }
+        if let Some(result) = visited.get(name) {
+            return result.ok_or_else(|| format!("Policy cycle at '{name}'"));
+        }
+        let (group, members) = groups.get(name).ok_or_else(|| format!("Unknown policy member '{name}'"))?;
+        visited.insert(name, None);
+        let mut has_proxy = !group.using_provider.is_empty();
+        if group.group_type != ProxyGroupType::SSID {
+            for member in members.iter() {
+                has_proxy |= visit(member, groups, nodes, visited)?;
+            }
+        }
+        visited.insert(name, Some(has_proxy));
+        Ok(has_proxy)
+    }
+    for name in groups.keys() {
+        visit(name, &groups, &node_names, &mut visited)?;
+    }
+    for name in required {
+        if !groups.contains_key(name.as_str()) || !visit(name, &groups, &node_names, &mut visited)? {
+            return Err(format!("Required proxy group '{name}' has no eligible nodes"));
+        }
+    }
+    Ok(())
+}
+
+pub fn deduplicate_node_names(
+    nodes: &mut [Proxy], groups: &[ProxyGroupConfig], reserved: &[String],
+) {
+    let mut used: HashSet<String> = [
+        "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL",
+        "direct", "reject",
+    ].into_iter().map(str::to_owned)
+        .chain(groups.iter().map(|group| group.name.clone()))
+        .chain(reserved.iter().cloned())
+        .collect();
+    for node in nodes.iter_mut() {
+        node.remark = node.remark.replace('=', "-");
+    }
+    let original: HashSet<_> = nodes.iter().map(|node| node.remark.clone()).collect();
+    for node in nodes {
+        if used.insert(node.remark.clone()) {
+            continue;
+        }
+        let mut suffix = 2;
+        loop {
+            let candidate = format!("{} ({suffix})", node.remark);
+            if !original.contains(&candidate) && used.insert(candidate.clone()) {
+                node.remark = candidate;
+                break;
+            }
+            suffix += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinct_names_reserve_policy_and_original_suffixes() {
+        let mut nodes = ["DIRECT", "edge=a", "edge-a", "edge-a (2)", "Select"]
+            .map(|name| Proxy {
+                remark: name.to_owned(),
+                ..Default::default()
+            });
+        let groups = [ProxyGroupConfig {
+            name: "Select".into(),
+            ..Default::default()
+        }];
+        deduplicate_node_names(&mut nodes, &groups, &[]);
+        assert_eq!(
+            nodes.map(|node| node.remark),
+            ["DIRECT (2)", "edge-a", "edge-a (3)", "edge-a (2)", "Select (2)"]
+        );
+    }
+
+    #[test]
+    fn required_policy_rejects_cycles_missing_members_and_direct_only() {
+        let required = |name: &str| ProxyGroupConfig {
+            name: name.into(),
+            ..Default::default()
+        };
+        let first = required("First");
+        let second = required("Second");
+        let validate = |member: &str| {
+            validate_groups(
+                &[(&first, vec![member.into()]), (&second, vec!["First".into()])],
+                &[],
+                &["First".into()],
+            )
+        };
+        assert!(validate("Second").unwrap_err().contains("cycle"));
+        assert!(validate("Absent").unwrap_err().contains("Unknown"));
+        assert!(validate("DIRECT").unwrap_err().contains("no eligible"));
+    }
 }
 
 /// Generates a filtered list of nodes based on a rule and node list
@@ -106,7 +242,7 @@ pub fn group_generate(
 }
 
 #[cfg(test)]
-mod tests {
+mod group_generate_tests {
     use super::*;
     use crate::models::{Proxy, ProxyType};
 
@@ -222,6 +358,17 @@ mod tests {
             group_generate("!!GROUP=SG", &nodes, &mut filtered, add_direct, &ext);
             assert!(filtered.is_empty());
         }
+    }
+
+    #[test]
+    fn empty_selector_does_not_select_every_node() {
+        let nodes = create_test_nodes();
+        let mut filtered = Vec::new();
+        let ext = ExtraSettings::default();
+
+        group_generate("", &nodes, &mut filtered, true, &ext);
+
+        assert!(filtered.is_empty());
     }
 
     #[test]

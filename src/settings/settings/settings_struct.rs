@@ -416,9 +416,9 @@ impl Settings {
                 serde_yaml::from_str(&content)?;
             yaml_settings.process_imports_and_inis().await?;
 
-            let mut _settings = Settings::from(yaml_settings);
+            let settings = Settings::from(yaml_settings);
 
-            return Ok(_settings);
+            return validate_settings(settings);
         }
         if file_path.ends_with(".yml") || file_path.ends_with(".yaml") {
             return Err(format!(
@@ -442,7 +442,7 @@ impl Settings {
                 settings.listen_address = default_listen_address();
             }
 
-            return Ok(settings);
+            return validate_settings(settings);
         }
 
         if file_path.ends_with(".toml") {
@@ -465,7 +465,7 @@ impl Settings {
             settings.listen_address = default_listen_address();
         }
 
-        Ok(settings)
+        validate_settings(settings)
     }
 
     /// Load settings from file or URL asynchronously
@@ -482,6 +482,15 @@ impl Settings {
         settings.pref_path = path.to_string();
         Ok(settings)
     }
+}
+
+fn validate_settings(settings: Settings) -> Result<Settings, Box<dyn std::error::Error>> {
+    if settings.max_concur_threads == 0 {
+        return Err(
+            "Invalid [advanced] max_concurrent_threads: value must be greater than zero".into(),
+        );
+    }
+    Ok(settings)
 }
 
 // Global settings instance

@@ -10,6 +10,15 @@ use crate::utils::http::{parse_proxy, ProxyConfig};
 use crate::utils::memory_cache;
 use crate::Settings;
 
+fn safe_ruleset_reference(reference: &str) -> String {
+    if let Ok(url) = url::Url::parse(reference) {
+        if matches!(url.scheme(), "http" | "https") && url.host().is_some() {
+            return url.origin().ascii_serialization();
+        }
+    }
+    "local ruleset".to_owned()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum RulesetDelivery {
     Inline,
@@ -33,11 +42,11 @@ pub async fn fetch_ruleset(
     cache_timeout: u32,
     _async_fetch: bool,
 ) -> Result<String, String> {
-    debug!("Requesting ruleset from: {}", url);
+    debug!("Requesting ruleset");
 
     if cache_timeout > 0 {
         if let Some(content) = memory_cache::get_if_valid(url, cache_timeout) {
-            debug!("Using cached ruleset for URL: {}", url);
+            debug!("Using cached ruleset");
             return Ok(content);
         }
     }
@@ -48,12 +57,12 @@ pub async fn fetch_ruleset(
     };
     let content = load_text(url, &options)
         .await
-        .map_err(|error| format!("Failed to load ruleset {url}: {error}"))?;
+        .map_err(|_| format!("Failed to load ruleset from {}", safe_ruleset_reference(url)))?;
     let payload = content.trim_start_matches('\u{feff}').trim_start();
     if payload.is_empty() || payload.starts_with('<') {
-        return Err(format!("Invalid ruleset content for {url}"));
+        return Err(format!("Invalid ruleset content from {}", safe_ruleset_reference(url)));
     }
-    info!("Loaded ruleset from {}", url);
+    info!("Loaded ruleset from {}", safe_ruleset_reference(url));
     if cache_timeout > 0 {
         if let Err(error) = memory_cache::store(url, &content) {
             warn!("Failed to store ruleset in cache: {}", error);
@@ -111,13 +120,10 @@ pub(crate) async fn prepare_rulesets(
                 }
                 ruleset_content_array.push(ruleset);
             }
-            Err(error) => {
-                warn!(
-                    "Failed to prepare ruleset for group {:?}: {}",
-                    config.group, error
-                );
+            Err(_) => {
+                warn!("Failed to prepare ruleset {}", report.fetch_fail + 1);
                 report.fetch_fail += 1;
-                report.failed_urls.push(config.url.clone());
+                report.failed_urls.push(safe_ruleset_reference(&config.url));
             }
         }
     }
@@ -179,6 +185,33 @@ mod tests {
     // Create a test proxy
     fn create_test_proxy() -> ProxyConfig {
         parse_proxy("NONE")
+    }
+
+    #[test]
+    fn safe_ruleset_reference_removes_url_secrets() {
+        let reference =
+            "https://user@example.test/PATH_SECRET/rules.list?token=RULE_SENTINEL#section";
+
+        assert_eq!(
+            safe_ruleset_reference(reference),
+            "https://example.test"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_ruleset_report_does_not_include_url_query() {
+        let config = RulesetConfig {
+            group: "Synthetic".into(),
+            url: "http://127.0.0.1:1/rules.list?token=RULE_SENTINEL".into(),
+            ..Default::default()
+        };
+        let mut content = Vec::new();
+
+        let report = refresh_rulesets(&[config], &mut content).await;
+
+        assert_eq!(report.fetch_fail, 1);
+        assert_eq!(report.failed_urls, ["http://127.0.0.1:1"]);
+        assert!(!report.failed_urls.join("\n").contains("RULE_SENTINEL"));
     }
 
     #[tokio::test]

@@ -63,6 +63,15 @@ exporter leaves the local section empty. `node_list_url` provides the
 node-only URL derived from the public Alias or standalone request. A base
 can use a resource tag to track nodes updated by the device.
 
+Personal and Shared Quantumult X profiles split managed nodes into `primary`,
+`backup`, `individual`, `media`, and `media-other` resources. The Manual policy
+includes every resource. `media` is reserved for the Maoxiong Emby policy;
+`media-other` keeps other explicitly classified media nodes available for
+manual selection without adding them to that policy. Apple TV keeps its
+separate native resource behavior. Each native template reserves catalog
+policy names in its active language so node naming stays consistent across
+full and derived resource output.
+
 `enable_rule_generator` controls server-side rule generation independently.
 Native rule resources use the client's own syntax and update behavior. See
 [routing](routing.md) for the server-side processing boundary and

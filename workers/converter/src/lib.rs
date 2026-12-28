@@ -1,5 +1,7 @@
 use md5::{Digest, Md5};
 use mysub::api::sub::{sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
+use mysub::parser::explodes::parse_single_node;
+use mysub::parser::subparser::{is_subscription_url, validate_subscription_body, FetchedSubscription, ManagedSource, SourceKind};
 use mysub::update_settings_from_content;
 use mysub::Settings;
 use mysub::SubconverterTarget;
@@ -15,17 +17,20 @@ static SUBSCRIPTION_URL_HEADER: &str = "x-subscription-url";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ManagedSource {
-    url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ManagedConversionRequest {
     query: String,
     sources: Vec<ManagedSource>,
     source_user_agent: String,
     quanx_mitm: Option<QuanxMitm>,
+    quanx_resource: Option<String>,
+    #[serde(default)]
+    preview: bool,
+}
+
+#[derive(Deserialize)]
+struct SourceValidation {
+    kind: SourceKind,
+    input: String,
 }
 
 fn error_response(message: &str, status: u16) -> Result<Response> {
@@ -89,11 +94,11 @@ async fn ensure_pref_loaded(env: &Env) -> Result<(), String> {
 #[event(fetch)]
 pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
-    if !matches!(url.path(), "/sub" | "/targets" | "/target/resolve") {
+    if !matches!(url.path(), "/sub" | "/targets" | "/target/resolve" | "/source/validate" | "/source/content/validate") {
         return error_response("not found", 404);
     }
     let valid_method = match url.path() {
-        "/sub" => req.method() == Method::Post,
+        "/sub" | "/source/validate" | "/source/content/validate" => req.method() == Method::Post,
         "/targets" | "/target/resolve" => req.method() == Method::Get,
         _ => false,
     };
@@ -101,22 +106,60 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         return error_response("method not allowed", 405);
     }
 
+    if url.path() == "/source/content/validate" {
+        let Ok(content) = req.json::<FetchedSubscription>().await else {
+            return error_response("invalid subscription payload", 400);
+        };
+        return match validate_subscription_body(&content.body) {
+            Some(nodes) => Response::from_json(&serde_json::json!({ "nodes": nodes })),
+            None => error_response("invalid subscription content", 422),
+        };
+    }
+
+    if url.path() == "/source/validate" {
+        let Ok(source) = req.json::<SourceValidation>().await else {
+            return error_response("invalid source", 400);
+        };
+        return match source.kind {
+            SourceKind::Subscription if is_subscription_url(&source.input) => {
+                Response::from_json(&serde_json::json!({}))
+            }
+            SourceKind::Node => match parse_single_node(&source.input) {
+                Some(node) => Response::from_json(&serde_json::json!({
+                    "protocol": node.proxy_type.to_string(),
+                    "host": node.hostname,
+                    "port": node.port,
+                    "tls": node.tls_secure,
+                    "authenticated": node.username.is_some() || node.password.is_some(),
+                    "remark": node.remark,
+                })),
+                None => error_response("invalid node URI", 400),
+            },
+            SourceKind::Subscription => error_response("invalid subscription URL", 400),
+        };
+    }
+
     if url.path() == "/targets" {
-        let targets: Vec<String> = std::iter::once("auto".to_string())
-            .chain(
-                SubconverterTarget::all()
-                    .iter()
-                    .map(SubconverterTarget::to_str),
-            )
+        let variants: HashMap<_, _> = SubconverterTarget::all()
+            .into_iter()
+            .map(|target| (target.to_str(), target.source_user_agent()))
             .collect();
-        return Response::from_json(&serde_json::json!({ "items": targets }));
+        let targets: Vec<String> = std::iter::once("auto".to_string())
+            .chain(SubconverterTarget::all().iter().map(SubconverterTarget::to_str))
+            .collect();
+        return Response::from_json(&serde_json::json!({
+            "items": targets, "sourceUserAgents": variants,
+        }));
     }
 
     if url.path() == "/target/resolve" {
+        if ensure_pref_loaded(&env).await.is_err() {
+            return error_response("converter settings unavailable", 500);
+        }
         let mut query: SubconverterQuery =
             match serde_urlencoded::from_str(url.query().unwrap_or("")) {
                 Ok(query) => query,
-                Err(error) => return error_response(&format!("invalid query: {error}"), 400),
+                Err(_) => return error_response("invalid query", 400),
             };
         query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
         return match query.resolve_target() {
@@ -129,8 +172,8 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         };
     }
 
-    if let Err(err) = ensure_pref_loaded(&env).await {
-        return error_response(&format!("converter settings unavailable: {err}"), 500);
+    if ensure_pref_loaded(&env).await.is_err() {
+        return error_response("converter settings unavailable", 500);
     }
 
     let managed_request = {
@@ -139,6 +182,10 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
             Err(_) => return error_response("invalid conversion request", 400),
         };
         if body.sources.is_empty()
+            || body.sources.iter().any(|source| match source.kind {
+                SourceKind::Subscription => !source.input.is_empty(),
+                SourceKind::Node => source.subscription.is_some(),
+            })
             || body.source_user_agent.trim().is_empty()
             || body.source_user_agent.contains('\r')
             || body.source_user_agent.contains('\n')
@@ -151,11 +198,8 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         Ok(q) => q,
         Err(_) => return error_response("invalid conversion request", 400),
     };
-    query.managed_source_urls = managed_request
-        .sources
-        .iter()
-        .map(|source| source.url.clone())
-        .collect();
+    query.managed_sources = managed_request.sources;
+    query.quanx_resource = managed_request.quanx_resource;
 
     query.request_user_agent = Some(req.headers().get("user-agent")?.unwrap_or_default());
     let mut upstream_headers = query.request_headers.take().unwrap_or_default();
@@ -177,13 +221,17 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     .await
     {
         Ok(resp) => resp,
-        Err(err) => return error_response(&format!("conversion failed: {err}"), 500),
+        Err(_) => return error_response("conversion failed", 500),
     };
 
-    let mut response = Response::ok(result.content)?;
+    let mut response = if managed_request.preview {
+        Response::from_json(&serde_json::json!({ "summary": result.report }))?
+    } else {
+        Response::ok(result.content)?
+    };
     response
         .headers_mut()
-        .set("content-type", &result.content_type)?;
+        .set("content-type", if managed_request.preview { "application/json" } else { &result.content_type })?;
     response = response.with_status(result.status_code);
 
     for (key, value) in result.headers {

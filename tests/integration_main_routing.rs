@@ -1,4 +1,5 @@
 use mysub::interfaces::subconverter::{subconverter, RuleBases, SubconverterConfigBuilder};
+use mysub::parser::subparser::{FetchedSubscription, ManagedSource, SourceKind};
 use mysub::settings::external::external_struct::ExternalSettings;
 use mysub::{SubconverterTarget, TemplateArgs};
 use serde_yaml::Value;
@@ -41,10 +42,10 @@ fn provider_rule_index(rules: &[Value], providers: &serde_yaml::Mapping, url: &s
 }
 
 #[tokio::test]
-async fn main_delivers_remote_providers_in_order_and_preserves_local_policy() {
+async fn personal_delivers_remote_providers_in_order_and_preserves_local_policy() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("clash".into());
-    let profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+    let profile = ExternalSettings::load_from_file("embedded://base/config/personal.ini", &args)
         .await
         .unwrap();
     let remote_sources: Vec<_> = profile
@@ -63,7 +64,17 @@ async fn main_delivers_remote_providers_in_order_and_preserves_local_policy() {
     let mut builder = SubconverterConfigBuilder::new();
     builder
         .target(SubconverterTarget::Clash)
-        .urls_from_str("ss://YWVzLTEyOC1nY206Zml4dHVyZQ@node.example:443#fixture")
+        .node_policy(profile.node_policy.clone())
+        .managed_sources(vec![ManagedSource {
+            id: "personal-primary".into(),
+            kind: SourceKind::Subscription,
+            tags: vec!["primary".into()],
+            input: String::new(),
+            subscription: Some(FetchedSubscription {
+                body: "ss://YWVzLTEyOC1nY206Zml4dHVyZQ@node.example:443#🇭🇰 fixture".into(),
+                user_info: None,
+            }),
+        }])
         .ruleset_configs(profile.custom_rulesets.clone())
         .proxy_groups(profile.custom_proxy_groups.clone())
         .enable_rule_generator(true)

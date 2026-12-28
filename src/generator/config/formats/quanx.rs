@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::generator::config::group::resolve_proxy_groups;
+use crate::generator::config::group::{resolve_proxy_groups, validate_groups};
 use crate::generator::config::remark::process_remark;
 use crate::generator::ruleconvert::ruleset_to_ini::{ruleset_to_ini, IniDialect};
 use crate::models::{
@@ -90,7 +90,7 @@ pub(crate) async fn proxy_to_quanx_with_mitm(
         }
         let resources = ini.get_all("server_remote", "{NONAME}").unwrap_or_default();
         if ext.quanx_node_delivery == QuanxNodeDelivery::Remote {
-            if resources.is_empty() {
+            if resources.is_empty() && ext.quanx_resources.is_empty() {
                 return Err(
                     "Quantumult X remote node delivery requires a [server_remote] URL".into(),
                 );
@@ -160,6 +160,13 @@ pub(crate) async fn proxy_to_quanx_with_mitm(
         section.push(("p12".into(), mitm.p12.clone()));
     }
 
+    if base_has_native_policies {
+        ext.report.forwarded_rulesets = Some(
+            ini.get_all("filter_remote", "{NONAME}").unwrap_or_default().iter().filter(|value| {
+                value.starts_with("https://") || value.starts_with("http://")
+            }).count(),
+        );
+    }
     Ok(ini.to_string())
 }
 
@@ -326,18 +333,25 @@ async fn proxy_to_quanx_internal(
     let mut remarks_list = Vec::new();
 
     let local_nodes = ext.nodelist || ext.quanx_node_delivery == QuanxNodeDelivery::Inline;
+    let declarations = crate::models::node_policy::NodePolicy {
+        quanx_resources: ext.quanx_resources.clone(),
+        ..Default::default()
+    };
+    let resources = declarations.quanx_resources()?;
+    if let Some(id) = ext.quanx_resource.as_deref() {
+        if !resources.iter().any(|(name, _)| *name == id) {
+            return Err("Unknown Quantumult X resource".into());
+        }
+    }
     if local_nodes {
         ini.set_current_section("server_local");
         ini.erase_section();
     }
-    let nodes = if local_nodes {
-        nodes.as_mut_slice()
-    } else {
-        &mut []
-    };
+    let mut partitioned_nodes = Vec::new();
+    let mut compatible = 0;
 
     // Process each proxy node
-    for node in nodes {
+    for node in nodes.iter_mut() {
         // Add proxy type prefix if enabled
         if ext.append_proxy_type {
             let proxy_type = node.proxy_type.to_string();
@@ -370,13 +384,12 @@ async fn proxy_to_quanx_internal(
         // Get option values with defaults from ext
         let mut udp = ext.udp;
         let mut tfo = ext.tfo;
-        let mut scv = ext.skip_cert_verify;
         let mut tls13 = ext.tls13;
 
         // Override with node-specific values if present
         udp = node.udp.as_ref().map_or(udp, |val| Some(*val));
         tfo = node.tcp_fast_open.as_ref().map_or(tfo, |val| Some(*val));
-        scv = node.allow_insecure.as_ref().map_or(scv, |val| Some(*val));
+        let scv = ext.skip_cert_verify.or(node.allow_insecure);
         tls13 = node.tls13.as_ref().map_or(tls13, |val| Some(*val));
 
         let mut _proxy_str = String::new();
@@ -534,7 +547,8 @@ async fn proxy_to_quanx_internal(
                 _proxy_str = format!("trojan = {}:{}, password={}", hostname, port, password);
 
                 if tls_secure {
-                    _proxy_str.push_str(&format!(", over-tls=true, tls-host={}", host));
+                    let tls_host = node.sni.as_deref().filter(|name| !name.is_empty()).unwrap_or(host);
+                    _proxy_str.push_str(&format!(", over-tls=true, tls-host={}", tls_host));
                     if !tls13.is_undef() {
                         _proxy_str.push_str(&format!(
                             ", tls13={}",
@@ -547,6 +561,29 @@ async fn proxy_to_quanx_internal(
                     }
                 } else {
                     _proxy_str.push_str(", over-tls=false");
+                }
+
+                if transproto == "ws" {
+                    if let Some(headers) = &node.ws_headers {
+                        let unsupported = headers
+                            .keys()
+                            .any(|name| !name.eq_ignore_ascii_case("host"));
+                        if unsupported {
+                            ext.skip_unsupported("TROJAN_WS_HEADERS")?;
+                            continue;
+                        }
+                    }
+                    let ws_host = node.ws_headers.as_ref().and_then(|headers| {
+                        headers
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+                            .map(|(_, value)| value.as_str())
+                    }).unwrap_or(host);
+                    _proxy_str.push_str(&format!(
+                        ", obfs=wss, obfs-host={}, obfs-uri={}",
+                        ws_host,
+                        if path.is_empty() { "/" } else { path }
+                    ));
                 }
             }
             ProxyType::Socks5 => {
@@ -568,7 +605,10 @@ async fn proxy_to_quanx_internal(
                     _proxy_str.push_str(", over-tls=false");
                 }
             }
-            _ => continue,
+            _ => {
+                ext.skip_unsupported("UNSUPPORTED_PROTOCOL")?;
+                continue;
+            }
         }
 
         // Add common options
@@ -614,8 +654,31 @@ async fn proxy_to_quanx_internal(
         _proxy_str.push_str(&format!(", tag={}", node.remark));
 
         // Add to INI
-        ini.set_current("{NONAME}", &_proxy_str).unwrap_or(());
+        compatible += 1;
+        let resource = if resources.is_empty() {
+            None
+        } else {
+            let mut matches = resources.iter().filter(|(_, selectors)| {
+                selectors.iter().all(|selector| selector.matches(node))
+            });
+            let id = matches.next().ok_or("Quantumult X node has no resource")?.0;
+            if matches.next().is_some() {
+                return Err("Quantumult X node matches more than one resource".into());
+            }
+            Some(id)
+        };
         remarks_list.push(node.remark.clone());
+        if let Some(id) = resource {
+            partitioned_nodes.push((id, node.clone()));
+        }
+        if !local_nodes || ext.quanx_resource.as_deref().is_some_and(|id| resource != Some(id)) {
+            if !local_nodes {
+                ext.report.record_export(node);
+            }
+            continue;
+        }
+        ext.report.record_export(node);
+        ini.set_current("{NONAME}", &_proxy_str).unwrap_or(());
         nodelist.push(node.clone());
     }
 
@@ -624,6 +687,27 @@ async fn proxy_to_quanx_internal(
         return Ok(());
     }
 
+    if !resources.is_empty() {
+        let base_url = ext.quanx_resource_url.as_deref()
+            .ok_or("Quantumult X resource delivery requires a public subscription URL")?;
+        let mut url = url::Url::parse(base_url).map_err(|_| "Invalid subscription URL")?;
+        url.set_query(None);
+        ini.set_current_section("server_remote");
+        ini.erase_section();
+        for (id, _) in &resources {
+            if partitioned_nodes.iter().any(|(resource, _)| resource == id) {
+                url.query_pairs_mut().clear().append_pair("resource", id);
+                ini.set_current("{NONAME}", &format!(
+                    "{url}, tag={id}, update-interval=21600, opt-parser=false, enabled=true"
+                )).map_err(|_| "Could not write Quantumult X resource")?;
+            }
+        }
+        let groups = validate_partitioned_policies(ini, &partitioned_nodes, &ext.required_proxy_groups)?;
+        ext.report.groups.extend(groups);
+    }
+    if compatible == 0 && (local_nodes || !resources.is_empty()) {
+        return Err("No supported Quantumult X nodes".into());
+    }
     let groups = if base_has_native_policies {
         &[][..]
     } else {
@@ -637,7 +721,11 @@ async fn proxy_to_quanx_internal(
 
     // Process proxy groups
     for (group, mut filtered_nodelist) in
-        resolve_proxy_groups(groups, &nodelist, ruleset_content_array, true, ext)?
+        if base_has_native_policies {
+            Vec::new()
+        } else {
+            resolve_proxy_groups(groups, &nodelist, ruleset_content_array, true, ext)?
+        }
     {
         let mut _type_str = String::new();
 
@@ -730,4 +818,63 @@ async fn proxy_to_quanx_internal(
         .await;
     }
     Ok(())
+}
+
+fn validate_partitioned_policies(
+    ini: &mut IniReader,
+    nodes: &[(&str, Proxy)],
+    required: &[String],
+) -> Result<Vec<(String, Vec<String>)>, String> {
+    let items = ini.get_items("policy").map_err(|_| "Missing Quantumult X policies")?;
+    let mut empty = HashSet::new();
+    let mut groups = Vec::new();
+    for (_, value) in &items {
+        let mut fields = value.split(',').map(str::trim);
+        let name = fields.next().filter(|value| !value.is_empty()).ok_or("Invalid Quantumult X policy")?;
+        let mut members = Vec::new();
+        let mut resource_regex = None;
+        let mut node_regex = None;
+        for field in fields {
+            match field.split_once('=') {
+                Some((key, pattern)) if matches!(key, "resource-tag-regex" | "server-tag-regex") => {
+                    let regex = fancy_regex::Regex::new(pattern).map_err(|_| "Invalid Quantumult X policy selector")?;
+                    if key == "resource-tag-regex" {
+                        resource_regex = Some(regex);
+                    } else {
+                        node_regex = Some(regex);
+                    }
+                }
+                None if !field.is_empty() => members.push(field.to_owned()),
+                _ => {}
+            }
+        }
+        if resource_regex.is_some() || node_regex.is_some() {
+            members.extend(nodes.iter().filter_map(|(tag, node)| {
+                let matches = |regex: &Option<fancy_regex::Regex>, value| {
+                    regex.as_ref().is_none_or(|regex| regex.is_match(value).unwrap_or(false))
+                };
+                (matches(&resource_regex, tag) && matches(&node_regex, node.remark.as_str()))
+                    .then(|| node.remark.clone())
+            }));
+        }
+        if members.is_empty() {
+            empty.insert(name.to_owned());
+        }
+        let group = crate::models::ProxyGroupConfig { name: name.into(), ..Default::default() };
+        groups.push((group, members));
+    }
+    if required.iter().any(|name| empty.contains(name)) {
+        return Err("Required Quantumult X policy has no eligible nodes".into());
+    }
+    if !empty.is_empty() {
+        prune_native_policies(ini, &empty)?;
+        groups.retain(|(group, _)| !empty.contains(&group.name));
+        for (_, members) in &mut groups {
+            members.retain(|member| !empty.contains(member));
+        }
+    }
+    let graph = groups.iter().map(|(group, members)| (group, members.clone())).collect::<Vec<_>>();
+    let proxies = nodes.iter().map(|(_, node)| node.clone()).collect::<Vec<_>>();
+    validate_groups(&graph, &proxies, required)?;
+    Ok(groups.into_iter().map(|(group, members)| (group.name, members)).collect())
 }

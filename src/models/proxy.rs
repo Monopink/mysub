@@ -61,6 +61,14 @@ pub struct Proxy {
     pub combined_proxy: Option<CombinedProxy>,
     pub id: u32,
     pub group_id: i32,
+    #[serde(skip)]
+    pub source: Option<crate::parser::subparser::SourceIdentity>,
+    #[serde(skip)]
+    pub original_remark: Option<String>,
+    #[serde(skip)]
+    pub pool: Option<String>,
+    #[serde(skip)]
+    pub region: Option<String>,
     pub group: String,
     pub remark: String,
     pub hostname: String,
@@ -84,6 +92,8 @@ pub struct Proxy {
 
     pub host: Option<String>,
     pub path: Option<String>,
+    #[serde(default)]
+    pub ws_headers: Option<std::collections::HashMap<String, String>>,
     pub edge: Option<String>,
 
     pub quic_secure: Option<String>,
@@ -139,6 +149,10 @@ impl Default for Proxy {
             combined_proxy: None,
             id: 0,
             group_id: 0,
+            source: None,
+            original_remark: None,
+            pool: None,
+            region: None,
             group: String::new(),
             remark: String::new(),
             hostname: String::new(),
@@ -159,6 +173,7 @@ impl Default for Proxy {
             tls_secure: false,
             host: None,
             path: None,
+            ws_headers: None,
             edge: None,
             quic_secure: None,
             quic_secret: None,

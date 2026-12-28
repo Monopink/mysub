@@ -1,0 +1,86 @@
+{
+  "sources": [
+    {
+      "id": "a",
+      "kind": "subscription",
+      "tags": ["primary", "maoxiong"],
+      "nodes": [
+        {"id": "a01", "name": "🇹🇼 直连-V323-台湾-0.5x-NF&Disney&动画疯*", "expect": "primary"},
+        {"id": "a02", "name": "🇸🇬 直连-福利-V345-新加坡-0.1x-15M-NF", "expect": "primary"},
+        {"id": "a03", "name": "🇭🇰 直连-福利-V114-香港-0.1x-仅限emby", "expect": "media"},
+        {"id": "a04", "name": "🇺🇸 直连-V351-美国-2x-夏威夷-NF&HBO", "expect": "primary"},
+        {"id": "a05", "name": "🇯🇵 直连-V356-日本-4x-家宽-NF&Abema&Disney*", "expect": "backup"},
+        {"id": "a06", "name": "🇭🇰 香港测试", "expect": "primary"},
+        {"id": "a07", "name": "🇭🇰 直连-V301-香港-1x-NF&Disney*", "expect": "primary"}
+      ]
+    },
+    {
+      "id": "b",
+      "kind": "subscription",
+      "tags": ["primary", "69yun"],
+      "nodes": [
+        {"id": "b01", "name": "🇭🇰 [IPLC-移动优化-香港5-VLESS] ✨ 2x", "expect": "primary"},
+        {"id": "b02", "name": "🇭🇰 [IPLC-移动优化-香港9-动态家宽] ✨ 5x", "expect": "backup"},
+        {"id": "b03", "name": "🇮🇳 [IPLC-移动优化-印度尼西亚-VLESS] ✨ 5x", "expect": "backup"},
+        {"id": "b04", "name": "🇭🇰 香港测试", "expect": "primary"},
+        {"id": "b05", "name": "🕖到期时间: 2099-01-01", "expect": "excluded"},
+        {"id": "b06", "name": "⏳剩余流量: 123.4GB", "expect": "excluded"},
+        {"id": "b07", "name": "[重要提示]请查看公告", "expect": "excluded"},
+        {"id": "b08", "name": "[资源服]✨ https://media.example.invalid:443", "expect": "excluded"},
+        {"id": "b09", "name": "🇺🇲 [IPLC-移动优化-美国1-VLESS] ✨ 2x", "expect": "primary"}
+      ]
+    },
+    {
+      "id": "c",
+      "kind": "subscription",
+      "tags": ["backup"],
+      "nodes": [
+        {"id": "c01", "name": "🇯🇵 免费-日本1-Ver.7", "expect": "backup"},
+        {"id": "c02", "name": "🇯🇵 免费-日本2-Ver.8", "expect": "backup"},
+        {"id": "c03", "name": "🇯🇵 免费-日本3-Ver.7", "expect": "backup"},
+        {"id": "c04", "name": "🇯🇵 免费-日本4-Ver.8", "expect": "backup"},
+        {"id": "c05", "name": "🇯🇵 免费-日本5-Ver.9", "expect": "backup"},
+        {"id": "c06", "name": "🇯🇵 免费-日本6-Ver.8", "expect": "backup"},
+        {"id": "c07", "name": "🇯🇵 免费-日本7-Ver.2", "expect": "backup"}
+      ]
+    },
+    {
+      "id": "d",
+      "kind": "subscription",
+      "tags": ["backup", "yiyuan"],
+      "nodes": [
+        {"id": "d00", "name": "官网 https://info.example.invalid", "expect": "excluded"},
+        {"id": "d01", "name": "🇭🇰香港 01 | 高级专线", "expect": "backup"},
+        {"id": "d02", "name": "🇭🇰香港 02 | 高级专线", "expect": "backup"},
+        {"id": "d03", "name": "🇭🇰香港 03 | 高级专线", "expect": "backup"},
+        {"id": "d04", "name": "🇭🇰香港 04 | 高级专线", "expect": "backup"},
+        {"id": "d05", "name": "🇯🇵日本 01 | 高级专线", "expect": "backup"},
+        {"id": "d06", "name": "🇯🇵日本 02 | 高级专线", "expect": "backup"},
+        {"id": "d07", "name": "🇯🇵日本 03 | 高级专线", "expect": "backup"},
+        {"id": "d08", "name": "🇯🇵日本 04 | 高级专线", "expect": "backup"},
+        {"id": "d09", "name": "🇯🇵日本 05 | 高级专线", "expect": "backup"},
+        {"id": "d10", "name": "🇯🇵日本 06 | 高级专线", "expect": "backup"},
+        {"id": "d11", "name": "🇯🇵日本 07 | 高级专线", "expect": "backup"},
+        {"id": "d12", "name": "🇯🇵日本 08 | 高级专线", "expect": "backup"},
+        {"id": "d13", "name": "🇯🇵日本 09 | 高级专线", "expect": "backup"},
+        {"id": "d14", "name": "🇯🇵日本 10 | 高级专线", "expect": "backup"},
+        {"id": "d15", "name": "🇺🇸美国 01 | 专线", "expect": "backup"},
+        {"id": "d16", "name": "🇺🇸美国 02 | 专线", "expect": "backup"},
+        {"id": "d17", "name": "🇺🇸美国 03 | 专线", "expect": "backup"},
+        {"id": "d18", "name": "🇺🇸美国 04 | 专线", "expect": "backup"}
+      ]
+    },
+    {
+      "id": "e",
+      "kind": "node",
+      "tags": [],
+      "nodes": [
+        {"id": "e01", "name": "Home", "uri": "http://e01.example.invalid:8080#Home", "expect": "individual"}
+      ]
+    }
+  ],
+  "profiles": {
+    "personal": {"sourceIds": ["a", "b", "c", "d", "e"], "manualCount": 38},
+    "shared": {"sourceIds": ["a", "b", "c", "d"], "manualCount": 37}
+  }
+}

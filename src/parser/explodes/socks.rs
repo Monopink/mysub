@@ -6,6 +6,10 @@ use url::Url;
 
 /// Parse a SOCKS link into a Proxy object
 pub fn explode_socks(link: &str, node: &mut Proxy) -> bool {
+    if link.starts_with("socks5://") || link.starts_with("socks5h://") {
+        return parse_standard_socks5(link, node);
+    }
+
     // Check if it's a v2rayN style socks link
     if link.starts_with("socks://") {
         return parse_v2rayn_socks(link, node);
@@ -16,6 +20,58 @@ pub fn explode_socks(link: &str, node: &mut Proxy) -> bool {
     }
 
     false
+}
+
+fn parse_standard_socks5(link: &str, node: &mut Proxy) -> bool {
+    let Some(proxy) = parse_standard_socks5_uri(link) else {
+        return false;
+    };
+    *node = proxy;
+    true
+}
+
+fn parse_standard_socks5_uri(link: &str) -> Option<Proxy> {
+    let url = Url::parse(link).ok()?;
+    if !matches!(url.scheme(), "socks5" | "socks5h")
+        || (!url.path().is_empty() && url.path() != "/")
+        || url.query().is_some()
+    {
+        return None;
+    }
+
+    let server = url.host_str()?;
+    let server = server
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(server);
+    let port = url.port()?;
+    if server.is_empty() || port == 0 {
+        return None;
+    }
+
+    let username = crate::utils::url::url_decode(url.username());
+    let password = url
+        .password()
+        .map(crate::utils::url::url_decode)
+        .unwrap_or_default();
+    let remark = url
+        .fragment()
+        .map(crate::utils::url::url_decode)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("{server} ({port})"));
+
+    Some(Proxy::socks_construct(
+        SOCKS_DEFAULT_GROUP,
+        &remark,
+        server,
+        port,
+        &username,
+        &password,
+        None,
+        None,
+        None,
+        "",
+    ))
 }
 
 /// Parse a v2rayN style socks link

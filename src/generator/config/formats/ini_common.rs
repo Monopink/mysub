@@ -38,7 +38,7 @@ pub fn write_proxy_groups(
     nodelist: &[Proxy],
     extra_proxy_group: &ProxyGroupConfigs,
     rulesets: &[RulesetContent],
-    ext: &ExtraSettings,
+    ext: &mut ExtraSettings,
     dialect: IniDialect,
 ) -> Result<(), String> {
     ini.set_current_section("Proxy Group");

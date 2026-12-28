@@ -1,7 +1,6 @@
 use crate::api::SubconverterQuery;
 use crate::utils::{file_exists, file_get_async};
 use crate::Settings;
-use log::{debug, error};
 use minijinja::{
     context, escape_formatter, Environment, Error as JinjaError, ErrorKind, UndefinedBehavior,
     Value,
@@ -26,6 +25,7 @@ pub struct TemplateArgs {
 
     /// Public delivery URL with the resolved Target and list=true.
     pub node_list_url: Option<String>,
+    pub quanx_partitioned: bool,
 }
 
 /// Render a template with the given arguments
@@ -89,26 +89,17 @@ pub fn render_template(
         request => args.request_params,
         local => args.local_vars,
         node_list => args.node_list,
-        node_list_url => args.node_list_url
+        node_list_url => args.node_list_url,
+        quanx_partitioned => args.quanx_partitioned
     );
-
-    debug!("Template context: {:?}", context);
 
     // Parse and render the template
     match env.template_from_str(content) {
         Ok(template) => match template.render(context) {
             Ok(result) => Ok(result),
-            Err(e) => {
-                let error_msg = format!("Template render failed! Reason: {}", e);
-                error!("{}", error_msg);
-                Err(Box::new(e))
-            }
+            Err(e) => Err(Box::new(e)),
         },
-        Err(e) => {
-            let error_msg = format!("Failed to parse template: {}", e);
-            error!("{}", error_msg);
-            Err(Box::new(e))
-        }
+        Err(e) => Err(Box::new(e)),
     }
 }
 

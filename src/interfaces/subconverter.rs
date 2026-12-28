@@ -12,7 +12,7 @@ use crate::models::{
     ExtraSettings, Proxy, ProxyGroupConfigs, RegexMatchConfig, RulesetContent, SubconverterTarget,
 };
 use crate::parser::parse_settings::ParseSettings;
-use crate::parser::subparser::{add_nodes, SourceParseError};
+use crate::parser::subparser::{add_managed_nodes, add_nodes, ManagedSource, SourceKind, SourceParseError};
 use crate::resources::{load_text, resource_exists, ResourceLoadOptions};
 use crate::rulesets::ruleset::{prepare_rulesets, RulesetDelivery};
 use crate::utils::file_get_async;
@@ -22,6 +22,7 @@ use case_insensitive_string::CaseInsensitiveString;
 use log::{error, info, warn};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub struct RuleBases {
@@ -44,6 +45,8 @@ pub struct SubconverterConfig {
     pub target: SubconverterTarget,
     /// URLs to parse
     pub urls: Vec<String>,
+    pub managed_sources: Vec<ManagedSource>,
+    pub node_policy: crate::models::node_policy::NodePolicy,
     /// URLs to insert
     pub insert_urls: Vec<String>,
     /// Whether to prepend inserted nodes
@@ -115,6 +118,8 @@ impl SubconverterConfigBuilder {
             config: SubconverterConfig {
                 target: SubconverterTarget::Clash,
                 urls: Vec::new(),
+                managed_sources: Vec::new(),
+                node_policy: Default::default(),
                 insert_urls: Vec::new(),
                 prepend_insert: false,
                 group_name: None,
@@ -175,6 +180,31 @@ impl SubconverterConfigBuilder {
     /// Set URLs to parse
     pub fn urls(&mut self, urls: Vec<String>) -> &mut Self {
         self.config.urls = urls;
+        self
+    }
+
+    pub fn managed_sources(&mut self, sources: Vec<ManagedSource>) -> &mut Self {
+        self.config.managed_sources = sources;
+        self
+    }
+
+    pub fn node_policy(&mut self, policy: crate::models::node_policy::NodePolicy) -> &mut Self {
+        self.config.node_policy = policy;
+        self
+    }
+
+    pub(crate) fn quanx_resource(&mut self, resource: Option<String>) -> &mut Self {
+        self.config.extra.quanx_resource = resource;
+        self
+    }
+
+    pub(crate) fn strict_export(&mut self, strict: bool) -> &mut Self {
+        self.config.extra.strict_export = strict;
+        self
+    }
+
+    pub fn required_proxy_groups(&mut self, groups: Vec<String>) -> &mut Self {
+        self.config.extra.required_proxy_groups = groups;
         self
     }
 
@@ -537,7 +567,7 @@ impl SubconverterConfigBuilder {
         let config = self.config;
 
         // Basic validation
-        if config.urls.is_empty() && config.insert_urls.is_empty() {
+        if config.urls.is_empty() && config.insert_urls.is_empty() && config.managed_sources.is_empty() {
             return Err("No URLs provided".to_string());
         }
 
@@ -566,6 +596,7 @@ pub struct SubconverterResult {
     pub headers: HashMap<String, String>,
     /// Status of the Gist upload
     pub upload_status: UploadStatus,
+    pub report: crate::models::extra_settings::ConversionReport,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -633,6 +664,7 @@ impl ConversionError {
                     }
                     SourceParseError::ScriptUnsupported => ("SOURCE_UNSUPPORTED", "parse", None),
                     SourceParseError::InvalidLink => ("INVALID_SOURCE_LINK", "parse", None),
+                    SourceParseError::InvalidSourceRole => ("INVALID_SOURCE_ROLE", "parse", None),
                 };
                 Some((
                     code,
@@ -706,6 +738,16 @@ pub async fn parse_subscription(
     group_id: i32,
     request_headers: &Option<HashMap<String, String>>,
 ) -> Result<(Vec<Proxy>, Option<String>), SourceParseError> {
+    parse_source(url, None, options, group_id, request_headers).await
+}
+
+async fn parse_source(
+    input: &str,
+    managed: Option<&ManagedSource>,
+    options: ParseOptions,
+    group_id: i32,
+    request_headers: &Option<HashMap<String, String>>,
+) -> Result<(Vec<Proxy>, Option<String>), SourceParseError> {
     // Create a new parse settings instance
     let mut parse_settings = ParseSettings::default();
 
@@ -736,9 +778,11 @@ pub async fn parse_subscription(
     // Create a vector to hold the nodes
     let mut nodes = Vec::new();
 
-    // Call add_nodes to do the actual parsing
-    // We use group_id = 0 since we don't care about it in this context
-    add_nodes(url.to_string(), &mut nodes, group_id, &mut parse_settings).await?;
+    if let Some(source) = managed {
+        add_managed_nodes(source, &mut nodes, group_id, &mut parse_settings).await?;
+    } else {
+        add_nodes(input.to_owned(), &mut nodes, group_id, &mut parse_settings).await?;
+    }
 
     Ok((nodes, parse_settings.sub_info))
 }
@@ -994,7 +1038,15 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     let mut response_headers = HashMap::new();
     let mut nodes = Vec::new();
     let mut main_source_sub_infos: Vec<Option<String>> = Vec::new();
-    let global = Settings::current();
+    let global = Arc::clone(&Settings::current());
+
+    if let Err(position) = config.node_policy.validate_sources(&config.managed_sources) {
+        return Err(ConversionError::Source {
+            group: SourceGroup::Main,
+            position,
+            reason: SourceParseError::InvalidSourceRole,
+        });
+    }
 
     info!(
         "Processing subscription conversion request to {}",
@@ -1039,10 +1091,28 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     let mut group_id = 0;
     // Parse main URLs
     info!("Fetching node data from main URLs");
-    for (index, url) in config.urls.iter().enumerate() {
-        match parse_subscription(url, opts.clone(), group_id, &config.request_headers).await {
+    let inputs: Box<dyn Iterator<Item = (&str, Option<&ManagedSource>)> + Send> =
+        if config.managed_sources.is_empty() {
+            Box::new(config.urls.iter().map(|url| (url.as_str(), None)))
+        } else {
+            Box::new(config.managed_sources.iter().map(|source| (source.input.as_str(), Some(source))))
+        };
+    for (index, (input, managed)) in inputs.enumerate() {
+        // The control plane can supply the identity of an unavailable source.
+        // Its role has already been checked, so only node parsing is skipped.
+        if managed.is_some_and(|source| {
+            source.kind == SourceKind::Subscription
+                && source.input.is_empty()
+                && source.subscription.is_none()
+        }) {
+            continue;
+        }
+        match parse_source(input, managed, opts.clone(), group_id, &config.request_headers).await {
             Ok((mut parsed_nodes, sub_info)) => {
                 info!("Found {} nodes from URL", parsed_nodes.len());
+                if let Some(source) = managed {
+                    config.extra.report.source_nodes.insert(source.id.clone(), parsed_nodes.len());
+                }
                 nodes.append(&mut parsed_nodes);
                 main_source_sub_infos.push(sub_info);
             }
@@ -1087,6 +1157,12 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         nodes.append(&mut insert_nodes);
     }
 
+    let before_policy = nodes.len();
+    config.node_policy.apply(&mut nodes)?;
+    if before_policy > nodes.len() {
+        config.extra.report.skipped.insert("NODE_POLICY", before_policy - nodes.len());
+    }
+
     // Apply group name if specified
     if let Some(group_name) = &config.group_name {
         info!("Setting group name to '{}'", group_name);
@@ -1120,9 +1196,19 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     }
 
     // Process nodes (rename, emoji, sort, etc.)
+    let before_preprocess = nodes.len();
     preprocess_nodes(&mut nodes, &mut config.extra)
         .await
         .map_err(|e| e.to_string())?;
+    if before_preprocess > nodes.len() {
+        config.extra.report.skipped.insert("NODE_FILTER", before_preprocess - nodes.len());
+    }
+    if nodes.is_empty() {
+        return Err(ConversionError::NoNodes);
+    }
+    crate::generator::config::group::deduplicate_node_names(
+        &mut nodes, &config.proxy_groups, &config.node_policy.reserved_names,
+    );
 
     if config.append_info {
         if let Some(sub_info) = aggregate_sub_info(&main_source_sub_infos, config.append_info_n) {
@@ -1132,6 +1218,11 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         }
     }
 
+    if config.target == SubconverterTarget::QuantumultX {
+        config.extra.quanx_resources = std::mem::take(&mut config.node_policy.quanx_resources);
+        config.extra.quanx_resource_url = config.template_args.as_ref()
+            .and_then(|args| args.node_list_url.clone());
+    }
     let mut ruleset_content = Vec::new();
     if config.extra.enable_rule_generator && !config.target.is_simple() && !config.extra.nodelist {
         let delivery = if config.target.is_clash() {
@@ -1162,6 +1253,12 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         response_headers.insert(
             "x-sub-ruleset-fetch-fail".to_string(),
             ruleset_report.fetch_fail.to_string(),
+        );
+        response_headers.insert(
+            "x-sub-ruleset-forwarded".into(),
+            ruleset_report.total.saturating_sub(
+                ruleset_report.inline + ruleset_report.fetch_ok + ruleset_report.fetch_fail
+            ).to_string(),
         );
         if ruleset_report.fetch_fail > 0 {
             let sample = ruleset_report
@@ -1341,6 +1438,9 @@ pub(crate) async fn subconverter_with_quanx_mitm(
         }
     };
 
+    if output_content.trim().is_empty() {
+        return Err(ConversionError::NoNodes);
+    }
     let output_content = prepend_managed_config_header(&config, output_content);
 
     // Set filename header if provided
@@ -1410,7 +1510,22 @@ pub(crate) async fn subconverter_with_quanx_mitm(
     }
 
     info!("Conversion completed");
+    response_headers.insert(
+        "x-sub-groups".into(),
+        config.extra.report.groups.len().to_string(),
+    );
+    if let Some(forwarded) = config.extra.report.forwarded_rulesets {
+        response_headers.insert("x-sub-ruleset-forwarded".into(), forwarded.to_string());
+    }
+    if !config.managed_sources.is_empty() {
+        let counts = config.managed_sources.iter().map(|source| {
+            config.extra.report.source_nodes.get(&source.id)
+                .map_or_else(|| "-".into(), usize::to_string)
+        }).collect::<Vec<_>>().join(",");
+        response_headers.insert("x-sub-source-counts".into(), counts);
+    }
     Ok(SubconverterResult {
+        report: config.extra.report,
         content: output_content,
         headers: response_headers,
         upload_status: upload_status,
@@ -1475,13 +1590,42 @@ fn prepend_proxy_direct_ruleset(ruleset_content: &mut Vec<RulesetContent>, nodes
 }
 
 impl RuleBases {
+    pub async fn select_external_base(
+        &mut self,
+        target: &SubconverterTarget,
+        external: &crate::settings::external::ExternalSettings,
+        base_path: &str,
+    ) -> Result<(), &'static str> {
+        let (path, selected) = match target {
+            SubconverterTarget::Clash | SubconverterTarget::ClashR => {
+                (&external.clash_rule_base, &mut self.clash_rule_base)
+            }
+            SubconverterTarget::Surge(_) => (&external.surge_rule_base, &mut self.surge_rule_base),
+            SubconverterTarget::Surfboard => (&external.surfboard_rule_base, &mut self.surfboard_rule_base),
+            SubconverterTarget::Mellow => (&external.mellow_rule_base, &mut self.mellow_rule_base),
+            SubconverterTarget::Quantumult => (&external.quan_rule_base, &mut self.quan_rule_base),
+            SubconverterTarget::QuantumultX => (&external.quanx_rule_base, &mut self.quanx_rule_base),
+            SubconverterTarget::Loon => (&external.loon_rule_base, &mut self.loon_rule_base),
+            SubconverterTarget::SSSub => (&external.sssub_rule_base, &mut self.sssub_rule_base),
+            SubconverterTarget::SingBox => (&external.singbox_rule_base, &mut self.singbox_rule_base),
+            _ => return Ok(()),
+        };
+        if !path.trim().is_empty() {
+            if !resource_exists(path, Some(base_path)).await {
+                return Err("Client base unavailable");
+            }
+            selected.clone_from(path);
+        }
+        Ok(())
+    }
+
     /// Get base content for a specific target
     pub async fn get_base_content(
         &self,
         target: &SubconverterTarget,
         template_args: Option<&TemplateArgs>,
     ) -> Result<String, String> {
-        let global = Settings::current();
+        let global = Arc::clone(&Settings::current());
         let proxy_config = parse_proxy(&global.proxy_config);
 
         // Get path based on target

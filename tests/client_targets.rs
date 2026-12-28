@@ -6,6 +6,83 @@ use mysub::Settings;
 #[tokio::test]
 async fn shadowrocket_auto_uses_the_standard_clash_pipeline() {
     let _ = env_logger::builder().is_test(true).try_init();
+
+    let yaml_defaults = Settings::load_from_content("common: {}\n", "pref.yaml")
+        .await
+        .unwrap();
+    let toml_defaults = Settings::load_from_content("", "pref.toml").await.unwrap();
+    let ini_defaults = Settings::load_from_content("", "pref.ini").await.unwrap();
+    for settings in [&yaml_defaults, &toml_defaults, &ini_defaults] {
+        assert!(!settings.enable_insert);
+        assert!(!settings.prepend_insert);
+        assert!(!settings.write_managed_config);
+        assert!(!settings.surge_resolve_hostname);
+        assert!(!settings.remove_emoji);
+        assert!(settings.filter_deprecated);
+        assert!(settings.append_userinfo);
+        assert!(settings.clash_use_new_field);
+        assert!(!settings.script_clean_context);
+        assert_eq!(settings.max_concur_threads, 4);
+        assert_eq!(settings.listen_address, "127.0.0.1");
+        assert_eq!(settings.listen_port, 25500);
+        assert_eq!(settings.update_interval, 86400);
+        assert_eq!(settings.proxy_config, "SYSTEM");
+        assert_eq!(settings.proxy_ruleset, "SYSTEM");
+        assert_eq!(settings.proxy_subscription, "NONE");
+    }
+
+    for (path, content) in [
+        (
+            "pref.yaml",
+            "common: {}\nadvanced:\n  max_concurrent_threads: 0\n",
+        ),
+        ("pref.toml", "[advanced]\nmax_concurrent_threads = 0\n"),
+        ("pref.ini", "[advanced]\nmax_concurrent_threads=0\n"),
+    ] {
+        let error = Settings::load_from_content(content, path)
+            .await
+            .expect_err(path);
+        assert!(
+            error.to_string().contains("max_concurrent_threads"),
+            "{path}: {error}"
+        );
+    }
+    for (path, content) in [
+        (
+            "pref.yaml",
+            "common: {}\nadvanced:\n  max_concurrent_threads: invalid\n",
+        ),
+        (
+            "pref.toml",
+            "[advanced]\nmax_concurrent_threads = \"invalid\"\n",
+        ),
+        ("pref.ini", "[advanced]\nmax_concurrent_threads=invalid\n"),
+    ] {
+        let error = Settings::load_from_content(content, path)
+            .await
+            .expect_err(path);
+        assert!(
+            error.to_string().contains("max_concurrent_threads"),
+            "{path}: {error}"
+        );
+    }
+    let configured_ini =
+        Settings::load_from_content("[advanced]\nmax_concurrent_threads=7\n", "pref.ini")
+            .await
+            .unwrap();
+    assert_eq!(configured_ini.max_concur_threads, 7);
+    let shipped_ini = Settings::load_from_content(
+        include_str!("../base/config/my-sub-pref.ini"),
+        "my-sub-pref.ini",
+    )
+    .await
+    .unwrap();
+    assert!(shipped_ini.append_userinfo);
+    assert!(!shipped_ini.filter_deprecated);
+    assert!(shipped_ini.clash_use_new_field);
+    assert!(shipped_ini.singbox_add_clash_modes);
+    assert_eq!(shipped_ini.max_concur_threads, 4);
+
     mysub::update_settings_from_content(include_str!("../base/config/my-sub-pref.ini"))
         .await
         .unwrap();
@@ -52,6 +129,7 @@ async fn shadowrocket_auto_uses_the_standard_clash_pipeline() {
         "https://1.1.1.1/dns-query#Office"
     );
     assert_eq!(yaml["proxies"][0]["type"], "vmess");
+    assert!(yaml["proxies"][0].get("ws-opts").is_some());
     assert_eq!(yaml["proxies"][0]["server"], "node.example");
     assert_eq!(yaml["proxies"][0]["tls"], true);
     assert_eq!(
@@ -86,8 +164,26 @@ async fn shadowrocket_auto_uses_the_standard_clash_pipeline() {
     assert_eq!(automatic.content, fixed.content);
     assert_eq!(automatic.headers["x-sub-ruleset-total"], "2");
 
+    query.request_user_agent = Some("mihomo/1.19".into());
+    let mihomo = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(mihomo.status_code, 200, "{}", mihomo.content);
+    assert_eq!(mihomo.headers["x-sub-target"], "clash");
+    let mihomo_yaml: serde_yaml::Value = serde_yaml::from_str(&mihomo.content).unwrap();
+    assert!(mihomo_yaml["proxies"][0].get("ws-opts").is_some());
+
+    query.request_user_agent = Some("Stash/3.3.3 Clash/1.9.0".into());
+    let stash = sub_process(None, query.clone()).await.unwrap();
+    assert_eq!(stash.status_code, 200, "{}", stash.content);
+    let stash_yaml: serde_yaml::Value = serde_yaml::from_str(&stash.content).unwrap();
+    assert_eq!(
+        stash_yaml["proxy-groups"][0]["proxies"][0],
+        stash_yaml["proxies"][0]["name"]
+    );
+
     // Template context sees the effective target, so configurations only need
     // the generic Clash branch.
+    query.request_user_agent =
+        Some("Shadowrocket/3378 CFNetwork/3826.600.41.2.1 Darwin/24.6.0 iPhone11,8".into());
     let conditional = "[custom]\nenable_rule_generator=true\noverwrite_original_rules=true\n\
         {% if request.target == \"clash\" %}\n\
         custom_proxy_group=Office`select`.*\n\

@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mysub::api::sub::{sub_process, sub_process_with_quanx_mitm, QuanxMitm, SubconverterQuery};
+use mysub::parser::subparser::{FetchedSubscription, ManagedSource, SourceKind};
 use mysub::Settings;
 
 #[tokio::test]
@@ -26,8 +27,14 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     let query = SubconverterQuery {
         target: Some("auto".into()),
         request_user_agent: Some("Quantumult%20X/1.8.1".into()),
-        url: Some(source.clone()),
-        config: Some("embedded://base/config/main.ini".into()),
+        managed_sources: vec![ManagedSource {
+            id: "primary-fixture".into(),
+            kind: SourceKind::Subscription,
+            tags: vec!["primary".into()],
+            input: String::new(),
+            subscription: Some(FetchedSubscription { body: source.replace('|', "\n"), user_info: None }),
+        }],
+        config: Some("embedded://base/config/personal.ini".into()),
         include: Some("HK".into()),
         rename: Some("HK@Converted".into()),
         list: Some(false),
@@ -41,7 +48,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert_eq!(full.headers["x-sub-target"], "quanx");
     assert!(full
         .content
-        .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
+        .contains("https://sub.example/phone?resource=primary, tag=primary,"));
     assert!(!full.content.contains("hk.example"));
     assert!(!full.content.contains("jp.example"));
     assert!(!full.headers.contains_key("x-sub-ruleset-total"));
@@ -136,15 +143,16 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
         .content
         .lines()
         .find_map(|line| {
-            let (resource, _) = line.split_once(", tag=Nodes,")?;
+            let (resource, _) = line.split_once(", tag=primary,")?;
             Some(resource)
         })
         .unwrap();
     let resource_url = url::Url::parse(resource).unwrap();
     let params: std::collections::HashMap<_, _> = resource_url.query_pairs().collect();
     let list = SubconverterQuery {
-        target: params.get("target").map(ToString::to_string),
-        list: params.get("list").map(|value| value.parse().unwrap()),
+        target: Some("quanx".into()),
+        list: Some(true),
+        quanx_resource: params.get("resource").map(ToString::to_string),
         request_user_agent: None,
         ..query.clone()
     };
@@ -163,7 +171,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert!(!nodes.headers.contains_key("x-sub-ruleset-total"));
 
     let mut universal = query.clone();
-    universal.config = Some("embedded://base/config/universal.ini".into());
+    universal.config = Some("embedded://base/config/shared.ini".into());
     let universal = sub_process(Some("https://sub.example/phone".into()), universal)
         .await
         .unwrap();
@@ -171,7 +179,7 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
     assert_eq!(universal.headers["x-sub-target"], "quanx");
     assert!(universal
         .content
-        .contains("https://sub.example/phone?target=quanx&list=true, tag=Nodes,"));
+        .contains("https://sub.example/phone?resource=primary, tag=primary,"));
     assert!(universal.content.contains("final, 墙外"));
     assert!(!universal.content.contains("Global fixture"));
     for (main_only, localized) in [
@@ -191,7 +199,89 @@ async fn full_config_references_the_same_delivery_and_list_keeps_node_conversion
 
     assert!(universal.content.contains("[http_backend]"));
 
-    // A standalone /sub URL must retain its source, Config and transformations.
+    let partitioned = SubconverterQuery {
+        target: Some("quanx".into()),
+        include: None,
+        rename: None,
+        managed_sources: vec![
+            ManagedSource {
+                id: "upstream".into(),
+                kind: SourceKind::Subscription,
+                tags: vec!["primary".into()],
+                input: String::new(),
+                subscription: Some(FetchedSubscription {
+                    body: format!("ss://{credentials}@one.example:443#SharedName"),
+                    user_info: None,
+                }),
+            },
+            ManagedSource {
+                id: "reserve".into(),
+                kind: SourceKind::Subscription,
+                tags: vec!["backup".into()],
+                input: String::new(),
+                subscription: Some(FetchedSubscription {
+                    body: format!("ss://{credentials}@two.example:443#SharedName"),
+                    user_info: None,
+                }),
+            },
+            ManagedSource {
+                id: "one-node".into(),
+                kind: SourceKind::Node,
+                tags: vec![],
+                input: "http://solo.example:8080#Global".into(),
+                subscription: None,
+            },
+        ],
+        ..query.clone()
+    };
+    let full = sub_process(Some("https://sub.example/phone".into()), partitioned.clone())
+        .await.unwrap();
+    assert_eq!(full.status_code, 200, "{}", full.content);
+    let ordinary = sub_process(None, SubconverterQuery {
+        list: Some(true),
+        ..partitioned.clone()
+    }).await.unwrap();
+    assert_eq!(ordinary.status_code, 200);
+    let mut joined = Vec::new();
+    for id in ["primary", "backup", "individual"] {
+        assert!(full.content.contains(&format!("?resource={id}, tag={id},")));
+        let part = sub_process(None, SubconverterQuery {
+            list: Some(true),
+            quanx_resource: Some(id.into()),
+            ..partitioned.clone()
+        }).await.unwrap();
+        assert_eq!(part.status_code, 200);
+        assert_eq!(part.content.lines().count(), 1);
+        joined.push(part.content);
+    }
+    assert_eq!(joined.join("\n"), ordinary.content);
+    assert!(joined[1].contains("tag=SharedName (2)"));
+    assert!(joined[2].contains("tag=Global (2)"));
+    assert_eq!(
+        sub_process(None, SubconverterQuery {
+            list: Some(true),
+            quanx_resource: Some("unknown".into()),
+            ..partitioned.clone()
+        }).await.unwrap().status_code,
+        404
+    );
+    let backup_only = SubconverterQuery {
+        managed_sources: partitioned.managed_sources[1..].to_vec(),
+        ..partitioned
+    };
+    assert_ne!(
+        sub_process(Some("https://sub.example/phone".into()), backup_only)
+            .await.unwrap().status_code,
+        200
+    );
+
+    // The unsplit native template also supports standalone /sub calls.
+    let query = SubconverterQuery {
+        config: Some("embedded://base/config/apple-tv.ini".into()),
+        url: Some(source.clone()),
+        managed_sources: Vec::new(),
+        ..query
+    };
     let mut standalone = url::Url::parse("https://converter.example/sub#discard").unwrap();
     standalone
         .query_pairs_mut()

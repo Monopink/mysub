@@ -6,7 +6,6 @@ use crate::models::{
 };
 use crate::utils::base64::base64_encode;
 use crate::Settings;
-use log::error;
 use serde_json::{json, Map, Value as JsonValue};
 
 /// Format SingBox interval from seconds
@@ -72,6 +71,11 @@ fn build_singbox_transport(proxy: &Proxy) -> JsonValue {
 
             // Add headers
             let mut headers = Map::new();
+            if let Some(extra_headers) = &proxy.ws_headers {
+                for (name, value) in extra_headers {
+                    headers.insert(name.clone(), JsonValue::String(value.clone()));
+                }
+            }
             if let Some(host) = &proxy.host {
                 if !host.is_empty() {
                     headers.insert("Host".to_string(), JsonValue::String(host.clone()));
@@ -168,19 +172,15 @@ pub fn proxy_to_singbox(
     ext: &mut ExtraSettings,
 ) -> Result<String, String> {
     // Parse the base configuration
-    let mut json: JsonValue = if ext.nodelist {
+    let mut json: JsonValue = if ext.nodelist || base_conf.trim().is_empty() {
         json!({})
     } else {
-        match serde_json::from_str(base_conf) {
-            Ok(json) => json,
-            Err(e) => {
-                error!(
-                    "SingBox base loader failed with error: {}, base_conf: {}",
-                    e, base_conf
-                );
-                return Ok(String::new());
-            }
+        let parsed: JsonValue = serde_json::from_str(base_conf)
+            .map_err(|_| "Invalid SingBox base")?;
+        if !parsed.is_object() {
+            return Err("SingBox base must be an object".into());
         }
+        parsed
     };
 
     // Convert nodes to outbounds
@@ -626,7 +626,11 @@ pub fn proxy_to_singbox(
             tls.insert("enabled".to_string(), JsonValue::Bool(true));
 
             // Set server_name from ServerName or Host
-            if let Some(server_name) = &node.server_name {
+            if let Some(server_name) = node
+                .sni
+                .as_ref()
+                .or(node.server_name.as_ref())
+            {
                 if !server_name.is_empty() {
                     tls.insert(
                         "server_name".to_string(),
@@ -659,11 +663,15 @@ pub fn proxy_to_singbox(
         }
 
         // Add to node list and outbounds
+        ext.report.record_export(node);
         nodelist.push(node.clone());
         remarks_list.push(node.remark.clone());
         outbounds.push(JsonValue::Object(proxy_obj));
     }
 
+    if nodelist.is_empty() {
+        return Err("No supported SingBox nodes".into());
+    }
     // If nodelist mode, just return outbounds
     if ext.nodelist {
         if let JsonValue::Object(obj) = &mut json {

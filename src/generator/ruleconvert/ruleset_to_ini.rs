@@ -227,19 +227,19 @@ pub async fn ruleset_to_ini(
                         "{}, tag={}, force-policy={}, opt-parser={}",
                         rule_path, rule_group, rule_group, opt_parser
                     );
-                    if ruleset.update_interval > 0 {
-                        str_line.push_str(&format!(
-                            ", update-interval={}",
-                            ruleset.update_interval
-                        ));
-                    }
+                    str_line.push_str(&format!(
+                        ", update-interval={}",
+                        ruleset.effective_update_interval()
+                    ));
                     str_line.push_str(", enabled=true");
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
                 } else {
-                    let mut str_line = format!("RULE-SET,{},{}", rule_path, rule_group);
-                    if ruleset.update_interval > 0 {
-                        str_line.push_str(&format!(",update-interval={}", ruleset.update_interval));
-                    }
+                    let str_line = format!(
+                        "RULE-SET,{},{},update-interval={}",
+                        rule_path,
+                        rule_group,
+                        ruleset.effective_update_interval()
+                    );
                     all_rules.push(str_line);
                 }
                 continue;
@@ -257,19 +257,21 @@ pub async fn ruleset_to_ini(
                         rule_group
                     );
 
-                    if ruleset.update_interval > 0 {
-                        str_line.push_str(&format!(",update-interval={}", ruleset.update_interval));
-                    }
+                    str_line.push_str(&format!(
+                        ",update-interval={}",
+                        ruleset.effective_update_interval()
+                    ));
 
                     all_rules.push(str_line);
                     continue;
                 } else if dialect == IniDialect::QuantumultX {
                     let str_line = format!(
-                        "{}/getruleset?type=2&url={}&group={}, tag={}, enabled=true",
+                        "{}/getruleset?type=2&url={}&group={}, tag={}, update-interval={}, enabled=true",
                         remote_path_prefix,
                         url_safe_base64_encode(rule_path_typed),
                         url_safe_base64_encode(rule_group),
-                        rule_group
+                        rule_group,
+                        ruleset.effective_update_interval()
                     );
 
                     let _ = base_rule.set("filter_remote", "{NONAME}", &str_line);
@@ -413,5 +415,73 @@ mod tests {
         let output = ini.to_string();
         assert!(output.contains("DOMAIN,shared.example,Earlier\nDOMAIN,shared.example,Later"));
         assert!(!output.contains("[Remote Rule]"));
+    }
+
+    #[tokio::test]
+    async fn remote_rules_keep_positive_default_and_explicit_intervals() {
+        let mut defaulted = RulesetContent::new("https://example.com/default.list", "Default");
+        defaulted.forward_to_client = true;
+        let mut explicit = RulesetContent::new("https://example.com/custom.list", "Custom");
+        explicit.forward_to_client = true;
+        explicit.update_interval = 900;
+
+        let mut ini = IniReader::new();
+        ruleset_to_ini(
+            &mut ini,
+            &[defaulted, explicit],
+            IniDialect::Surge(3),
+            true,
+            "",
+        )
+        .await;
+
+        let output = ini.to_string();
+        assert!(
+            output.contains(
+                "RULE-SET,https://example.com/default.list,Default,update-interval=86400"
+            ),
+            "{output}"
+        );
+        assert!(
+            output.contains("RULE-SET,https://example.com/custom.list,Custom,update-interval=900"),
+            "{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetched_rules_remain_embedded_and_are_not_counted_as_remote_sources() {
+        let mut fetched = RulesetContent::new("https://example.com/fetched.list", "Fetched");
+        fetched.set_rule_content("DOMAIN,fetched.example\n");
+
+        let mut ini = IniReader::new();
+        ruleset_to_ini(&mut ini, &[fetched], IniDialect::Surge(3), true, "").await;
+
+        let output = ini.to_string();
+        assert!(
+            output.contains("DOMAIN,fetched.example,Fetched"),
+            "{output}"
+        );
+        assert!(!output.contains("update-interval="), "{output}");
+    }
+
+    #[tokio::test]
+    async fn quantumult_x_server_source_has_a_positive_default_interval() {
+        let mut fetched = RulesetContent::new("https://example.com/fetched.list", "Fetched");
+        fetched.rule_path_typed = "surge:https://example.com/fetched.list".into();
+        fetched.rule_type = RulesetType::Surge;
+
+        let mut ini = IniReader::new();
+        ruleset_to_ini(
+            &mut ini,
+            &[fetched],
+            IniDialect::QuantumultX,
+            true,
+            "https://mysub.example",
+        )
+        .await;
+
+        let output = ini.to_string();
+        assert!(output.contains("update-interval=86400"), "{output}");
+        assert!(output.contains("/getruleset?type=2"), "{output}");
     }
 }

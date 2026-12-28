@@ -124,7 +124,7 @@ pub async fn proxy_to_surge(
 
         udp = node.udp.define(udp);
         tfo = node.tcp_fast_open.define(tfo);
-        scv = node.allow_insecure.define(scv);
+        scv = scv.or(node.allow_insecure);
         tls13 = node.tls13.define(tls13);
 
         let mut _proxy = String::new();
@@ -158,10 +158,6 @@ pub async fn proxy_to_surge(
                 }
             }
             ProxyType::VMess => {
-                if surge_ver < 4 && dialect != IniDialect::Surfboard {
-                    continue;
-                }
-
                 _proxy = format!(
                     "vmess, {}, {}, username={}, tls={}, vmess-aead={}",
                     hostname,
@@ -290,19 +286,8 @@ pub async fn proxy_to_surge(
             }
             ProxyType::HTTPS => {
                 if dialect == IniDialect::Surfboard {
-                    _proxy = format!("https, {}, {}, {}, {}", hostname, port, username, password);
-
-                    if scv.is_some() {
-                        _proxy.push_str(&format!(
-                            ", skip-cert-verify={}",
-                            if scv.unwrap_or(false) {
-                                "true"
-                            } else {
-                                "false"
-                            }
-                        ));
-                    }
-                    break;
+                    ext.skip_unsupported("SURFBOARD_HTTPS_PROXY")?;
+                    continue;
                 }
                 // Fall through to HTTP case for non -3 versions
                 _proxy = format!("http, {}, {}", hostname, port);
@@ -360,6 +345,11 @@ pub async fn proxy_to_surge(
             }
             ProxyType::Trojan => {
                 if surge_ver < 4 && dialect != IniDialect::Surfboard {
+                    ext.skip_unsupported("SURGE_LEGACY_TROJAN")?;
+                    continue;
+                }
+                if !matches!(transproto, "" | "tcp" | "ws") {
+                    ext.skip_unsupported("TROJAN_TRANSPORT")?;
                     continue;
                 }
 
@@ -376,6 +366,25 @@ pub async fn proxy_to_surge(
                     .or_else(|| if host.is_empty() { None } else { Some(host) })
                 {
                     _proxy.push_str(&format!(", sni={}", sni));
+                }
+
+                if transproto == "ws" {
+                    _proxy.push_str(&format!(
+                        ", ws=true, ws-path={}",
+                        node.path.as_deref().unwrap_or("/")
+                    ));
+                    let mut headers = node.ws_headers.clone().unwrap_or_default();
+                    if !host.is_empty() {
+                        headers.insert("Host".to_string(), host.to_string());
+                    }
+                    if !headers.is_empty() {
+                        let rendered = headers
+                            .iter()
+                            .map(|(name, value)| format!("{name}:{value}"))
+                            .collect::<Vec<_>>()
+                            .join("|");
+                        _proxy.push_str(&format!(", ws-headers={rendered}"));
+                    }
                 }
 
                 if scv.is_some() {
@@ -468,6 +477,7 @@ pub async fn proxy_to_surge(
             }
             ProxyType::Hysteria2 => {
                 if surge_ver < 4 {
+                    ext.skip_unsupported("UNSUPPORTED_HYSTERIA2")?;
                     continue;
                 }
 
@@ -500,8 +510,45 @@ pub async fn proxy_to_surge(
                         _proxy.push_str(&format!(",sni={}", sni));
                     }
                 }
+                match node.obfs.as_deref().filter(|value| !value.is_empty()) {
+                    Some("salamander") => {
+                        if let Some(obfs_password) = node.obfs_param.as_deref() {
+                            _proxy.push_str(&format!(
+                                ", salamander-password={}",
+                                obfs_password
+                            ));
+                        } else {
+                            ext.skip_unsupported("HYSTERIA2_OBFS_AUTH")?;
+                            continue;
+                        }
+                    }
+                    Some("gecko") => {
+                        if let Some(obfs_password) = node.obfs_param.as_deref() {
+                            _proxy.push_str(&format!(", gecko-password={}", obfs_password));
+                        } else {
+                            ext.skip_unsupported("HYSTERIA2_OBFS_AUTH")?;
+                            continue;
+                        }
+                    }
+                    Some(_) => {
+                        ext.skip_unsupported("HYSTERIA2_OBFS_TYPE")?;
+                        continue;
+                    }
+                    None if node
+                        .obfs_param
+                        .as_deref()
+                        .is_some_and(|value| !value.is_empty()) =>
+                    {
+                        ext.skip_unsupported("HYSTERIA2_OBFS_TYPE")?;
+                        continue;
+                    }
+                    None => {}
+                }
             }
-            _ => continue,
+            _ => {
+                ext.skip_unsupported("UNSUPPORTED_PROTOCOL")?;
+                continue;
+            }
         }
 
         // Add common options
@@ -532,6 +579,7 @@ pub async fn proxy_to_surge(
         }
 
         // Add to nodelist or INI
+        ext.report.record_export(node);
         if ext.nodelist {
             output_nodelist.push_str(&format!("{} = {}\n", remark, _proxy));
         } else {
@@ -544,7 +592,14 @@ pub async fn proxy_to_surge(
     }
 
     if ext.nodelist {
-        return Ok(output_nodelist);
+        return if output_nodelist.is_empty() {
+            Err("No supported nodes".into())
+        } else {
+            Ok(output_nodelist)
+        };
+    }
+    if nodelist.is_empty() {
+        return Err("No supported nodes".into());
     }
 
     write_proxy_groups(

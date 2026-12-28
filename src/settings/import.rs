@@ -21,7 +21,7 @@ pub async fn import_items(
         }
 
         let path = item[9..].to_string(); // Extract path after "!!import:"
-        log::info!("Trying to import items from {}", path);
+        log::info!("Loading configuration import");
 
         // Function to determine content line breaks
         let get_line_break = |content: &str| -> char {
@@ -41,7 +41,7 @@ pub async fn import_items(
         let content = match load_text(&path, &options).await {
             Ok(content) => content,
             Err(e) => {
-                log::error!("Failed to import from {}: {}", path, e);
+                log::error!("Configuration import failed");
                 return Err(Box::new(e));
             }
         };

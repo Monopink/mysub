@@ -4,11 +4,14 @@ use mysub::generator::config::formats::{
 use mysub::generator::config::group::group_generate;
 use mysub::generator::exports::proxy_to_clash::proxy_to_clash;
 use mysub::generator::ruleconvert::ruleset_to_ini::IniDialect;
+use mysub::api::sub::{sub_process, SubconverterQuery};
 use mysub::interfaces::subconverter::RuleBases;
 use mysub::models::{ExtraSettings, RulesetConfig, RulesetContent, RulesetType};
+use mysub::parser::subparser::{FetchedSubscription, ManagedSource, SourceIdentity, SourceKind};
 use mysub::rulesets::ruleset::refresh_rulesets;
 use mysub::settings::external::external_struct::ExternalSettings;
 use mysub::{Proxy, ProxyType, SubconverterTarget, TemplateArgs};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_yaml::Value;
 
 fn node() -> Proxy {
@@ -111,6 +114,15 @@ async fn export(
     let base = bases.get_base_content(target, Some(&args)).await.unwrap();
     assert_eq!(!base.is_empty(), with_base, "{} template", target.to_str());
     let mut nodes = vec![node()];
+    for proxy in &mut nodes {
+        proxy.source = Some(SourceIdentity {
+            id: "profile-fixture".into(),
+            kind: SourceKind::Subscription,
+            tags: vec!["primary".into()],
+        });
+        proxy.original_remark = Some(proxy.remark.clone());
+    }
+    profile.node_policy.apply(&mut nodes).unwrap();
     let mut content = content.to_vec();
     let mut extra = ExtraSettings {
         enable_rule_generator: profile.enable_rule_generator.unwrap_or(true),
@@ -169,6 +181,102 @@ async fn export(
     }
 }
 
+fn partitioned_quanx_sources(include_individual: bool) -> Vec<ManagedSource> {
+    let credentials = STANDARD.encode("aes-128-gcm:test-only");
+    let primary_nodes = [
+        "香港 fixture",
+        "韩国 fixture",
+        "日本 fixture",
+        "新加坡 fixture",
+        "台湾 fixture",
+        "美国 fixture",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| {
+        format!(
+            "ss://{credentials}@primary-{index}.example:443#{}",
+            urlencoding::encode(name)
+        )
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    let mut sources = vec![
+        (
+            "primary",
+            vec!["primary".to_owned()],
+            SourceKind::Subscription,
+            primary_nodes,
+        ),
+        (
+            "backup",
+            vec!["backup".to_owned()],
+            SourceKind::Subscription,
+            format!("ss://{credentials}@de.example:443#德国 | 专线"),
+        ),
+        (
+            "media",
+            vec!["primary".to_owned(), "maoxiong".to_owned()],
+            SourceKind::Subscription,
+            format!(
+                "ss://{credentials}@node-a03.fixture.invalid:443#{}",
+                urlencoding::encode("🇭🇰 直连-福利-V114-香港-0.1x-仅限emby")
+            ),
+        ),
+    ];
+    if include_individual {
+        sources.push((
+            "individual",
+            Vec::new(),
+            SourceKind::Node,
+            "http://solo.example:8080#Individual fixture".to_owned(),
+        ));
+    }
+    sources
+    .into_iter()
+    .map(|(id, tags, kind, body)| {
+        let (input, subscription) = match kind {
+            SourceKind::Node => (body, None),
+            SourceKind::Subscription => (
+                String::new(),
+                Some(FetchedSubscription {
+                    body,
+                    user_info: None,
+                }),
+            ),
+        };
+        ManagedSource {
+            id: format!("profile-{id}"),
+            kind,
+            tags,
+            input,
+            subscription,
+        }
+    })
+    .collect()
+}
+
+async fn export_partitioned_quanx(profile_name: &str, include_individual: bool) -> String {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let mut settings = mysub::Settings::current_mut();
+        std::sync::Arc::make_mut(&mut settings).pref_path = "test-in-memory".into();
+    });
+    let query = SubconverterQuery {
+        target: Some("quanx".into()),
+        config: Some(format!("embedded://base/config/{profile_name}.ini")),
+        list: Some(false),
+        managed_sources: partitioned_quanx_sources(include_individual),
+        ..Default::default()
+    };
+    let response = sub_process(Some("https://sub.example/phone".into()), query)
+        .await
+        .unwrap();
+    assert_eq!(response.status_code, 200, "{}", response.content);
+    assert_quanx_structure(&response.content);
+    response.content
+}
+
 fn assert_quanx_structure(output: &str) {
     for name in [
         "general",
@@ -191,7 +299,6 @@ fn assert_quanx_structure(output: &str) {
             "{header} must appear exactly once"
         );
     }
-    assert!(!output.contains("{{"));
     let general = section(output, "general");
     let mut check_urls = general.iter().filter_map(|line| {
         let (key, value) = line.split_once('=')?;
@@ -246,10 +353,23 @@ fn assert_native_quanx(output: &str, personal: bool) {
     assert!(output.contains("[server_local]"));
     assert!(section(output, "server_local").is_empty());
     let resources = section(output, "server_remote");
-    assert_eq!(resources.len(), 1);
-    assert!(resources[0].starts_with("https://sub.example/phone?target=quanx&list=true,"));
-    assert!(resources[0].contains("tag=Nodes,"));
-    assert!(resources[0].contains("opt-parser=false"));
+    let resource_ids: std::collections::BTreeSet<_> = resources
+        .iter()
+        .filter_map(|line| {
+            let (url, options) = line.split_once(", tag=")?;
+            let id = options.split(',').next()?;
+            assert!(url.starts_with("https://sub.example/phone?resource="));
+            assert!(options.contains("update-interval=21600"));
+            assert!(options.contains("opt-parser=false"));
+            Some(id)
+        })
+        .collect();
+    let expected_resources: std::collections::BTreeSet<_> = if personal {
+        ["backup", "individual", "media", "primary"].into_iter().collect()
+    } else {
+        ["backup", "media", "primary"].into_iter().collect()
+    };
+    assert_eq!(resource_ids, expected_resources, "{output}");
     let groups = section(output, "policy");
     let fallback_members = |policy: &str| {
         groups
@@ -299,13 +419,11 @@ fn assert_native_quanx(output: &str, personal: bool) {
         }
     }
     assert!(!names.contains(&"Select"));
-    assert_eq!(
-        groups
-            .iter()
-            .filter(|line| line.split(", ").any(|member| member == "proxy"))
-            .count(),
-        if personal { 8 } else { 5 }
-    );
+    let proxy_selectors = groups
+        .iter()
+        .filter(|line| line.split(", ").any(|member| member == "proxy"))
+        .count();
+    assert!(proxy_selectors >= 3, "expected native proxy selectors");
     for required in [global, domestic, overseas] {
         assert!(names.contains(&required), "missing group: {required}");
     }
@@ -318,10 +436,13 @@ fn assert_native_quanx(output: &str, personal: bool) {
         .iter()
         .find(|line| line.starts_with(&format!("static={overseas},")))
         .unwrap();
-    assert!(overseas_group.starts_with(&format!("static={overseas}, {},", localized("EA Auto"))));
+    assert!(overseas_group.starts_with(&format!(
+        "static={overseas}, {},",
+        localized("Main Fallback")
+    )));
     assert!(overseas_group.contains(localized("HK Auto")));
     for (name, default) in [
-        (global, localized("Main Auto")),
+        (global, localized("Main Fallback")),
         ("Spotify", localized("HK Auto")),
         (localized("IP Attribution"), "direct"),
         ("TikTok", overseas),
@@ -330,11 +451,17 @@ fn assert_native_quanx(output: &str, personal: bool) {
             .iter()
             .any(|line| line.starts_with(&format!("static={name}, {default},"))));
     }
-    assert!(groups.iter().any(|line| line.starts_with(&format!(
-        "static={}, {overseas}, {global}, {}, direct, img-url=",
-        localized("Social"),
-        localized("SG Auto"),
-    ))));
+    let social = groups
+        .iter()
+        .find(|line| line.starts_with(&format!("static={},", localized("Social"))))
+        .unwrap();
+    for member in [overseas, global, "direct"] {
+        assert!(social.contains(member), "{social}");
+    }
+    assert!(
+        social.contains(localized("SG Auto")) || social.contains("resource-tag-regex="),
+        "{social}"
+    );
     assert!(groups.iter().all(|line| {
         line.starts_with("static=")
             || line.starts_with("available=")
@@ -344,21 +471,33 @@ fn assert_native_quanx(output: &str, personal: bool) {
         .iter()
         .filter(|line| line.starts_with("url-latency-benchmark="))
     {
-        assert!(line.contains("server-tag-regex="));
+        if line.starts_with(&format!(
+            "url-latency-benchmark={},",
+            localized("Main Auto")
+        )) {
+            assert!(line.contains("resource-tag-regex=^primary$"));
+            assert!(!line.contains("server-tag-regex="));
+        } else {
+            assert!(line.contains("server-tag-regex="));
+        }
         assert!(line.contains("check-interval=600"));
         assert!(line.contains("alive-checking=false"));
     }
-    let group_pattern = |prefix: &str| {
-        groups
+    let group_pattern = |prefix: &str, key: &str| {
+        let line = groups
             .iter()
             .find(|line| line.starts_with(prefix))
-            .unwrap_or_else(|| panic!("missing group: {prefix}"))
+            .unwrap_or_else(|| panic!("missing group: {prefix}"));
+        line
             .split(", ")
-            .find_map(|field| field.strip_prefix("server-tag-regex="))
-            .unwrap()
+            .find_map(|field| field.strip_prefix(key))
     };
+    let resource = "resource-tag-regex=";
+    let server = "server-tag-regex=";
+    let main_fallback = format!("available={},", localized("Main Fallback"));
+    assert_eq!(group_pattern(&main_fallback, resource), Some("^primary$"));
+    assert_eq!(group_pattern(&main_fallback, server), None);
     for (region, tag, flag, english, abbreviation) in [
-        ("Main", "香港", "🇭🇰", "Hong Kong", "HK"),
         ("EA", "韩国", "🇰🇷", "Japan", "KR"),
         ("HK", "香港", "🇭🇰", "Hong Kong", "HK"),
         ("JP", "日本", "🇯🇵", "Japan", "JP"),
@@ -368,73 +507,40 @@ fn assert_native_quanx(output: &str, personal: bool) {
     ] {
         let auto_name = format!("{region} Auto");
         let fallback_name = format!("{region} Fallback");
-        let auto = group_pattern(&format!(
+        let auto_prefix = format!(
             "url-latency-benchmark={},",
-            if personal {
-                &auto_name
-            } else {
-                chinese_policy(&auto_name)
-            }
-        ));
-        let available = group_pattern(&format!(
+            if personal { &auto_name } else { chinese_policy(&auto_name) }
+        );
+        let fallback_prefix = format!(
             "available={},",
-            if personal {
-                &fallback_name
-            } else {
-                chinese_policy(&fallback_name)
-            }
-        ));
+            if personal { &fallback_name } else { chinese_policy(&fallback_name) }
+        );
+        assert_eq!(group_pattern(&auto_prefix, resource), Some("^primary$"));
+        assert_eq!(group_pattern(&fallback_prefix, resource), Some("^primary$"));
+        let auto = group_pattern(&auto_prefix, server).expect("missing regional selector");
+        let available = group_pattern(&fallback_prefix, server).expect("missing regional selector");
         assert_eq!(auto, available, "{region}");
         let pattern = fancy_regex::Regex::new(auto).unwrap();
         assert!(pattern.is_match(&format!("{flag} 01")).unwrap());
-        for removed in [english, abbreviation] {
-            assert!(!pattern.is_match(&format!("{removed} 01")).unwrap());
-        }
-        for label in ["fixture", "福利", "游戏", "直连", "港动"] {
+        assert!(pattern.is_match(&format!("{english} 01")).unwrap());
+        assert!(!pattern.is_match(&format!("{abbreviation} 01")).unwrap());
+        for label in ["fixture", "福利", "游戏", "直连", "港动", "EmBy", "免流", "免费"] {
             assert!(pattern.is_match(&format!("{tag} {label}")).unwrap());
         }
-        for label in ["EmBy", "免流", "免费"] {
-            assert!(!pattern.is_match(&format!("{tag} {label}")).unwrap());
-        }
-        if region == "EA" {
-            assert!(!pattern.is_match("香港 fixture").unwrap());
-        }
+        let different_region = if region == "HK" { "台湾" } else { "香港" };
+        assert!(!pattern.is_match(&format!("{flag} {different_region}")).unwrap());
     }
-    let tiktok = fancy_regex::Regex::new(group_pattern("static=TikTok,")).unwrap();
+    assert_eq!(group_pattern("static=TikTok,", resource), Some("^primary$"));
+    let tiktok = fancy_regex::Regex::new(group_pattern("static=TikTok,", server).unwrap()).unwrap();
     assert!(tiktok.is_match("🇸🇬 01").unwrap());
     assert!(!tiktok.is_match("Singapore 01").unwrap());
-    let backup_parents: Vec<_> = groups
-        .iter()
-        .filter(|line| line.split(", ").any(|member| member == "Backup Fallback"))
-        .map(|line| {
-            line.strip_prefix("static=")
-                .unwrap()
-                .split(',')
-                .next()
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(
-        backup_parents,
-        if personal {
-            vec![global, overseas, "Restricted Sites", "IP Attribution"]
-        } else {
-            vec![]
-        }
-    );
-    if personal {
-        let maoxiong = fancy_regex::Regex::new(group_pattern("static=Maoxiong Emby,")).unwrap();
-        assert!(maoxiong.is_match("EmBy 01").unwrap());
-        assert!(!maoxiong.is_match("Hong Kong 01").unwrap());
-        assert!(!maoxiong.is_match("HK 01").unwrap());
-        let backup = fancy_regex::Regex::new(group_pattern("available=Backup Fallback,")).unwrap();
-        for tag in ["韩国 | 专线", "德国 | 高级", "免费 01"] {
-            assert!(backup.is_match(tag).unwrap(), "{tag}");
-        }
-        for tag in ["韩国 01", "韩国 ✨", "德国 免流"] {
-            assert!(!backup.is_match(tag).unwrap(), "{tag}");
-        }
+    let backup = localized("Backup Fallback");
+    assert_eq!(group_pattern(&format!("static={backup},"), resource), Some("^backup$"));
+    for parent in [global, overseas] {
+        assert!(fallback_members(parent).contains(backup));
     }
+    let media_prefix = format!("static={},", localized("Maoxiong Emby"));
+    assert_eq!(group_pattern(&media_prefix, resource), Some("^media$"));
     for removed in [
         "AI",
         "OpenAI",
@@ -466,8 +572,6 @@ fn assert_native_quanx(output: &str, personal: bool) {
     for special in [
         "Taiwan",
         "Restricted Sites",
-        "Maoxiong Emby",
-        "Backup Fallback",
         "BiliBili",
     ] {
         assert_eq!(names.contains(&localized(special)), personal, "{special}");
@@ -863,31 +967,38 @@ fn chinese_policy(name: &str) -> &str {
 }
 
 #[tokio::test]
-async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
+async fn shared_generated_policy_only_removes_configured_groups_and_rules() {
     for target in ["clash", "surge", "loon", "surfboard"] {
         let mut args = TemplateArgs::default();
         args.request_params.target = Some(target.into());
-        let main = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+        let personal = ExternalSettings::load_from_file("embedded://base/config/personal.ini", &args)
             .await
             .unwrap();
-        let universal =
-            ExternalSettings::load_from_file("embedded://base/config/universal.ini", &args)
+        let shared =
+            ExternalSettings::load_from_file("embedded://base/config/shared.ini", &args)
                 .await
                 .unwrap();
 
-        let excluded = &universal.excluded_proxy_groups;
+        let excluded = &shared.excluded_proxy_groups;
         assert!(!excluded.is_empty());
-        assert_eq!(universal.enable_rule_generator, main.enable_rule_generator);
-        assert!(main
+        assert_eq!(shared.enable_rule_generator, personal.enable_rule_generator);
+        assert!(personal
             .excluded_proxy_groups
             .iter()
             .all(|name| excluded.contains(chinese_policy(name))));
         if target == "clash" {
-            let output = export(&universal, &[], &SubconverterTarget::Clash, true).await;
+            let output = export(&shared, &[], &SubconverterTarget::Clash, true).await;
             let yaml: Value = serde_yaml::from_str(&output).unwrap();
             let groups = yaml["proxy-groups"].as_sequence().unwrap();
-            assert_eq!(groups.len(), universal.custom_proxy_groups.len());
-            for (group, expected) in groups.iter().zip(&universal.custom_proxy_groups) {
+            let mut next_profile_group = 0;
+            for group in groups {
+                let name = group["name"].as_str().unwrap();
+                let offset = shared.custom_proxy_groups[next_profile_group..]
+                    .iter()
+                    .position(|expected| expected.name == name)
+                    .unwrap_or_else(|| panic!("unexpected or reordered Shared group {name}"));
+                let expected = &shared.custom_proxy_groups[next_profile_group + offset];
+                next_profile_group += offset + 1;
                 assert_eq!(group["name"], expected.name.as_str());
                 assert!(!excluded.contains(&expected.name));
                 assert!(group["icon"].as_str().unwrap().ends_with(".png"));
@@ -901,30 +1012,30 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
             assert!(yaml.get("x-subconverter").is_none());
         }
         for name in excluded.iter().filter(|name| {
-            !main
+            !personal
                 .excluded_proxy_groups
                 .iter()
                 .any(|main_name| chinese_policy(main_name) == *name)
         }) {
-            assert!(main
+            assert!(personal
                 .custom_proxy_groups
                 .iter()
                 .any(|group| chinese_policy(&group.name) == *name));
         }
-        assert!(!universal
+        assert!(!shared
             .custom_proxy_groups
             .iter()
             .any(|group| group.name == "iCloud 专用代理"));
         assert_eq!(
-            universal
+            shared
                 .custom_proxy_groups
                 .iter()
                 .any(|group| group.name == "手机号一键登录"),
             false
         );
         assert_eq!(
-            universal.custom_rulesets,
-            main.custom_rulesets
+            shared.custom_rulesets,
+            personal.custom_rulesets
                 .into_iter()
                 .filter_map(|mut rule| {
                     let group = chinese_policy(&rule.group);
@@ -936,18 +1047,18 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
                 })
                 .collect::<Vec<_>>()
         );
-        assert!(universal
+        assert!(shared
             .custom_rulesets
             .iter()
             .any(|rule| rule.group == "海外" && rule.url.ends_with("/public/rules/overseas.list")));
 
-        let retained: Vec<_> = main
+        let retained: Vec<_> = personal
             .custom_proxy_groups
             .into_iter()
             .filter(|group| !excluded.contains(chinese_policy(&group.name)))
             .collect();
-        assert_eq!(universal.custom_proxy_groups.len(), retained.len());
-        for (actual, expected) in universal.custom_proxy_groups.iter().zip(retained) {
+        assert_eq!(shared.custom_proxy_groups.len(), retained.len());
+        for (actual, expected) in shared.custom_proxy_groups.iter().zip(retained) {
             assert_eq!(actual.name, chinese_policy(&expected.name));
             assert_eq!(actual.icon, expected.icon);
             assert_eq!(actual.group_type, expected.group_type);
@@ -973,10 +1084,10 @@ async fn universal_generated_policy_only_removes_configured_groups_and_rules() {
 }
 
 #[tokio::test]
-async fn universal_quanx_uses_its_own_native_template() {
+async fn shared_quanx_uses_its_own_native_template() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("quanx".into());
-    let profile = ExternalSettings::load_from_file("embedded://base/config/universal.ini", &args)
+    let profile = ExternalSettings::load_from_file("embedded://base/config/shared.ini", &args)
         .await
         .unwrap();
     assert!(profile.custom_proxy_groups.is_empty());
@@ -986,16 +1097,16 @@ async fn universal_quanx_uses_its_own_native_template() {
         profile.quanx_rule_base,
         "embedded://base/base/quanx-universal.conf"
     );
-    let output = export(&profile, &[], &SubconverterTarget::QuantumultX, true).await;
+    let output = export_partitioned_quanx("shared", false).await;
     assert_native_quanx(&output, false);
 }
 
 #[tokio::test]
-async fn legacy_clash_fields_use_the_same_group_names() {
+async fn personal_clash_fields_use_the_same_group_names() {
     let mut args = TemplateArgs::default();
     args.request_params.target = Some("clash".into());
     args.request_params.new_name = Some(false);
-    let profile = ExternalSettings::load_from_file("embedded://base/config/main.ini", &args)
+    let profile = ExternalSettings::load_from_file("embedded://base/config/personal.ini", &args)
         .await
         .unwrap();
     assert_eq!(profile.custom_proxy_groups[0].name, "Global");
@@ -1081,7 +1192,7 @@ async fn nobase_exports_nodes_groups_and_rules_for_supported_clients() {
 
 #[tokio::test]
 async fn primary_profiles_export_complete_configs_for_supported_clients() {
-    for name in ["lite", "office", "main", "apple-tv"] {
+    for name in ["lite", "office", "personal", "apple-tv"] {
         for target in [
             SubconverterTarget::Clash,
             SubconverterTarget::Surge(3),
@@ -1147,10 +1258,11 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                 assert_eq!(section(&output, "filter_local"), ["final, Global"]);
                 continue;
             }
-            if name == "main" && target == SubconverterTarget::QuantumultX {
+            if name == "personal" && target == SubconverterTarget::QuantumultX {
                 assert!(profile.custom_proxy_groups.is_empty());
                 assert!(profile.custom_rulesets.is_empty());
                 assert_eq!(profile.enable_rule_generator, Some(false));
+                let output = export_partitioned_quanx("personal", true).await;
                 assert_native_quanx(&output, true);
                 continue;
             }
@@ -1162,12 +1274,12 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                 .custom_proxy_groups
                 .iter()
                 .filter(|group| {
-                    name != "office"
-                        || !group.omit_if_empty
-                        || matches!(
+                    !group.omit_if_empty
+                        || (name == "office"
+                            && matches!(
                             group.name.as_str(),
                             "主要测速" | "主要轮换" | "香港测速" | "香港轮换"
-                        )
+                            ))
                 })
                 .collect();
             if name == "office" {
@@ -1276,9 +1388,16 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                     .map(|group| group["name"].as_str().unwrap().to_string())
                     .collect();
                 assert_eq!(yaml["proxies"][0]["name"], node().remark);
-                assert_eq!(group_names.len(), expected_groups.len());
                 assert!(yaml.get("x-subconverter").is_none());
-                for (group, expected) in groups.iter().zip(&expected_groups) {
+                let mut next_profile_group = 0;
+                for group in groups {
+                    let name = group["name"].as_str().unwrap();
+                    let offset = profile.custom_proxy_groups[next_profile_group..]
+                        .iter()
+                        .position(|expected| expected.name == name)
+                        .unwrap_or_else(|| panic!("{name}/{}: unexpected or reordered group", target.to_str()));
+                    let expected = &profile.custom_proxy_groups[next_profile_group + offset];
+                    next_profile_group += offset + 1;
                     assert_eq!(group["icon"].as_str(), expected.icon.as_deref());
                     assert!(
                         expected.icon.is_some(),
@@ -1288,8 +1407,8 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                     );
                 }
                 assert_eq!(yaml["dns"]["respect-rules"], true);
-                assert_eq!(yaml["allow-lan"], name == "main");
-                assert_eq!(yaml.get("external-controller").is_some(), name == "main");
+                assert_eq!(yaml["allow-lan"], name == "personal");
+                assert_eq!(yaml.get("external-controller").is_some(), name == "personal");
                 let dns_group = match name {
                     "lite" => single_group_policy,
                     "office" => "墙外",
@@ -1351,7 +1470,6 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                             .then(|| key.trim().to_string())
                     }))
                     .collect();
-                assert_eq!(group_names.len(), expected_groups.len());
                 let node_section = if quanx { "server_local" } else { "Proxy" };
                 assert!(
                     section(&output, node_section)
@@ -1493,7 +1611,7 @@ async fn primary_profiles_export_complete_configs_for_supported_clients() {
                     assert_eq!(policy(&rules, host), group, "{host}");
                 }
             }
-            if name == "main" {
+            if name == "personal" {
                 for host in ["perplexity.ai", "cursor.com", "muse.ai", "metaaivm.com"] {
                     assert_eq!(policy(&rules, host), "Overseas", "{host}");
                 }

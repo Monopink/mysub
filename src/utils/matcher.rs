@@ -354,6 +354,14 @@ pub enum CompiledMatcher {
     Security(CompiledRegex),
     /// Match against remark (case-insensitive regex find)
     Remarks(CompiledRegex),
+    Original(CompiledRegex),
+    SourceKind(CompiledRegex),
+    SourceTag(CompiledRegex),
+    NotSourceTag(CompiledRegex),
+    Pool(CompiledRegex),
+    Region(CompiledRegex),
+    NumberGreaterThan(f64, Regex),
+    All(Vec<CompiledMatcher>),
     /// A plain regex rule (equivalent to !!REMARKS= but without the prefix)
     Plain(CompiledRegex),
     /// Rule that always matches (e.g., empty rule)
@@ -410,6 +418,47 @@ fn parse_range_string(range_str: &str) -> (Vec<CompiledRange>, bool) {
 /// This function parses the rule string, pre-compiles any regex patterns,
 /// and determines the type of match to perform.
 fn compile_head(rule: &str) -> (CompiledMatcher, Option<&str>) {
+    if rule.starts_with("!!") {
+        if let Some((head, tail)) = rule.split_once("&&!!") {
+            let (left, left_suffix) = compile_head(head);
+            let right = format!("!!{tail}");
+            let (right, right_suffix) = compile_head(&right);
+            if left_suffix.is_some() || right_suffix.is_some() {
+                return (CompiledMatcher::Invalid, None);
+            }
+            return (CompiledMatcher::All(vec![left, right]), None);
+        }
+        let (field, pattern) = rule[2..].split_once('=').unwrap_or(("", ""));
+        let constructor: Option<fn(CompiledRegex) -> CompiledMatcher> = match field {
+            "ORIGINAL" => Some(CompiledMatcher::Original as fn(CompiledRegex) -> CompiledMatcher),
+            "SOURCE_KIND" => {
+                Some(CompiledMatcher::SourceKind as fn(CompiledRegex) -> CompiledMatcher)
+            }
+            "SOURCE_TAG" => {
+                Some(CompiledMatcher::SourceTag as fn(CompiledRegex) -> CompiledMatcher)
+            }
+            "NOT_SOURCE_TAG" => Some(CompiledMatcher::NotSourceTag),
+            "POOL" => Some(CompiledMatcher::Pool as fn(CompiledRegex) -> CompiledMatcher),
+            "REGION" => Some(CompiledMatcher::Region as fn(CompiledRegex) -> CompiledMatcher),
+            _ => None,
+        };
+        if let Some(constructor) = constructor {
+            let compiled = get_cached_ci_regex(pattern, false).map(constructor);
+            return (compiled.unwrap_or(CompiledMatcher::Invalid), None);
+        }
+        if field == "NUMBER_GT" {
+            let compiled = pattern.split_once(':').and_then(|(threshold, regex)| {
+                let threshold = threshold
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())?;
+                let expression = Regex::new(regex).ok()?;
+                (expression.captures_len() > 1)
+                    .then_some(CompiledMatcher::NumberGreaterThan(threshold, expression))
+            });
+            return (compiled.unwrap_or(CompiledMatcher::Invalid), None);
+        }
+    }
     let compile_regex = get_cached_ci_regex;
     let mut sub_rule_str: Option<&str> = None;
     let matcher = if let Some(captures) = GROUP_REGEX.captures(rule) {
@@ -566,6 +615,34 @@ fn apply_compiled_matcher(matcher: &CompiledMatcher, node: &Proxy) -> bool {
             re.is_match(&features)
         }
         CompiledMatcher::Remarks(re) | CompiledMatcher::Plain(re) => re.is_match(&node.remark),
+        CompiledMatcher::Original(re) => {
+            re.is_match(node.original_remark.as_deref().unwrap_or(&node.remark))
+        }
+        CompiledMatcher::SourceKind(re) => node
+            .source
+            .as_ref()
+            .is_some_and(|source| re.is_match(source.kind.as_str())),
+        CompiledMatcher::SourceTag(re) => node
+            .source
+            .as_ref()
+            .is_some_and(|source| source.tags.iter().any(|tag| re.is_match(tag))),
+        CompiledMatcher::NotSourceTag(re) => node
+            .source
+            .as_ref()
+            .is_some_and(|source| source.tags.iter().all(|tag| !re.is_match(tag))),
+        CompiledMatcher::Pool(re) => node.pool.as_ref().is_some_and(|pool| re.is_match(pool)),
+        CompiledMatcher::Region(re) => node
+            .region
+            .as_ref()
+            .is_some_and(|region| re.is_match(region)),
+        CompiledMatcher::NumberGreaterThan(threshold, re) => re
+            .captures(node.original_remark.as_deref().unwrap_or(&node.remark))
+            .and_then(|captures| captures.get(1))
+            .and_then(|value| value.as_str().parse::<f64>().ok())
+            .is_some_and(|value| value.is_finite() && value > *threshold),
+        CompiledMatcher::All(conditions) => conditions
+            .iter()
+            .all(|condition| apply_compiled_matcher(condition, node)),
         CompiledMatcher::AlwaysTrue => true,
         CompiledMatcher::Invalid => false, // Invalid rules never match
     }
@@ -611,7 +688,8 @@ impl<'a> NodeSelector<'a> {
     }
 
     pub(crate) fn matches(&self, node: &Proxy) -> bool {
-        self.condition_matches(node)
+        !self.source.is_empty()
+            && self.condition_matches(node)
             && (self.remark_pattern.is_empty()
                 || self
                     .remark
@@ -621,10 +699,22 @@ impl<'a> NodeSelector<'a> {
 
     pub(crate) fn matches_filter(&self, node: &Proxy) -> bool {
         if self.remark_pattern.is_empty() {
-            self.source == node.remark && self.condition_matches(node)
+            (self.source.starts_with("!!") || self.source == node.remark)
+                && self.condition_matches(node)
         } else {
             self.matches(node)
         }
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        fn valid(matcher: &CompiledMatcher) -> bool {
+            match matcher {
+                CompiledMatcher::Invalid => false,
+                CompiledMatcher::All(conditions) => conditions.iter().all(valid),
+                _ => true,
+            }
+        }
+        valid(&self.condition) && (self.remark_pattern.is_empty() || self.remark.is_some())
     }
 
     pub(crate) fn replacement_pattern(&self) -> Option<Regex> {
@@ -802,6 +892,15 @@ mod tests {
         node.remark = "Premium HK".into();
         node.group_id = 2;
         assert!(!selector.matches(&node));
+    }
+
+    #[test]
+    fn empty_node_selector_matches_no_nodes() {
+        let node = create_test_proxy();
+        let selector = NodeSelector::compile("");
+
+        assert!(!selector.matches(&node));
+        assert!(!selector.matches_filter(&node));
     }
 
     #[test]

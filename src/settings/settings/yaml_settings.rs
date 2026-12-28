@@ -86,16 +86,14 @@ pub struct UserInfoSettings {
 }
 
 /// Common settings section
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct CommonSettings {
     pub api_mode: bool,
     pub api_access_token: String,
     pub default_url: Vec<String>,
-    #[serde(default = "default_true")]
     pub enable_insert: bool,
     pub insert_url: Vec<String>,
-    #[serde(default = "default_true")]
     pub prepend_insert_url: bool,
     pub exclude_remarks: Vec<String>,
     pub include_remarks: Vec<String>,
@@ -123,8 +121,41 @@ pub struct CommonSettings {
     pub reload_conf_on_request: bool,
 }
 
+impl Default for CommonSettings {
+    fn default() -> Self {
+        Self {
+            api_mode: false,
+            api_access_token: String::new(),
+            default_url: Vec::new(),
+            enable_insert: false,
+            insert_url: Vec::new(),
+            prepend_insert_url: false,
+            exclude_remarks: Vec::new(),
+            include_remarks: Vec::new(),
+            enable_filter: false,
+            filter_script: String::new(),
+            default_external_config: String::new(),
+            base_path: String::new(),
+            clash_rule_base: String::new(),
+            surge_rule_base: String::new(),
+            surfboard_rule_base: String::new(),
+            mellow_rule_base: String::new(),
+            quan_rule_base: String::new(),
+            quanx_rule_base: String::new(),
+            loon_rule_base: String::new(),
+            sssub_rule_base: String::new(),
+            singbox_rule_base: String::new(),
+            proxy_config: default_system(),
+            proxy_ruleset: default_system(),
+            proxy_subscription: default_none(),
+            append_proxy_type: false,
+            reload_conf_on_request: false,
+        }
+    }
+}
+
 /// Node preferences
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct NodePreferences {
     pub udp_flag: Option<bool>,
@@ -133,6 +164,7 @@ pub struct NodePreferences {
     pub tls13_flag: Option<bool>,
     pub sort_flag: bool,
     pub sort_script: String,
+    #[serde(default = "default_true")]
     pub filter_deprecated_nodes: bool,
     #[serde(default = "default_true")]
     pub append_sub_userinfo: bool,
@@ -144,18 +176,48 @@ pub struct NodePreferences {
     pub rename_node: Vec<RegexMatchRuleInYaml>,
 }
 
+impl Default for NodePreferences {
+    fn default() -> Self {
+        Self {
+            udp_flag: None,
+            tcp_fast_open_flag: None,
+            skip_cert_verify_flag: None,
+            tls13_flag: None,
+            sort_flag: false,
+            sort_script: String::new(),
+            filter_deprecated_nodes: default_true(),
+            append_sub_userinfo: default_true(),
+            clash_use_new_field_name: default_true(),
+            clash_proxies_style: String::new(),
+            clash_proxy_groups_style: String::new(),
+            singbox_add_clash_modes: false,
+            rename_node: Vec::new(),
+        }
+    }
+}
+
 /// Managed config settings
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ManagedConfigSettings {
-    #[serde(default = "default_true")]
     pub write_managed_config: bool,
-    #[serde(default = "default_listen_address")]
     pub managed_config_prefix: String,
     #[serde(default = "default_update_interval")]
     pub config_update_interval: u32,
     pub config_update_strict: bool,
     pub quanx_device_id: String,
+}
+
+impl Default for ManagedConfigSettings {
+    fn default() -> Self {
+        Self {
+            write_managed_config: false,
+            managed_config_prefix: String::new(),
+            config_update_interval: default_update_interval(),
+            config_update_strict: false,
+            quanx_device_id: String::new(),
+        }
+    }
 }
 
 fn default_update_interval() -> u32 {
@@ -167,7 +229,6 @@ fn default_update_interval() -> u32 {
 #[serde(default)]
 pub struct SurgeExternalProxySettings {
     pub surge_ssr_path: String,
-    #[serde(default = "default_true")]
     pub resolve_hostname: bool,
 }
 
@@ -176,13 +237,12 @@ pub struct SurgeExternalProxySettings {
 #[serde(default)]
 pub struct EmojiSettings {
     pub add_emoji: bool,
-    #[serde(default = "default_true")]
     pub remove_old_emoji: bool,
     pub rules: Vec<RegexMatchRuleInYaml>,
 }
 
 /// Ruleset settings
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct RulesetSettings {
     #[serde(default = "default_true")]
@@ -191,6 +251,17 @@ pub struct RulesetSettings {
     pub update_ruleset_on_request: bool,
     #[serde(alias = "surge_ruleset")]
     pub rulesets: Vec<RulesetConfigInYaml>,
+}
+
+impl Default for RulesetSettings {
+    fn default() -> Self {
+        Self {
+            enabled: default_true(),
+            overwrite_original_rules: false,
+            update_ruleset_on_request: false,
+            rulesets: Vec::new(),
+        }
+    }
 }
 
 /// Proxy groups settings
@@ -234,7 +305,7 @@ pub struct AliasConfig {
 }
 
 /// Server settings
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ServerSettings {
     #[serde(default = "default_listen_address")]
@@ -244,8 +315,18 @@ pub struct ServerSettings {
     pub serve_file_root: String,
 }
 
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self {
+            listen: default_listen_address(),
+            port: default_listen_port(),
+            serve_file_root: String::new(),
+        }
+    }
+}
+
 /// Advanced settings
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AdvancedSettings {
     #[serde(default = "default_info_log_level")]
@@ -269,10 +350,31 @@ pub struct AdvancedSettings {
     pub cache_config: u32,
     #[serde(default = "default_cache_ruleset")]
     pub cache_ruleset: u32,
-    #[serde(default = "default_true")]
     pub script_clean_context: bool,
     pub async_fetch_ruleset: bool,
     pub skip_failed_links: bool,
+}
+
+impl Default for AdvancedSettings {
+    fn default() -> Self {
+        Self {
+            log_level: default_info_log_level(),
+            print_debug_info: false,
+            max_pending_connections: default_max_pending_conns(),
+            max_concurrent_threads: default_max_concurrent_threads(),
+            max_allowed_rulesets: default_max_rulesets(),
+            max_allowed_rules: default_max_rules(),
+            prepend_proxy_direct_ruleset: false,
+            max_allowed_download_size: default_max_download_size(),
+            enable_cache: false,
+            cache_subscription: default_cache_subscription(),
+            cache_config: default_cache_config(),
+            cache_ruleset: default_cache_ruleset(),
+            script_clean_context: false,
+            async_fetch_ruleset: false,
+            skip_failed_links: false,
+        }
+    }
 }
 
 /// Main YAML settings structure

@@ -1,6 +1,7 @@
 use log::{debug, error};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::constants::regex_black_list::REGEX_BLACK_LIST;
 pub use crate::generator::config::formats::quanx::QuanxMitm;
@@ -9,6 +10,7 @@ use crate::interfaces::subconverter::{
 };
 use crate::models::ruleset::RulesetConfigs;
 use crate::models::{ProxyGroupConfigs, RegexMatchConfigs, SubconverterTarget};
+use crate::parser::subparser::ManagedSource;
 use crate::settings::external::ExternalSettings;
 use crate::settings::settings::init_settings;
 use crate::settings::{refresh_configuration, FromIni, FromIniWithDelimiter};
@@ -74,7 +76,9 @@ pub struct SubconverterQuery {
     /// URLs to convert (pipe separated)
     pub url: Option<String>,
     #[serde(skip)]
-    pub managed_source_urls: Vec<String>,
+    pub managed_sources: Vec<ManagedSource>,
+    #[serde(skip)]
+    pub quanx_resource: Option<String>,
     /// Custom group name
     pub group: Option<String>,
     /// Upload path (optional)
@@ -284,6 +288,8 @@ pub struct SubResponse {
     pub content_type: String,
     pub headers: HashMap<String, String>,
     pub status_code: u16,
+    #[serde(skip)]
+    pub report: Option<crate::models::extra_settings::ConversionReport>,
     #[serde(skip_serializing_if = "is_not_attempted")] // Don't include if upload wasn't attempted
     pub upload_status: UploadStatus,
 }
@@ -300,6 +306,7 @@ impl SubResponse {
             content_type,
             headers: HashMap::new(),
             status_code: 200,
+            report: None,
             upload_status: UploadStatus::NotAttempted, // Default to not attempted
         }
     }
@@ -310,6 +317,7 @@ impl SubResponse {
             content_type: "text/plain".to_string(),
             headers: HashMap::new(),
             status_code,
+            report: None,
             upload_status: UploadStatus::NotAttempted, // Default to not attempted
         }
     }
@@ -335,7 +343,7 @@ pub async fn sub_process(
 
 pub async fn sub_process_with_quanx_mitm(
     req_url: Option<String>,
-    query: SubconverterQuery,
+    mut query: SubconverterQuery,
     mitm: Option<&QuanxMitm>,
 ) -> Result<SubResponse, Box<dyn std::error::Error>> {
     let selection = match query.resolve_target() {
@@ -352,16 +360,17 @@ pub async fn sub_process_with_quanx_mitm(
             400,
         ));
     }
-    let mut global = Settings::current();
+    // Keep a settings snapshot without holding the lock during reload or conversion.
+    let mut global = Arc::clone(&Settings::current());
 
     // not initialized, in wasm that's common for cold start.
     if global.pref_path.is_empty() {
         debug!("Global config not initialized, reloading");
         init_settings("").await?;
-        global = Settings::current();
+        global = Arc::clone(&Settings::current());
     } else if global.reload_conf_on_request && !global.api_mode && !global.generator_mode {
         refresh_configuration().await;
-        global = Settings::current();
+        global = Arc::clone(&Settings::current());
     }
 
     // Start building configuration
@@ -383,6 +392,7 @@ pub async fn sub_process_with_quanx_mitm(
         !global.api_mode || query.token.as_deref().unwrap_or_default() == global.api_access_token;
     builder.authorized(authorized);
     builder.update_strict(query.strict.unwrap_or(global.update_strict));
+    builder.strict_export(query.strict.unwrap_or(false));
 
     if query
         .include
@@ -404,16 +414,14 @@ pub async fn sub_process_with_quanx_mitm(
         None => global.enable_insert,
     };
 
-    if enable_insert {
+    if enable_insert && query.managed_sources.is_empty() {
         builder.insert_urls(global.insert_urls.clone());
         // 加在前面还是加在后面
         builder.prepend_insert(query.prepend.unwrap_or(global.prepend_insert));
     }
 
-    let urls = if !query.managed_source_urls.is_empty() {
-        query.managed_source_urls.clone()
-    } else {
-        match query.url.as_deref() {
+    if query.managed_sources.is_empty() {
+        let urls = match query.url.as_deref() {
             Some(query_url) => query_url.split('|').map(|s| s.to_owned()).collect(),
             None => {
                 if authorized {
@@ -422,9 +430,11 @@ pub async fn sub_process_with_quanx_mitm(
                     vec![]
                 }
             }
-        }
-    };
-    builder.urls(urls);
+        };
+        builder.urls(urls);
+    } else {
+        builder.managed_sources(std::mem::take(&mut query.managed_sources));
+    }
 
     // TODO: what if urls still empty after insert?
 
@@ -486,6 +496,11 @@ pub async fn sub_process_with_quanx_mitm(
     builder.clash_classical_ruleset(query.classic.unwrap_or_default());
     let nodelist = query.list.unwrap_or_default();
     builder.nodelist(nodelist);
+    if query.quanx_resource.is_some() && (!nodelist || target != SubconverterTarget::QuantumultX) {
+        return Ok(SubResponse::error("Invalid resource request".into(), 400));
+    }
+    let quanx_resource = query.quanx_resource.take();
+    builder.quanx_resource(quanx_resource.clone());
 
     if arg_expand_rulesets != Some(true) {
         builder.clash_new_field_name(true);
@@ -534,18 +549,24 @@ pub async fn sub_process_with_quanx_mitm(
         match extconf_result {
             Ok(extconf) => {
                 debug!("Loaded external configuration");
+                if let Some(id) = quanx_resource.as_deref() {
+                    match extconf.node_policy.quanx_resources() {
+                        Ok(resources) if resources.iter().any(|(name, _)| *name == id) => {}
+                        Ok(_) => return Ok(SubResponse::error("Resource unavailable".into(), 404)),
+                        Err(_) => return Ok(SubResponse::error("Invalid resource configuration".into(), 502)),
+                    }
+                }
                 if !nodelist {
+                    template_args.quanx_partitioned = !extconf.node_policy.quanx_resources.is_empty();
                     if let Some(tpl_args) = &extconf.tpl_args {
                         template_args.local_vars = tpl_args.clone();
                     }
                     builder.template_args(template_args);
 
+                    if rule_bases.select_external_base(&target, &extconf, &global.base_path).await.is_err() {
+                        return Ok(SubResponse::error("Client base unavailable".into(), 502));
+                    }
                     if !target.is_simple() {
-                        // The complete formats inherit global bases, with valid
-                        // external paths overriding the corresponding format.
-                        rule_bases
-                            .apply_external_bases(&extconf, &global.base_path)
-                            .await;
                         if target == SubconverterTarget::QuantumultX {
                             builder.quanx_node_delivery(extconf.quanx_node_delivery);
                             builder.quanx_excluded_proxy_groups(extconf.excluded_proxy_groups);
@@ -562,19 +583,11 @@ pub async fn sub_process_with_quanx_mitm(
                         if let Some(overwrite_original_rules) = extconf.overwrite_original_rules {
                             builder.overwrite_original_rules(overwrite_original_rules);
                         }
-                    } else if target == SubconverterTarget::SSSub {
-                        if !extconf.sssub_rule_base.is_empty()
-                            && crate::resources::resource_exists(
-                                &extconf.sssub_rule_base,
-                                Some(&global.base_path),
-                            )
-                            .await
-                        {
-                            rule_bases.sssub_rule_base = extconf.sssub_rule_base.clone();
-                        }
                     }
                     builder.rule_bases(rule_bases);
+                    builder.required_proxy_groups(extconf.required_proxy_groups);
                 }
+                builder.node_policy(extconf.node_policy);
                 if !extconf.rename_nodes.is_empty() {
                     builder.rename_array(extconf.rename_nodes);
                 }
@@ -595,9 +608,10 @@ pub async fn sub_process_with_quanx_mitm(
                 }
             }
             Err(_) => {
-                error!("Failed to load external configuration");
-                // Upstream retains global settings if an external config
-                // cannot be loaded; an invalid declared base is not another target.
+                let mut response = SubResponse::error("Configuration unavailable".into(), 502);
+                response.headers.insert("x-sub-error-code".into(), "SOURCE_UNAVAILABLE".into());
+                response.headers.insert("x-sub-error-stage".into(), "load".into());
+                return Ok(response);
             }
         }
     }
@@ -727,9 +741,11 @@ pub async fn sub_process_with_quanx_mitm(
             headers.insert("x-sub-target".into(), selection.target.to_str());
             headers.insert("vary".into(), "User-Agent".into());
             headers.insert("cache-control".into(), "private, no-store".into());
-            Ok(SubResponse::ok(result.content, content_type.to_string())
+            let mut response = SubResponse::ok(result.content, content_type.to_string())
                 .with_headers(headers)
-                .with_upload_status(result.upload_status))
+                .with_upload_status(result.upload_status);
+            response.report = Some(result.report);
+            Ok(response)
         }
         Err(ConversionError::Rulesets(mut headers)) => {
             headers.insert(
@@ -743,7 +759,7 @@ pub async fn sub_process_with_quanx_mitm(
             )
         }
         Err(e) => {
-            error!("Subconverter conversion failed: {e}");
+            error!("Subconverter conversion failed with status {}", e.status_code());
             let mut response = SubResponse::error("Conversion failed".into(), e.status_code());
             if let Some((code, stage, source_group, source_index, upstream_status)) = e.diagnostic()
             {

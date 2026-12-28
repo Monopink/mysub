@@ -52,12 +52,20 @@ fn identity(name: &'static str, pattern: &str) -> ClientRule {
     }
 }
 
+fn modern_clash(name: &'static str, pattern: &str) -> ClientRule {
+    ClientRule {
+        target: Some(Target::Clash),
+        new_name: Some(true),
+        ..identity(name, pattern)
+    }
+}
+
 static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
     vec![
-        identity("Clash Verge", r"(?i)^clash[ ._-]?verge(?:/v?([0-9.]+))?"),
-        identity("Clash Meta", r"(?i)^clash[ ._-]meta(?:/v?([0-9.]+))?"),
-        identity("Mihomo", r"(?i)^mihomo(?:/v?([0-9.]+))?"),
-        identity("FlClash", r"(?i)^flclash(?:/v?([0-9.]+))?"),
+        modern_clash("Clash Verge", r"(?i)^clash[ ._-]?verge(?:/v?([0-9.]+))?(?:\s|$)"),
+        modern_clash("Clash Meta", r"(?i)^clash[ ._-]meta(?:/v?([0-9.]+))?(?:\s|$)"),
+        modern_clash("Mihomo", r"(?i)^mihomo(?:/v?([0-9.]+))?(?:\s|$)"),
+        modern_clash("FlClash", r"(?i)^flclash(?:/v?([0-9.]+))?(?:\s|$)"),
         identity("sing-box", r"(?i)^sing-box(?:/v?([0-9.]+))?"),
         rule("Stash", "Stash", None, None, Target::Clash, Some(true)),
         identity("Hiddify", r"(?i)^hiddify(?:/v?([0-9.]+))?"),
@@ -142,7 +150,7 @@ static CLIENTS: LazyLock<Vec<ClientRule>> = LazyLock::new(|| {
         rule("Potatso", "Potatso", None, None, Target::Mixed, None),
         rule(
             "Quantumult X",
-            "Quantumult%20X",
+            "Quantumult X",
             None,
             None,
             Target::QuantumultX,
@@ -268,6 +276,8 @@ pub struct Client {
 }
 
 pub fn identify_client(ua: &str) -> Option<Client> {
+    let normalized = ua.starts_with("Quantumult%20X").then(|| ua.replacen("%20", " ", 1));
+    let ua = normalized.as_deref().unwrap_or(ua);
     let identity = CLIENTS.iter().find(|rule| rule.matches(ua))?;
     let automatic = CLIENTS
         .iter()
@@ -341,9 +351,11 @@ pub fn resolve_target(
         let version = if automatic {
             detected as u32
         } else {
-            ver.unwrap_or(3)
+            ver.unwrap_or(4)
         };
-        let version_i32 = i32::try_from(version).map_err(|_| fail("Invalid Surge version"))?;
+        let version_i32 = i32::try_from(version)
+            .ok().filter(|version| *version >= 2)
+            .ok_or_else(|| fail("Invalid Surge version"))?;
         selected = Target::Surge(version_i32);
         Some(version)
     } else {
@@ -354,7 +366,7 @@ pub fn resolve_target(
     let clash_new_name = if automatic {
         client.as_ref().and_then(|client| client.new_name)
     } else {
-        new_name
+        new_name.or_else(|| selected.is_clash().then(|| crate::Settings::current().clash_use_new_field))
     };
     Ok(TargetResolution {
         source_user_agent: selected.source_user_agent(),
@@ -401,7 +413,10 @@ mod tests {
             ("Surge/1000", "surge", Some(3), Some(false)),
             ("Surge/800", "surge", Some(2), Some(false)),
             ("Quantumult%20X/1.0", "quanx", None, None),
-            ("Quantumult X/1.0", "quan", None, None),
+            ("Quantumult X/1.0", "quanx", None, None),
+            ("mihomo/1.19", "clash", None, Some(true)),
+            ("clash.meta/1.19", "clash", None, Some(true)),
+            ("FlClash/0.8", "clash", None, Some(true)),
             ("Loon/3.2", "loon", None, None),
             ("Kitsunebi/1.0", "v2ray", None, None),
             ("Qv2ray/2.7", "v2ray", None, None),
@@ -452,8 +467,6 @@ mod tests {
     fn fixed_targets_and_unknown_auto_match_upstream() {
         for ua in [
             "",
-            "mihomo/1.19",
-            "FlClash/0.8",
             "sing-box/1.12",
             "clash/1.0",
             "shadowrocket/2.2",
@@ -470,7 +483,7 @@ mod tests {
             resolve_target("surge", "Shadowrocket/2.2", None, None)
                 .unwrap()
                 .target,
-            Target::Surge(3)
+            Target::Surge(4)
         );
         let fixed = resolve_target("surge", "Surge/1500", Some(2), Some(true)).unwrap();
         assert_eq!(fixed.target, Target::Surge(2));
@@ -488,7 +501,7 @@ mod tests {
         assert_eq!(chrome.target, None);
         let mihomo = identify_client("mihomo/1.19.34").unwrap();
         assert_eq!(mihomo.version.as_deref(), Some("1.19.34"));
-        assert_eq!(mihomo.target, None);
+        assert_eq!(mihomo.target, Some(Target::Clash));
         assert_eq!(
             identify_client("ClashVerge/2.4.3").unwrap().target,
             Some(Target::Clash)

@@ -233,16 +233,18 @@ pub fn proxy_to_clash_yaml(
             }
 
             // Skip unsupported proxy types
-            ProxyType::Unknown | ProxyType::HTTPS => true,
+            ProxyType::Unknown => true,
 
             // Process all other types
             _ => false,
         };
 
         if should_skip {
+            ext.skip_unsupported("UNSUPPORTED_PROTOCOL")?;
             continue;
         }
         remarks_list.push(remark.clone());
+        ext.report.record_export(node);
 
         // 创建代理副本，并应用所有必要的属性设置
         let proxy_copy = node.clone().set_remark(remark).apply_default_values(
@@ -250,6 +252,8 @@ pub fn proxy_to_clash_yaml(
             ext.tfo,
             ext.skip_cert_verify,
         );
+        let mut proxy_copy = proxy_copy;
+        proxy_copy.allow_insecure = ext.skip_cert_verify.or(proxy_copy.allow_insecure);
 
         // 使用 From trait 自动转换为 ClashProxyOutput
         if !ext.nodelist && !extra_proxy_group.is_empty() {
@@ -261,6 +265,9 @@ pub fn proxy_to_clash_yaml(
         proxies_json.push(clash_proxy);
     }
 
+    if proxies_json.is_empty() {
+        return Err("No supported Clash nodes".into());
+    }
     if ext.nodelist {
         let mut provider = YamlValue::Mapping(Mapping::new());
         provider["proxies"] =

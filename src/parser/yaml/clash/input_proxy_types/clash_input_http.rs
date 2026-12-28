@@ -20,6 +20,8 @@ pub struct ClashInputHttp {
     password: Option<String>,
     #[serde(default)]
     tls: Option<bool>,
+    #[serde(default)]
+    sni: Option<String>,
     #[serde(alias = "skip-cert-verify", default)]
     skip_cert_verify: Option<bool>,
 }
@@ -67,6 +69,7 @@ impl Into<Proxy> for ClashInputHttp {
         proxy.port = self.port;
         proxy.username = self.username;
         proxy.password = self.password;
+        proxy.sni = self.sni;
         proxy.allow_insecure.set_if_some(self.skip_cert_verify);
 
         proxy

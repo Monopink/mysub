@@ -8,6 +8,151 @@ use crate::utils::matcher::NodeSelector;
 use crate::utils::network::is_link;
 use crate::utils::url::url_decode;
 use crate::utils::web_get_async;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    Subscription,
+    Node,
+}
+
+impl SourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Node => "node",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceIdentity {
+    pub id: String,
+    pub kind: SourceKind,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchedSubscription {
+    pub body: String,
+    pub user_info: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct ManagedSource {
+    pub id: String,
+    pub kind: SourceKind,
+    pub tags: Vec<String>,
+    pub input: String,
+    pub subscription: Option<FetchedSubscription>,
+}
+
+impl std::fmt::Debug for ManagedSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ManagedSource")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
+pub fn is_subscription_url(input: &str) -> bool {
+    !input.chars().any(char::is_whitespace)
+        && url::Url::parse(input).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https") && url.host().is_some()
+        })
+}
+
+pub async fn add_managed_nodes(
+    source: &ManagedSource,
+    all_nodes: &mut Vec<Proxy>,
+    group_id: i32,
+    settings: &mut ParseSettings,
+) -> Result<(), SourceParseError> {
+    let mut nodes = match source.kind {
+        SourceKind::Node => vec![parse_single_node(&source.input)
+            .ok_or(SourceParseError::InvalidLink)?],
+        SourceKind::Subscription => {
+            if let Some(subscription) = &source.subscription {
+                parse_subscription_body(
+                    &subscription.body,
+                    subscription.user_info.clone().unwrap_or_default(),
+                    settings,
+                )?
+            } else if is_subscription_url(&source.input) {
+                fetch_subscription(&source.input, settings).await?
+            } else {
+                return Err(SourceParseError::InvalidLink);
+            }
+        }
+    };
+    let identity = SourceIdentity {
+        id: source.id.clone(),
+        kind: source.kind,
+        tags: source.tags.clone(),
+    };
+    for node in &mut nodes {
+        node.source = Some(identity.clone());
+        node.original_remark = Some(node.remark.clone());
+    }
+    filter_nodes(
+        &mut nodes,
+        settings.exclude_remarks.as_ref(),
+        settings.include_remarks.as_ref(),
+        group_id,
+    );
+    all_nodes.append(&mut nodes);
+    Ok(())
+}
+
+pub fn validate_subscription_body(content: &str) -> Option<usize> {
+    let mut nodes = Vec::new();
+    parse_subscription_content(content, &mut nodes).filter(|count| *count > 0)
+}
+
+async fn fetch_subscription(
+    input: &str,
+    settings: &mut ParseSettings,
+) -> Result<Vec<Proxy>, SourceParseError> {
+    let response = web_get_async(input, &settings.proxy, settings.request_header.as_ref())
+        .await
+        .map_err(|_| SourceParseError::FetchFailed)?;
+    if !(200..300).contains(&response.status) {
+        return Err(SourceParseError::HttpStatus(response.status));
+    }
+    parse_subscription_body(&response.body, get_sub_info_from_header(&response.headers), settings)
+}
+
+fn parse_subscription_body(
+    content: &str,
+    header_info: String,
+    settings: &mut ParseSettings,
+) -> Result<Vec<Proxy>, SourceParseError> {
+    let mut nodes = Vec::new();
+    if content.is_empty() {
+        return if settings.allow_empty_subscription {
+            Ok(nodes)
+        } else {
+            Err(SourceParseError::EmptySubscription)
+        };
+    }
+    match parse_subscription_content(content, &mut nodes) {
+        Some(0) if settings.allow_empty_subscription => return Ok(nodes),
+        Some(count) if count > 0 => {}
+        _ => return Err(SourceParseError::InvalidSubscription),
+    }
+    if content.starts_with("ssd://") {
+        settings.sub_info = get_sub_info_from_ssd(content);
+    } else if !header_info.is_empty() {
+        settings.sub_info = Some(header_info);
+    } else if let (Some(stream), Some(time)) = (&settings.stream_rules, &settings.time_rules) {
+        settings.sub_info = get_sub_info_from_nodes(&nodes, stream, time);
+    }
+    Ok(nodes)
+}
 
 /// Equivalent to ConfType enum in C++
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +190,8 @@ pub enum SourceParseError {
     InvalidEmbedded,
     #[error("source link has an unsupported format")]
     InvalidLink,
+    #[error("source must have exactly one configured role tag")]
+    InvalidSourceRole,
 }
 
 /// Transform of C++ addNodes function
@@ -66,17 +213,12 @@ pub async fn add_nodes(
     parse_settings: &mut ParseSettings,
 ) -> Result<(), SourceParseError> {
     // Extract references to settings for easier access
-    let proxy = &parse_settings.proxy;
-    let exclude_remarks = parse_settings.exclude_remarks.as_ref();
-    let include_remarks = parse_settings.include_remarks.as_ref();
     let stream_rules = parse_settings.stream_rules.as_ref();
     let time_rules = parse_settings.time_rules.as_ref();
-    let request_header = parse_settings.request_header.as_ref();
     let authorized = parse_settings.authorized;
 
     // Variables to store data during processing
     let mut nodes: Vec<Proxy> = Vec::new();
-    let mut node = Proxy::default();
     let mut custom_group = String::new();
 
     // Clean up the link string - remove quotes
@@ -139,73 +281,7 @@ pub async fn add_nodes(
                 }
             }
 
-            // Download subscription content
-            let response = web_get_async(&link, proxy, request_header)
-                .await
-                .map_err(|_| SourceParseError::FetchFailed)?;
-
-            let sub_content = response.body;
-            let headers = response.headers;
-
-            if !(200..300).contains(&response.status) {
-                return Err(SourceParseError::HttpStatus(response.status));
-            }
-
-            if !sub_content.is_empty() {
-                let result = parse_subscription_content(&sub_content, &mut nodes);
-                if result == Some(0) && parse_settings.allow_empty_subscription {
-                    return Ok(());
-                }
-                if result.is_some_and(|count| count > 0) {
-                    // Get subscription info
-                    if sub_content.starts_with("ssd://") {
-                        // Extract info from SSD subscription
-                        if let Some(info) = get_sub_info_from_ssd(&sub_content) {
-                            parse_settings.sub_info = Some(info);
-                        }
-                    } else {
-                        // Try to get info from header first
-                        let header_info = get_sub_info_from_header(&headers);
-                        if !header_info.is_empty() {
-                            parse_settings.sub_info = Some(header_info);
-                        } else {
-                            // If no header info, try from nodes
-                            if let (Some(stream_rules_unwrapped), Some(time_rules_unwrapped)) =
-                                (stream_rules, time_rules)
-                            {
-                                if let Some(info) = get_sub_info_from_nodes(
-                                    &nodes,
-                                    stream_rules_unwrapped,
-                                    time_rules_unwrapped,
-                                ) {
-                                    parse_settings.sub_info = Some(info);
-                                }
-                            }
-                        }
-                    }
-
-                    // Filter nodes and set group info
-                    filter_nodes(&mut nodes, exclude_remarks, include_remarks, group_id);
-
-                    // Set group_id and custom_group for all nodes
-                    for node in &mut nodes {
-                        node.group_id = group_id;
-                        if !custom_group.is_empty() {
-                            node.group = custom_group.clone();
-                        }
-                    }
-
-                    // Add nodes to result vector
-                    all_nodes.append(&mut nodes);
-                    Ok(())
-                } else {
-                    Err(SourceParseError::InvalidSubscription)
-                }
-            } else if parse_settings.allow_empty_subscription {
-                Ok(())
-            } else {
-                Err(SourceParseError::EmptySubscription)
-            }
+            nodes = fetch_subscription(&link, parse_settings).await?;
         }
         ConfType::Local => {
             if !authorized {
@@ -241,20 +317,8 @@ pub async fn add_nodes(
                     }
                 }
 
-                filter_nodes(&mut nodes, exclude_remarks, include_remarks, group_id);
-
-                // Set group_id and custom_group for all nodes
-                for node in &mut nodes {
-                    node.group_id = group_id;
-                    if !custom_group.is_empty() {
-                        node.group = custom_group.clone();
-                    }
-                }
-
-                all_nodes.append(&mut nodes);
-                Ok(())
             } else {
-                Err(SourceParseError::InvalidLocal)
+                return Err(SourceParseError::InvalidLocal);
             }
         }
         ConfType::Embedded => {
@@ -264,7 +328,7 @@ pub async fn add_nodes(
                 (parse_count, extracted)
             });
 
-            let (parse_count, mut parsed_nodes) = match result {
+            let (parse_count, parsed_nodes) = match result {
                 Ok((count, parsed_nodes)) => (count, parsed_nodes),
                 Err(_) => return Err(SourceParseError::EmbeddedUnavailable),
             };
@@ -283,40 +347,26 @@ pub async fn add_nodes(
                 }
             }
 
-            filter_nodes(
-                &mut parsed_nodes,
-                exclude_remarks,
-                include_remarks,
-                group_id,
-            );
-
-            for node in &mut parsed_nodes {
-                node.group_id = group_id;
-                if !custom_group.is_empty() {
-                    node.group = custom_group.clone();
-                }
-            }
-
-            all_nodes.append(&mut parsed_nodes);
-            Ok(())
+            nodes = parsed_nodes;
         }
         _ => {
-            // Handle direct link to a single proxy
-            if explode(&link, &mut node) {
-                if node.proxy_type == crate::models::ProxyType::Unknown {
-                    return Err(SourceParseError::InvalidLink);
-                }
-                node.group_id = group_id;
-                if !custom_group.is_empty() {
-                    node.group = custom_group;
-                }
-                all_nodes.push(node);
-                Ok(())
-            } else {
-                Err(SourceParseError::InvalidLink)
-            }
+            nodes.push(parse_single_node(&link).ok_or(SourceParseError::InvalidLink)?);
         }
     }
+    for node in &mut nodes {
+        node.original_remark = Some(node.remark.clone());
+        if !custom_group.is_empty() {
+            node.group.clone_from(&custom_group);
+        }
+    }
+    filter_nodes(
+        &mut nodes,
+        parse_settings.exclude_remarks.as_ref(),
+        parse_settings.include_remarks.as_ref(),
+        group_id,
+    );
+    all_nodes.append(&mut nodes);
+    Ok(())
 }
 
 /// Extracts a specific argument from a URL
@@ -374,4 +424,66 @@ fn filter_nodes(
         node_index += 1;
         true
     });
+}
+
+#[cfg(all(test, feature = "web-api", not(target_arch = "wasm32")))]
+mod managed_source_tests {
+    use super::*;
+    use actix_web::{rt, web, App, HttpResponse, HttpServer};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[actix_web::test]
+    async fn explicit_kind_controls_fetch_and_keeps_identity_through_filtering() {
+        let calls = web::Data::new(AtomicUsize::new(0));
+        let server_calls = calls.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!("http://{}#Example", listener.local_addr().unwrap());
+        let server = HttpServer::new(move || {
+            App::new().app_data(server_calls.clone()).route("/", web::get().to(
+                |calls: web::Data<AtomicUsize>| async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    HttpResponse::Ok().body("http://upstream.example:8080#Example\nhttp://upstream.example:8081#Excluded")
+                },
+            ))
+        }).workers(1).listen(listener).unwrap().run();
+        let handle = server.handle();
+        rt::spawn(server);
+
+        let mut settings = ParseSettings {
+            include_remarks: Some(vec!["^Example$".into()]),
+            ..ParseSettings::default()
+        };
+        let mut nodes = Vec::new();
+        let mut source = ManagedSource {
+            id: "stable-local-id".into(),
+            kind: SourceKind::Node,
+            tags: vec!["trusted".into()],
+            input,
+            subscription: None,
+        };
+        add_managed_nodes(&source, &mut nodes, 0, &mut settings).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        source.kind = SourceKind::Subscription;
+        source.id = "stable-subscription-id".into();
+        add_managed_nodes(&source, &mut nodes, 1, &mut settings).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(nodes.len(), 2);
+        nodes.reverse();
+        for (node, expected_id) in nodes.iter_mut().zip(["stable-subscription-id", "stable-local-id"]) {
+            node.remark = "Renamed".into();
+            let identity = node.source.as_ref().unwrap();
+            assert_eq!(identity.id, expected_id);
+            assert_eq!(identity.tags, ["trusted"]);
+            assert_eq!(node.original_remark.as_deref(), Some("Example"));
+        }
+        source.kind = SourceKind::Node;
+        source.input.push_str("\nhttp://invalid.example:8080");
+        assert!(matches!(
+            add_managed_nodes(&source, &mut nodes, 2, &mut settings).await,
+            Err(SourceParseError::InvalidLink)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        handle.stop(true).await;
+    }
 }

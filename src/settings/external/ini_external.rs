@@ -41,6 +41,9 @@ pub struct IniExternalSettings {
     pub rulesets: Vec<String>,
     pub custom_proxy_groups: Vec<String>,
     pub excluded_proxy_groups: HashSet<String>,
+    #[serde(skip)]
+    pub node_policy: crate::models::node_policy::NodePolicy,
+    pub required_proxy_groups: Vec<String>,
     pub proxy_group_lazy: Option<bool>,
 
     // fields
@@ -139,6 +142,14 @@ impl IniExternalSettings {
             "exclude_proxy_group" if !value.is_empty() => {
                 self.excluded_proxy_groups.insert(value.to_string());
             }
+            "node_pool" => self.node_policy.pools.push(value.to_owned()),
+            "quanx_resource" => self.node_policy.quanx_resources.push(value.to_owned()),
+            "reserve_node_name" => self.node_policy.reserved_names.push(value.to_owned()),
+            "node_region" => self.node_policy.regions.push(value.to_owned()),
+            "node_drop_pool" => self.node_policy.drop_pools.push(value.to_owned()),
+            "source_role_tags" => self.node_policy.source_roles = value.split(',').map(str::trim)
+                .filter(|tag| !tag.is_empty()).map(str::to_owned).collect(),
+            "require_proxy_group" => self.required_proxy_groups.push(value.to_owned()),
             "emoji" => {
                 self.emojis.push(value.to_string());
             }

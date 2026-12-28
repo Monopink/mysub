@@ -2,6 +2,61 @@ use crate::models::{Proxy, HTTP_DEFAULT_GROUP};
 use crate::utils::url::url_decode;
 use url::Url;
 
+/// Parse a standard HTTP or HTTPS proxy URI without performing any I/O.
+///
+/// The URI authority supplies the proxy address and optional credentials. A
+/// fragment may supply a human-readable remark.
+pub(super) fn parse_http_authority(link: &str) -> Option<Proxy> {
+    let url = Url::parse(link).ok()?;
+    let is_https = match url.scheme() {
+        "http" => false,
+        "https" => true,
+        _ => return None,
+    };
+
+    if url.host_str().is_none()
+        || (!url.path().is_empty() && url.path() != "/")
+        || url.query().is_some()
+    {
+        return None;
+    }
+
+    let server = url.host_str()?;
+    let server = server
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(server);
+    let port = url.port_or_known_default()?;
+    if port == 0 {
+        return None;
+    }
+
+    let username = crate::utils::url::url_decode(url.username());
+    let password = url
+        .password()
+        .map(crate::utils::url::url_decode)
+        .unwrap_or_default();
+    let remark = url
+        .fragment()
+        .map(crate::utils::url::url_decode)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("{server}:{port}"));
+
+    Some(Proxy::http_construct(
+        HTTP_DEFAULT_GROUP,
+        &remark,
+        server,
+        port,
+        &username,
+        &password,
+        is_https,
+        None,
+        None,
+        None,
+        "",
+    ))
+}
+
 /// Parse an HTTP/HTTPS link into a Proxy object
 /// Matches C++ explodeHTTP implementation
 pub fn explode_http(link: &str, node: &mut Proxy) -> bool {

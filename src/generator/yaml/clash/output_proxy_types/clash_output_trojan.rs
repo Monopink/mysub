@@ -79,9 +79,11 @@ impl From<Proxy> for TrojanProxy {
                         ws_opts.path = Some(path.clone());
                     }
 
+                    let mut headers = proxy.ws_headers.unwrap_or_default();
                     if let Some(host) = &proxy.host {
-                        let mut headers = HashMap::new();
                         headers.insert("Host".to_string(), host.clone());
+                    }
+                    if !headers.is_empty() {
                         ws_opts.headers = Some(headers);
                     }
 

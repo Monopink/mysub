@@ -132,6 +132,8 @@ impl From<IniExternalSettings> for ExternalSettings {
         settings.custom_rulesets = ini_settings.parsed_rulesets;
         settings.custom_proxy_groups = ini_settings.parsed_custom_proxy_groups;
         settings.excluded_proxy_groups = ini_settings.excluded_proxy_groups;
+        settings.required_proxy_groups = ini_settings.required_proxy_groups;
+        settings.node_policy = ini_settings.node_policy;
         settings.rename_nodes = ini_settings.parsed_rename;
         settings.emojis = ini_settings.parsed_emojis;
 

@@ -33,6 +33,7 @@ impl From<Proxy> for HttpProxy {
                 .udp(proxy.udp)
                 .tfo(proxy.tcp_fast_open)
                 .skip_cert_verify(proxy.allow_insecure)
+                .sni(proxy.sni.clone())
                 .tls(Some(proxy.proxy_type == crate::models::ProxyType::HTTPS))
                 .build();
 

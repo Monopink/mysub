@@ -21,6 +21,13 @@ overridden by the UA. Client identity recognition for logging is separate from
 having an Auto mapping. Shadowrocket is recognized as a client identity, but its
 effective Auto target is `clash`.
 
+Mihomo, Clash Meta, FlClash, and Stash Auto mappings use the generic Clash
+exporter. Shadowrocket also uses that exporter and the standard Clash base.
+Auto mappings can supply a client-specific Clash field-style preference; fixed
+Clash output uses the configured Clash preference unless the request sets an
+explicit option. Group members are emitted as explicit proxy names in the Clash
+`proxy-groups` list.
+
 The [UA registry](../src/utils/useragent.rs) defines matching order, literal
 prefixes, case sensitivity, and version behavior. Auto controls version and
 field style, including resetting request options that its mapping leaves unset.
@@ -30,16 +37,18 @@ conversion.
 
 ## Templates and output modes
 
-Full output starts with the global base for its format. An accepted external
-Config reference overrides that base; an absent or unusable local/embedded
-reference retains the global value. Accepting an HTTP(S) URL does not guarantee
-it can be downloaded. Once selected, base download and rendering failures are
-conversion errors, not reasons to switch Target.
+Full output starts with the global base for its format. A loaded external Config
+that names a base must resolve that reference; an unavailable local, embedded,
+or remote base is a conversion error. If the external Config omits its base,
+the global base remains selected. With no base at either level, generation may
+still produce nodes, groups, and rules; a successful response alone does not
+establish that DNS settings were included.
 
-Failure to load the external Config itself retains global settings, following
-upstream. Omitting a base does not clear an inherited base. With no base at
-either level, generation may still produce nodes, groups, and rules; a successful
-response alone does not establish that DNS settings were included.
+An explicitly requested external Config that cannot be loaded is a conversion
+error. It does not fall back to the global Config. Accepting an HTTP(S) Config
+or base URL does not guarantee it can be downloaded, and a selected base
+download or rendering failure is a conversion error rather than a reason to
+switch Target.
 
 Simple node subscriptions and node-list mode skip full configuration templates
 and routing rules. Applicable node transformations still run. An external
@@ -71,14 +80,22 @@ Group patterns expand against the actual exported node names. Groups with no
 matching nodes or provider contain `REJECT`; they do not acquire an implicit
 direct connection.
 
-Unrepresentable nodes fail conversion with their identity instead of silently
-disappearing. Keep protocol mappings in the shared serializers and capability
-checks in the exporter. Generated fields do not establish device support for
-every protocol or option; see [DNS boundaries](dns.md) for runtime validation.
+With the shipped preference file, full Clash-family output uses modern YAML
+fields such as `ws-opts`; list mode emits only the `proxies` field and skips
+template and rule loading. These are generated-output guarantees. Client
+acceptance of a field or runtime DNS behavior still requires device
+verification.
 
-Device tests confirmed that the same Clash YAML URL imports configuration and
-Subscribe nodes. DNS import and failure behavior remain client/device concerns;
-see [DNS boundaries](dns.md).
+Unsupported node options are skipped by default and recorded in conversion
+diagnostics. The request's `strict=true` option makes those compatibility
+failures fail conversion; it does not change the target selection. Keep
+protocol mappings in the shared serializers and capability checks in the
+exporter. Generated fields do not establish device support for every protocol
+or option; see [DNS boundaries](dns.md) for runtime validation.
+
+Both Shadowrocket import paths and DNS behavior are pending V2 device
+verification. Record import and update results separately for Configuration
+and Subscribe using the same Alias URL.
 
 Cache and logging consequences of the effective Target belong to
 [Subscription delivery](delivery.md).

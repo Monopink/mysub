@@ -39,21 +39,21 @@ pub fn explode_hysteria2(hysteria2: &str, node: &mut Proxy) -> bool {
         match key.as_ref() {
             "up" => up_speed = value.parse::<u32>().ok(),
             "down" => down_speed = value.parse::<u32>().ok(),
-            "obfs" => obfs = url_decode(&value),
-            "obfs-password" => obfs_param = url_decode(&value),
-            "sni" => sni = url_decode(&value),
+            "obfs" => obfs = value.into_owned(),
+            "obfs-password" => obfs_param = value.into_owned(),
+            "sni" => sni = value.into_owned(),
             "insecure" => {
                 allow_insecure =
                     Some(value.as_ref() == "1" || value.as_ref().to_lowercase() == "true")
             }
-            "fingerprint" => fingerprint = url_decode(&value),
-            "ca" => ca = url_decode(&value),
-            "caStr" => ca_str = url_decode(&value),
-            "ports" => ports = url_decode(&value),
-            "mport" => ports = url_decode(&value),
+            "fingerprint" => fingerprint = value.into_owned(),
+            "ca" => ca = value.into_owned(),
+            "caStr" => ca_str = value.into_owned(),
+            "ports" => ports = value.into_owned(),
+            "mport" => ports = value.into_owned(),
             "cwnd" => cwnd = value.parse::<u32>().ok(),
             "alpn" => {
-                for a in url_decode(&value).split(',') {
+                for a in value.split(',') {
                     alpn.push(a.to_string());
                 }
             }
@@ -132,7 +132,7 @@ pub fn explode_std_hysteria2(hysteria2: &str, node: &mut Proxy) -> bool {
     let mut alpn = Vec::new();
 
     for (key, value) in url.query_pairs() {
-        let value_decoded = url_decode(&value);
+        let value_decoded = value.into_owned();
         match key.as_ref() {
             "bandwidth" => {
                 let parts: Vec<&str> = value_decoded.split(',').collect();
@@ -148,12 +148,12 @@ pub fn explode_std_hysteria2(hysteria2: &str, node: &mut Proxy) -> bool {
             "sni" => sni = value_decoded,
             "insecure" => {
                 allow_insecure =
-                    Some(value.as_ref() == "1" || value.as_ref().to_lowercase() == "true")
+                    Some(value_decoded == "1" || value_decoded.eq_ignore_ascii_case("true"))
             }
             "pinSHA256" => fingerprint = value_decoded,
             "ca" => ca = value_decoded,
             "ports" => ports = value_decoded,
-            "cwnd" => cwnd = value.parse::<u32>().ok(),
+            "cwnd" => cwnd = value_decoded.parse::<u32>().ok(),
             "alpn" => {
                 for a in value_decoded.split(',') {
                     alpn.push(a.to_string());

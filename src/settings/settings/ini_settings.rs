@@ -251,7 +251,28 @@ fn default_max_rules() -> usize {
 impl IniSettings {
     /// Create a new settings instance with default values
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            listen_address: default_listen_address(),
+            listen_port: default_listen_port(),
+            proxy_config: "SYSTEM".to_string(),
+            proxy_ruleset: "SYSTEM".to_string(),
+            proxy_subscription: "NONE".to_string(),
+            max_pending_conns: default_max_pending_conns(),
+            max_concur_threads: default_max_concur_threads(),
+            enable_rule_gen: default_true(),
+            append_sub_userinfo: default_true(),
+            filter_deprecated: default_true(),
+            clash_use_new_field: default_true(),
+            log_level: default_log_level(),
+            max_allowed_download_size: default_max_download_size(),
+            cache_subscription: default_cache_subscription(),
+            cache_config: default_cache_config(),
+            cache_ruleset: default_cache_ruleset(),
+            max_allowed_rulesets: default_max_rulesets(),
+            max_allowed_rules: default_max_rules(),
+            update_interval: 86400,
+            ..Self::default()
+        }
     }
 
     /// Process imports in configuration
@@ -300,7 +321,7 @@ impl IniSettings {
     /// Load settings from file or URL
     pub async fn load_from_file(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let content = fs::read_to_string(path)?;
-        let mut settings = Self::default();
+        let mut settings = Self::new();
         settings.load_from_ini(&content)?;
 
         // Process any imports in the configuration
@@ -336,6 +357,21 @@ impl IniSettings {
             if let Some(pos) = trimmed.find('=') {
                 let key = trimmed[..pos].trim();
                 let value = trimmed[pos + 1..].trim();
+
+                if current_section == "advanced" && key == "max_concurrent_threads" {
+                    let threads = value.parse::<u32>().map_err(|_| {
+                        format!(
+                            "Invalid [advanced] max_concurrent_threads value '{value}': expected a positive integer"
+                        )
+                    })?;
+                    if threads == 0 {
+                        return Err(
+                            "[advanced] max_concurrent_threads must be greater than zero".into(),
+                        );
+                    }
+                    self.max_concur_threads = threads;
+                    continue;
+                }
 
                 // Process sections in the same order as C++ readConf
                 match current_section.as_str() {
@@ -409,7 +445,9 @@ impl IniSettings {
             "tls13_flag" => self.tls13_flag = Some(parse_bool(value)),
             "sort_flag" => self.enable_sort = parse_bool(value),
             "sort_script" => self.sort_script = value.to_string(),
-            "filter_deprecated" => self.filter_deprecated = parse_bool(value),
+            "filter_deprecated" | "filter_deprecated_nodes" => {
+                self.filter_deprecated = parse_bool(value)
+            }
             "append_sub_userinfo" => self.append_sub_userinfo = parse_bool(value),
             "clash_use_new_field_name" => self.clash_use_new_field = parse_bool(value),
             "clash_proxies_style" => self.clash_proxies_style = value.to_string(),
@@ -550,9 +588,7 @@ impl IniSettings {
                     self.max_allowed_rules = val
                 }
             }
-            "prepend_proxy_direct_ruleset" => {
-                self.prepend_proxy_direct_ruleset = parse_bool(value)
-            }
+            "prepend_proxy_direct_ruleset" => self.prepend_proxy_direct_ruleset = parse_bool(value),
             "max_allowed_download_size" => {
                 if let Ok(val) = value.parse() {
                     self.max_allowed_download_size = val

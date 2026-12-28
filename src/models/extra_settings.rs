@@ -2,7 +2,7 @@
 use std::cmp::Ordering;
 
 use crate::Settings;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 #[cfg(feature = "js-runtime")]
 use crate::utils::file_get_async;
 
@@ -18,8 +18,32 @@ pub enum QuanxNodeDelivery {
     Remote,
 }
 
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionReport {
+    pub source_nodes: BTreeMap<String, usize>,
+    pub eligible_nodes: BTreeMap<String, usize>,
+    pub skipped: BTreeMap<&'static str, usize>,
+    pub groups: BTreeMap<String, Vec<String>>,
+    pub forwarded_rulesets: Option<usize>,
+}
+
+impl ConversionReport {
+    pub fn record_export(&mut self, node: &Proxy) {
+        if let Some(source) = &node.source {
+            *self.eligible_nodes.entry(source.id.clone()).or_default() += 1;
+        }
+    }
+
+    pub fn record_skip(&mut self, reason: &'static str) {
+        *self.skipped.entry(reason).or_default() += 1;
+    }
+}
+
 /// Settings for subscription export operations
 pub struct ExtraSettings {
+    pub report: ConversionReport,
+    pub strict_export: bool,
     /// Whether to enable the rule generator
     pub enable_rule_generator: bool,
     /// Whether to overwrite original rules
@@ -51,8 +75,12 @@ pub struct ExtraSettings {
     /// QuantumultX device ID
     pub quanx_dev_id: String,
     pub quanx_node_delivery: QuanxNodeDelivery,
+    pub quanx_resources: Vec<String>,
+    pub quanx_resource: Option<String>,
+    pub quanx_resource_url: Option<String>,
     /// Policies to remove from the selected native Quantumult X base.
     pub quanx_excluded_proxy_groups: HashSet<String>,
+    pub required_proxy_groups: Vec<String>,
     /// UDP support flag
     pub udp: Option<bool>,
     /// TCP Fast Open support flag
@@ -131,7 +159,13 @@ impl Default for ExtraSettings {
             managed_config_prefix: String::new(),
             quanx_dev_id: String::new(),
             quanx_node_delivery: QuanxNodeDelivery::default(),
+            report: ConversionReport::default(),
+            strict_export: false,
+            quanx_resources: Vec::new(),
+            quanx_resource: None,
+            quanx_resource_url: None,
             quanx_excluded_proxy_groups: HashSet::new(),
+            required_proxy_groups: Vec::new(),
             udp: None,
             tfo: None,
             skip_cert_verify: None,
@@ -154,6 +188,16 @@ impl Default for ExtraSettings {
             #[cfg(feature = "js-runtime")]
             js_runtime: None,
         }
+    }
+}
+
+impl ExtraSettings {
+    pub fn skip_unsupported(&mut self, reason: &'static str) -> Result<(), String> {
+        self.report.record_skip(reason);
+        if self.strict_export {
+            return Err(format!("Target cannot express node options ({reason})"));
+        }
+        Ok(())
     }
 }
 

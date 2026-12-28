@@ -24,7 +24,7 @@ pub async fn import_toml_items<T: ImportableInToml>(
         }
 
         let path = item.get_import_path().unwrap();
-        log::info!("Trying to import items from {}", path);
+        log::info!("Loading configuration import");
 
         let options = ResourceLoadOptions {
             proxy: Some(proxy_config),
@@ -33,7 +33,7 @@ pub async fn import_toml_items<T: ImportableInToml>(
         let content = match load_text(&path, &options).await {
             Ok(content) => content,
             Err(e) => {
-                log::error!("Failed to import from {}: {}", path, e);
+                log::error!("Configuration import failed");
                 return Err(Box::new(e));
             }
         };

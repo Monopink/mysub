@@ -36,14 +36,15 @@ pub fn explode_trojan(trojan: &str, node: &mut Proxy) -> bool {
     // Extract parameters from the query string
     let mut params = HashMap::new();
     for (key, value) in url.query_pairs() {
-        params.insert(key.to_string(), url_decode(&value));
+        params.insert(key.to_string(), value.into_owned());
     }
 
     // Extract SNI - check for both "sni" and "peer" parameters (like in C++)
     let sni = params
         .get("sni")
-        .map(|s| s.to_string())
-        .or_else(|| params.get("peer").map(|s| s.to_string()));
+        .cloned()
+        .or_else(|| params.get("peer").cloned());
+    let ws_host = params.get("host").cloned();
 
     // Extract TLS verification setting
     let skip_cert_verify = params
@@ -67,7 +68,7 @@ pub fn explode_trojan(trojan: &str, node: &mut Proxy) -> bool {
 
     if params.get("ws").map(|s| s == "1").unwrap_or(false) {
         network = Some("ws".to_string());
-        path = params.get("wspath").map(|s| s.to_string());
+        path = params.get("wspath").cloned();
     } else if params.get("type").map(|s| s == "ws").unwrap_or(false) {
         network = Some("ws".to_string());
         if let Some(p) = params.get("path") {
@@ -96,7 +97,7 @@ pub fn explode_trojan(trojan: &str, node: &mut Proxy) -> bool {
         port,
         password.to_string(),
         network,
-        sni.clone(),
+        ws_host,
         path,
         sni,
         true,             // tls_secure
@@ -144,14 +145,14 @@ pub fn explode_trojan_go(trojan_go: &str, node: &mut Proxy) -> bool {
     // Extract parameters from the query string
     let mut params = HashMap::new();
     for (key, value) in url.query_pairs() {
-        params.insert(key.to_string(), url_decode(&value));
+        params.insert(key.to_string(), value.into_owned());
     }
 
     // Extract network, host, path
     let network = params.get("type").map(|s| s.to_string());
-    let host_param = params.get("host").map(|s| s.to_string());
-    let path = params.get("path").map(|s| s.to_string());
-    let sni = params.get("sni").map(|s| s.to_string());
+    let host_param = params.get("host").cloned();
+    let path = params.get("path").cloned();
+    let sni = params.get("sni").cloned();
     // Extract TLS verification setting
     let skip_cert_verify = params
         .get("allowInsecure")

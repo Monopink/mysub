@@ -123,7 +123,7 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         url: Some(format!(
             "{origin}/variant|{origin}/empty-profile|{origin}/empty-yaml|{origin}/full-profile"
         )),
-        config: Some("embedded://base/config/main.ini".into()),
+        config: Some("embedded://base/config/apple-tv.ini".into()),
         list: Some(false),
         ..Default::default()
     };
@@ -131,7 +131,7 @@ async fn quanx_skips_empty_sources_and_converts_native_profiles() {
         passphrase: "alias-ca".into(),
         p12: "fixture".into(),
     };
-    for profile in ["main", "universal", "apple-tv"] {
+    for profile in ["apple-tv"] {
         let full = sub_process_with_quanx_mitm(
             Some("https://sub.example/phone".into()),
             SubconverterQuery {

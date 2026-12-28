@@ -60,6 +60,8 @@ pub struct RulesetConfig {
 
 pub type RulesetConfigs = Vec<RulesetConfig>;
 
+pub const DEFAULT_RULESET_UPDATE_INTERVAL: u32 = 86400;
+
 /// Represents a ruleset with its metadata and content
 /// Matches the C++ struct RulesetContent:
 /// ```cpp
@@ -89,6 +91,14 @@ pub struct RulesetContent {
 }
 
 impl RulesetContent {
+    pub fn effective_update_interval(&self) -> u32 {
+        if self.update_interval > 0 {
+            self.update_interval
+        } else {
+            DEFAULT_RULESET_UPDATE_INTERVAL
+        }
+    }
+
     /// Create a new empty ruleset
     pub fn new(rule_path: &str, group: &str) -> Self {
         RulesetContent {

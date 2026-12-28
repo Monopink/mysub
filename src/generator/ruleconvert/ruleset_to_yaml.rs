@@ -112,7 +112,7 @@ pub fn ruleset_to_yaml(
             );
             provider.insert(
                 Value::String("interval".into()),
-                Value::Number(ruleset.update_interval.into()),
+                Value::Number(ruleset.effective_update_interval().into()),
             );
             providers.insert(Value::String(name.clone()), Value::Mapping(provider));
             rules.push(format!("RULE-SET,{name},{}", ruleset.group));
@@ -121,10 +121,7 @@ pub fn ruleset_to_yaml(
         }
         let content = ruleset.get_rule_content();
         if content.is_empty() {
-            warn!(
-                "Failed to fetch ruleset or ruleset is empty: '{}'!",
-                ruleset.rule_path
-            );
+            warn!("Ruleset could not be fetched or is empty");
             continue;
         }
         let inline = content
@@ -259,5 +256,19 @@ mod tests {
             base["rule-providers"]["shared.list-2"]["url"],
             "https://second.example/shared.list"
         );
+        assert_eq!(base["rule-providers"]["shared.list"]["interval"], 86400);
+        assert_eq!(base["rule-providers"]["shared.list-2"]["interval"], 86400);
+    }
+
+    #[test]
+    fn remote_provider_preserves_explicit_update_interval() {
+        let mut remote = RulesetContent::new("https://example.com/rules.list", "Global");
+        remote.update_interval = 900;
+        remote.forward_to_client = true;
+
+        let mut base = Value::Null;
+        ruleset_to_yaml(&mut base, &[remote], true, "rules");
+
+        assert_eq!(base["rule-providers"]["rules.list"]["interval"], 900);
     }
 }

@@ -1,5 +1,6 @@
 
 use serde::Deserialize;
+use std::collections::HashMap;
 use super::super::de::deserialize_port;
 
 use crate::models::proxy::Proxy;
@@ -25,6 +26,17 @@ pub struct ClashInputTrojan {
     network: Option<String>,
     #[serde(default)]
     sni: Option<String>,
+    #[serde(alias = "ws-opts", default)]
+    ws_opts: Option<TrojanWsOptions>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct TrojanWsOptions {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    headers: Option<HashMap<String, String>>,
 }
 
 impl ClashInputTrojan {
@@ -80,6 +92,19 @@ impl Into<Proxy> for ClashInputTrojan {
 
         if let Some(net) = self.network {
             proxy.transfer_protocol = Some(net);
+        }
+        if let Some(ws_opts) = self.ws_opts {
+            if proxy.transfer_protocol.is_none() {
+                proxy.transfer_protocol = Some("ws".to_string());
+            }
+            proxy.path = ws_opts.path;
+            proxy.ws_headers = ws_opts.headers;
+            if let Some(headers) = &proxy.ws_headers {
+                proxy.host = headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+                    .map(|(_, value)| value.clone());
+            }
         }
 
         proxy

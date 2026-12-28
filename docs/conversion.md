@@ -35,6 +35,13 @@ configuration calls for them. The control plane uses the service binding and
 owns the delivered response cache and pull logs. [Client targets](client-targets.md)
 · [Subscription delivery](delivery.md)
 
+Settings may be loaded from YAML, TOML, or INI. Their omitted values must map to
+the same runtime defaults; the shipped [Native preference file](../base/config/my-sub-pref.ini)
+keeps each option under the section consumed by the INI loader. Native server
+worker count is `advanced.max_concurrent_threads`, defaults to four, and must
+be greater than zero. Invalid values fail settings loading with the option
+name before the server starts.
+
 Built-in configurations reference rules by stable ID. Compatible clients fetch
 upstream URLs or published artifacts directly; other targets use the server
 resource loader and existing normalizers.

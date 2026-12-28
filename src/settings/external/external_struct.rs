@@ -42,6 +42,8 @@ pub struct ExternalSettings {
     pub custom_rulesets: Vec<RulesetConfig>,
     pub custom_proxy_groups: Vec<ProxyGroupConfig>,
     pub excluded_proxy_groups: HashSet<String>,
+    pub required_proxy_groups: Vec<String>,
+    pub node_policy: crate::models::node_policy::NodePolicy,
 
     // Node operations
     pub rename_nodes: Vec<RegexMatchConfig>,

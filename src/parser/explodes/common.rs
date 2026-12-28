@@ -1,6 +1,31 @@
 use crate::utils::base64::url_safe_base64_decode;
 use crate::Proxy;
 
+/// Parse exactly one proxy URI using local parsers only.
+///
+/// HTTP(S) subscription URLs are intentionally handled as proxy authorities
+/// here and never passed to the subscription-fetch parser.
+pub fn parse_single_node(input: &str) -> Option<Proxy> {
+    let link = input.trim();
+    if link.is_empty() || link.lines().count() != 1 {
+        return None;
+    }
+
+    if link.starts_with("http://") || link.starts_with("https://") {
+        let mut node = Proxy::default();
+        if link.starts_with("https://t.me/socks?") {
+            return super::socks::explode_socks(link, &mut node).then_some(node);
+        }
+        if super::http::explode_http(link, &mut node) {
+            return Some(node);
+        }
+        return super::http::parse_http_authority(link);
+    }
+
+    let mut node = Proxy::default();
+    super::common::explode(link, &mut node).then_some(node)
+}
+
 /// Explode a proxy link into a Proxy object
 ///
 /// This function detects the type of proxy link and calls the appropriate
@@ -46,13 +71,15 @@ pub fn explode(link: &str, node: &mut Proxy) -> bool {
         // super::ssr::explode_ssr(link, node)
         false
     } else if link.starts_with("socks://")
+        || link.starts_with("socks5://")
+        || link.starts_with("socks5h://")
         || link.starts_with("https://t.me/socks")
         || link.starts_with("tg://socks")
     {
         super::socks::explode_socks(link, node)
     } else if link.starts_with("http://") || link.starts_with("https://") {
-        // Try HTTP parser first
-        if super::http::explode_http(link, node) {
+        if let Some(parsed) = parse_single_node(link) {
+            *node = parsed;
             return true;
         }
 
@@ -248,4 +275,74 @@ pub(crate) fn parse_subscription_content(content: &str, nodes: &mut Vec<Proxy>) 
     }
 
     parsed.then(|| nodes.len() - orig_size)
+}
+
+#[cfg(test)]
+mod single_node_tests {
+    use super::parse_single_node;
+    use crate::models::ProxyType;
+
+    #[test]
+    fn parses_http_and_https_authorities_with_credentials_and_unicode_remarks() {
+        let http = parse_single_node("http://user:p%40ss@proxy.example:8080#东京").unwrap();
+        assert_eq!(http.proxy_type, ProxyType::HTTP);
+        assert_eq!(http.hostname, "proxy.example");
+        assert_eq!(http.port, 8080);
+        assert_eq!(http.username.as_deref(), Some("user"));
+        assert_eq!(http.password.as_deref(), Some("p@ss"));
+        assert_eq!(http.remark, "东京");
+
+        let https = parse_single_node("https://proxy.example").unwrap();
+        assert_eq!(https.proxy_type, ProxyType::HTTPS);
+        assert_eq!(https.port, 443);
+        assert!(https.tls_secure);
+    }
+
+    #[test]
+    fn parses_socks5_credentials_and_ipv6() {
+        let socks = parse_single_node("socks5://u%40ser:p%3Ass@[2001:db8::1]:1080#東京").unwrap();
+        assert_eq!(socks.proxy_type, ProxyType::Socks5);
+        assert_eq!(socks.hostname, "2001:db8::1");
+        assert_eq!(socks.port, 1080);
+        assert_eq!(socks.username.as_deref(), Some("u@ser"));
+        assert_eq!(socks.password.as_deref(), Some("p:ss"));
+        assert_eq!(socks.remark, "東京");
+    }
+
+    #[test]
+    fn rejects_invalid_or_multi_line_single_node_input() {
+        for input in [
+            "",
+            "http://proxy.example:0",
+            "http://proxy.example:not-a-port",
+            "socks5://proxy.example",
+            "socks5://proxy.example:70000",
+            "http://proxy.example:8080\nsocks5://proxy.example:1080",
+        ] {
+            assert!(parse_single_node(input).is_none(), "accepted {input:?}");
+        }
+    }
+
+    #[test]
+    fn preserves_existing_local_link_parsers() {
+        let socks = parse_single_node("socks://dXNlcjpwYXNz@proxy.example:1080#Legacy").unwrap();
+        assert_eq!(socks.proxy_type, ProxyType::Socks5);
+        assert_eq!(socks.username.as_deref(), Some("user"));
+
+        let trojan = parse_single_node("trojan://secret@proxy.example:443#Node").unwrap();
+        assert_eq!(trojan.proxy_type, ProxyType::Trojan);
+        assert_eq!(trojan.hostname, "proxy.example");
+    }
+
+    #[test]
+    fn retains_the_legacy_http_wrapper_format() {
+        let http = parse_single_node(
+            "http://legacy.invalid/?server=proxy.example&port=8081&user=user&pass=secret&remarks=Legacy",
+        )
+        .unwrap();
+        assert_eq!(http.proxy_type, ProxyType::HTTP);
+        assert_eq!(http.hostname, "proxy.example");
+        assert_eq!(http.port, 8081);
+        assert_eq!(http.remark, "Legacy");
+    }
 }
