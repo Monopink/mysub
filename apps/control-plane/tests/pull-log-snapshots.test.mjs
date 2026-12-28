@@ -584,7 +584,7 @@ function assertSnapshot(log, status) {
   assert.equal(log.profileName, "轻量办公");
   assert.equal(log.aliasDescription, "我的办公手机");
   assert.equal(log.ip, "203.0.113.7");
-  assert.equal(log.ua, "");
+  assert.equal(log.ua, "ClashVerge/2.4.3");
   assert.equal(log.configId, "office-config");
   assert.equal(log.configName, "Office config");
   assert.equal(log.requestedTarget, "auto");
@@ -1237,14 +1237,13 @@ test("delivery and preview skip conversion when every source lacks usable input"
   assert.equal(outputEntries(app).length, 0);
 });
 
-test("PullLog retains the Alias and excludes raw UA on both success and resolution failure", async () => {
+test("PullLog retains the Alias and raw UA on success and request failure", async () => {
   const app = setup();
   assert.equal((await app.request("Agent token=UA_W7", "https://sub.example/phone?target=clash")).status, 200);
   assert.equal((await app.request("Agent token=UA_W7", "https://sub.example/phone?target=auto")).status, 400);
   const logs = await app.logs();
   assert.equal(logs.length, 2);
-  assert.ok(logs.every((log) => log.alias === "phone" && log.ua === ""));
-  assert.ok(!JSON.stringify(logs).includes("UA_W7"));
+  assert.ok(logs.every((log) => log.alias === "phone" && log.ua === "Agent token=UA_W7"));
 });
 
 test("late background output refresh cannot write after Alias generation invalidation", async (t) => {

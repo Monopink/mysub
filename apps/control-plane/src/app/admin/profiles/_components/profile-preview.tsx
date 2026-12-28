@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/app/admin/_components/common";
+import { listPullLogs } from "@/app/admin/_lib/api";
 
 type PreviewSource = {
   id: string;
@@ -35,13 +36,44 @@ type PreviewError = {
 export function ProfilePreview({ profile }: { profile: Profile }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(profile.target);
-  const [userAgent, setUserAgent] = useState("");
+  const [customAgent, setCustomAgent] = useState<string>();
+  const [recentAgents, setRecentAgents] = useState<string[]>([]);
+  const [suggestedAgent, setSuggestedAgent] = useState("");
+  const automatic = (target.trim() || profile.target) === "auto";
+  const userAgent = customAgent ?? (automatic ? suggestedAgent : "");
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [error, setError] = useState<PreviewError | null>(null);
   const [loading, setLoading] = useState(false);
 
+  async function togglePreview() {
+    setOpen(!open);
+    if (open || recentAgents.length) return;
+    const today = new Date();
+    const start = new Date(today);
+    start.setUTCDate(start.getUTCDate() - 6);
+    try {
+      const { items } = await listPullLogs({
+        dateFrom: start.toISOString().slice(0, 10),
+        dateTo: today.toISOString().slice(0, 10),
+        limit: 200,
+        hideUnmatched: true,
+      });
+      const recent = items
+        .filter(({ ua }) => ua?.trim() && ua.length <= 512 && !/[\u0000-\u001f\u007f]/u.test(ua))
+        .sort((left, right) => Number(right.profileId === profile.id) - Number(left.profileId === profile.id));
+      setRecentAgents([...new Set(recent.map(({ ua }) => ua))]);
+      setSuggestedAgent(recent.find(item => item.targetSource === "user-agent" && item.status === 200)?.ua ?? "");
+    } catch {
+      setRecentAgents([]);
+    }
+  }
+
   async function preview(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (automatic && !userAgent.trim()) {
+      setError({ error: "Select or enter a client User-Agent to preview Auto." });
+      return;
+    }
     setLoading(true);
     setError(null);
     setResult(null);
@@ -78,7 +110,7 @@ export function ProfilePreview({ profile }: { profile: Profile }) {
       <Button
         type="button"
         variant="outline"
-        onClick={() => setOpen((current) => !current)}
+        onClick={togglePreview}
         aria-expanded={open}
       >
         {open ? "Close preview" : "Preview"}
@@ -100,13 +132,19 @@ export function ProfilePreview({ profile }: { profile: Profile }) {
                 />
               </div>
               <div>
-                <Label htmlFor={`preview-ua-${profile.id}`}>User-Agent (optional for Auto)</Label>
+                <Label htmlFor={`preview-ua-${profile.id}`}>User-Agent {automatic ? "(required for Auto)" : "(optional)"}</Label>
                 <Input
                   id={`preview-ua-${profile.id}`}
+                  list={`recent-ua-${profile.id}`}
                   value={userAgent}
-                  onChange={(event) => setUserAgent(event.target.value)}
-                  placeholder="Auto target resolution"
+                  onChange={(event) => setCustomAgent(event.target.value)}
+                  placeholder="Select recent or enter a User-Agent"
+                  maxLength={512}
+                  autoComplete="off"
                 />
+                <datalist id={`recent-ua-${profile.id}`}>
+                  {recentAgents.map(agent => <option key={agent} value={agent} />)}
+                </datalist>
               </div>
               <div className="sm:col-span-2">
                 <Button type="submit" disabled={loading}>

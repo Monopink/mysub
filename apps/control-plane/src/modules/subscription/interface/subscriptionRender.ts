@@ -812,8 +812,7 @@ export async function renderAliasSubscription(
     }
   };
   const ip = clientIpFromHeaders(request.headers);
-  // The raw UA is attacker-controlled and can contain credentials with no recognizable syntax.
-  const ua = "";
+  const ua = request.headers.get("user-agent") ?? "";
   let logContext: Pick<
     PullLog,
     "requestId" | "alias" | "profileId" | "profileName" | "aliasDescription" |

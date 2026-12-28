@@ -141,10 +141,16 @@ complete copy of every conversion input or cache signature. Fields not known
 at the failure stage remain null or absent. PullLog is an internal business
 record protected by admin authentication. It stores the full Alias value for
 query and association. Access to PullLog or its exports grants access to
-those Alias credentials. New records omit raw User-Agent. They keep the
-recognized client name and version. PullLog excludes source URLs, node
-passwords, raw queries, subscription bodies and CA. Native and Worker
-runtime logs and external log sinks also exclude full Alias and credentials.
+those Alias credentials. PullLog stores the downloading client's User-Agent
+as received, including on failed requests, alongside any recognized client
+name and version. Admins can view and copy it in Pull Logs details. Older
+entries with no User-Agent remain empty.
+
+Treat the header as untrusted, sensitive text. It can contain device details
+or credentials and expires with the log entry. PullLog does not separately
+collect source URLs, node passwords, raw queries, subscription bodies or CA.
+Keep full Aliases, raw User-Agent values and credentials out of runtime logs
+and external log sinks.
 
 ## Managed sources and conversion errors
 
@@ -164,6 +170,12 @@ the input through the Service Binding. The authenticated Source editor uses
 the same parser for a no-store preview with protocol, address, port, an
 authentication indicator, TLS and a redacted remark. URI-like remarks are
 replaced as a whole, including when their URI delimiters are percent-encoded.
+
+Profile preview accepts a custom User-Agent or a recent value from Pull Logs.
+The admin-only suggestions use distinct header values from the last seven
+days and prioritize the current Profile. Auto needs a recognizable client
+User-Agent. Fixed targets accept an empty value. The preview sends the
+selected value in its request body and leaves the saved Profile unchanged.
 
 The authenticated admin preview resolves a target and reads or refreshes
 subscription snapshots. When at least one input is available, it sends all
