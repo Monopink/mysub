@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Template } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listTemplates,
@@ -93,7 +93,7 @@ export default function TemplatesPage() {
                   <SortableTH direction={sort.key === "ref" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "ref"))}>Ref</SortableTH>
                   <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
                   <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
-                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
+                  <TH>Actions</TH>
                 </TR>
               </THead>
               <TBody>

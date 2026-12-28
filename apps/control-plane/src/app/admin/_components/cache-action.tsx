@@ -12,6 +12,7 @@ type CacheActionProps = {
   id?: string;
   label?: string;
   menuItem?: boolean;
+  destructive?: boolean;
   onComplete?: () => void;
 };
 
@@ -24,6 +25,7 @@ export function CacheAction({
   id,
   label = "Refresh cache",
   menuItem = false,
+  destructive = false,
   onComplete,
 }: CacheActionProps) {
   const [pending, setPending] = useState(false);
@@ -67,7 +69,7 @@ export function CacheAction({
         </DropdownMenuItem>
       ) : (
         <div className="flex flex-col items-end gap-1">
-          <Button type="button" variant="outline" onClick={() => void run()} disabled={pending}>
+          <Button type="button" variant={destructive ? "destructive" : "outline"} onClick={() => void run()} disabled={pending}>
             {pending ? "Working..." : label}
           </Button>
         </div>

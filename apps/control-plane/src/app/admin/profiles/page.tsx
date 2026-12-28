@@ -6,7 +6,7 @@ import type { AliasMapping, Profile, Template } from "@/modules/subscription/dom
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listAliases,
@@ -138,7 +138,7 @@ export default function ProfilesPage() {
                   <SortableTH direction={sort.key === "sources" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "sources"))}>Sources</SortableTH>
                   <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
                   <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
-                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
+                  <TH>Actions</TH>
                 </TR>
               </THead>
               <TBody>

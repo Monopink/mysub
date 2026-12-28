@@ -3,6 +3,10 @@ name: Deploy Cloudflare
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'public/**'
   workflow_dispatch:
 
 concurrency:

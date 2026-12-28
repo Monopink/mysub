@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Source } from "@/modules/subscription/domain/entities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   formatApiError,
   listSources,
@@ -107,7 +107,7 @@ export default function SourcesPage() {
                   <SortableTH direction={sort.key === "input" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "input"))}>Input</SortableTH>
                   <SortableTH direction={sort.key === "enabled" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "enabled"))}>Enabled</SortableTH>
                   <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Status</SortableTH>
-                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
+                  <TH>Actions</TH>
                 </TR>
               </THead>
               <TBody>

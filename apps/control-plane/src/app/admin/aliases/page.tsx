@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { SortableTH, TD, TBody, THead, TR, Table } from "@/components/ui/table";
+import { SortableTH, TD, TH, TBody, THead, TR, Table } from "@/components/ui/table";
 import {
   createAlias,
   formatApiError,
@@ -59,6 +59,7 @@ export default function AliasesPage() {
   const [loading, setLoading] = useState(false);
   const [deletingAlias, setDeletingAlias] = useState("");
   const [open, setOpen] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [editingAlias, setEditingAlias] = useState<string | null>(null);
   const form = useForm<FormValue>({
     resolver: zodResolver(schema),
@@ -201,7 +202,6 @@ export default function AliasesPage() {
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Alias List</CardTitle>
           <div className="flex gap-2">
-            <CacheAction scope="global" label="Clear all caches" />
             <Button
               type="button"
               onClick={openCreate}
@@ -209,6 +209,11 @@ export default function AliasesPage() {
             >
               New Alias
             </Button>
+            <RowActions label="More alias actions">
+              <RowActionItem destructive onSelect={() => setConfirmClearAll(true)}>
+                Clear all caches
+              </RowActionItem>
+            </RowActions>
           </div>
         </CardHeader>
         <CardContent>
@@ -226,7 +231,7 @@ export default function AliasesPage() {
                   <SortableTH direction={sort.key === "description" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "description"))}>Description</SortableTH>
                   <SortableTH direction={sort.key === "profile" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "profile"))}>Profile</SortableTH>
                   <SortableTH direction={sort.key === "updatedAt" ? sort.direction : null} onSort={() => setSort((current) => nextTableSort(current, "updatedAt"))}>Updated At</SortableTH>
-                  <th className="px-3 py-2 text-right text-xs font-semibold text-[var(--muted-foreground)]">Actions</th>
+                  <TH>Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -297,6 +302,16 @@ export default function AliasesPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Modal open={confirmClearAll} title="Clear all caches?" onClose={() => setConfirmClearAll(false)}>
+        <div className="space-y-4">
+          <p className="text-sm">This invalidates cached sources and subscription outputs for all aliases. They will be refreshed on subsequent requests.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setConfirmClearAll(false)}>Cancel</Button>
+            <CacheAction scope="global" label="Clear all caches" destructive onComplete={() => setConfirmClearAll(false)} />
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={open}

@@ -60,7 +60,9 @@ optional secrets keep their existing Cloudflare values.
 ## 4. Deploy and verify
 
 Push to `main` or choose **Run workflow** on `main` in GitHub Actions.
-Manual runs on other refs skip both jobs.
+Pushes containing only Markdown, `docs/` or root `public/` changes skip
+deployment. A separate workflow checks rule changes. Manual runs on other
+refs skip both jobs.
 
 1. The build job checks published rules, tests the Rust core and control
    plane, runs type checking and builds both Workers without production
