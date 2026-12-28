@@ -23,15 +23,15 @@ import { KV_KEYS, KV_SCHEMA_VERSION } from "@/modules/subscription/infrastructur
 
 declare global {
   interface CloudflareEnv {
-    SUB_KV?: KvNamespaceLike;
+    MYSUB_KV?: KvNamespaceLike;
   }
 }
 
 async function getBinding(): Promise<KvNamespaceLike> {
   const ctx = await getCloudflareContext({ async: true });
-  const kv = ctx.env.SUB_KV;
+  const kv = ctx.env.MYSUB_KV;
   if (!kv) {
-    throw new Error("Cloudflare KV binding `SUB_KV` is required");
+    throw new Error("Cloudflare KV binding `MYSUB_KV` is required");
   }
   return kv;
 }

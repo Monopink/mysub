@@ -24,9 +24,8 @@
   ],
   "kv_namespaces": [
     {
-      "binding": "SUB_KV",
-      "id": "REPLACE_WITH_PROD_NAMESPACE_ID",
-      "preview_id": "REPLACE_WITH_PREVIEW_NAMESPACE_ID"
+      "binding": "MYSUB_KV",
+      "id": "REPLACE_WITH_PROD_NAMESPACE_ID"
     }
   ],
   "r2_buckets": [

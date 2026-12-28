@@ -21,7 +21,7 @@ async function loadSourceCache(kv) {
   new Function("require", "module", "exports", outputText)(
     (id) => {
       if (id === "@opennextjs/cloudflare") {
-        return { getCloudflareContext: async () => ({ env: { SUB_KV: kv } }) };
+        return { getCloudflareContext: async () => ({ env: { MYSUB_KV: kv } }) };
       }
       if (id === "@/modules/subscription/infrastructure/kvClient") {
         return { assertKvSchema: async () => {} };
@@ -90,6 +90,15 @@ test("canonical digest and header variants have stable isolated identities", asy
   const second = await cache.readSourceSnapshot(source, new Headers({ "x-region": "b" }), "g0");
   assert.notEqual(first.key, second.key);
   assert.equal(await cache.getCacheGeneration("source", source.id), "0");
+});
+
+test("source cache reads and writes through the MYSUB_KV binding", async () => {
+  const kv = simulatedKv();
+  const cache = await loadSourceCache(kv);
+  const generation = await cache.invalidateCacheGeneration("global");
+  assert.equal(await cache.getCacheGeneration("global"), generation);
+  assert.equal(kv.values.size, 1);
+  assert.equal(kv.writes.length, 1);
 });
 
 test("validated refresh keeps source generation stable across header variants", async (t) => {

@@ -133,7 +133,7 @@ function setup({
   };
   const sourceCache = loadSourceCache({
     "@opennextjs/cloudflare": {
-      getCloudflareContext: async () => ({ env: { SUB_KV: kv } }),
+      getCloudflareContext: async () => ({ env: { MYSUB_KV: kv } }),
     },
     "@/modules/subscription/infrastructure/kvClient": kvClientBinding,
   });

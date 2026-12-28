@@ -32,7 +32,7 @@ async function fixture(marker) {
   };
   const keys = await load("../src/modules/subscription/infrastructure/kvKeys.ts", {});
   const client = await load("../src/modules/subscription/infrastructure/kvClient.ts", {
-    "@opennextjs/cloudflare": { getCloudflareContext: async () => ({ env: { SUB_KV: kv } }) },
+    "@opennextjs/cloudflare": { getCloudflareContext: async () => ({ env: { MYSUB_KV: kv } }) },
     "@/modules/subscription/infrastructure/kvKeys": keys,
   });
   const rules = await load("../src/modules/subscription/domain/rules.ts", {});

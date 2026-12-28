@@ -110,7 +110,7 @@ async function getKv(): Promise<KvNamespaceLike | null> {
   let kv: KvNamespaceLike | null;
   try {
     const context = await getCloudflareContext({ async: true });
-    kv = (context.env as { SUB_KV?: KvNamespaceLike }).SUB_KV ?? null;
+    kv = (context.env as { MYSUB_KV?: KvNamespaceLike }).MYSUB_KV ?? null;
   } catch {
     return null;
   }

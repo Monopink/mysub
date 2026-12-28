@@ -1,9 +1,18 @@
 # V2 Cloudflare release runbook
 
 This release is a planned maintenance window for the existing `my-sub-converter`
-and `my-sub-control-plane` Workers and the existing `SUB_KV` namespace. It does
-not create a parallel Worker or use a compatibility window. Keep the same
-`CONVERTER_SERVICE` binding from the control plane to `my-sub-converter`.
+and `my-sub-control-plane` Workers and the existing production KV namespace.
+It does not create a parallel Worker or use a compatibility window.
+Keep the same `CONVERTER_SERVICE` binding from the control plane to
+`my-sub-converter`.
+
+## Configure the production KV namespace
+
+Read the namespace ID from the live control plane's `SUB_KV` binding.
+Use that same ID for the `MYSUB_KV_NAMESPACE_ID` GitHub Actions secret
+and the local PowerShell variable `$env:MYSUB_KV_NAMESPACE_ID` used below.
+V2 binds this namespace as `MYSUB_KV`. The deployment needs only the
+production namespace ID.
 
 ## Prepare before opening maintenance
 
@@ -21,7 +30,8 @@ not create a parallel Worker or use a compatibility window. Keep the same
    every public ingress, including any enabled `workers.dev` URL. Keep both
    gates closed until final verification and allow in-flight requests and
    background writes to finish before taking the backup.
-2. Export the complete production `SUB_KV` namespace to a protected offline
+2. Verify that `$env:MYSUB_KV_NAMESPACE_ID` matches the live `SUB_KV` binding
+   before exporting the complete namespace by ID to a protected offline
    backup. Keep the export, its timestamp, namespace identity, and checksum
    together. Preserve expiration information for expiring keys. Keep the
    backup, mapping and generated files outside Git.
@@ -91,10 +101,10 @@ Run the deploy phases manually at the prepared commit.
    verify the serving Worker Version ID in Cloudflare.
 2. While ingress and admin writes remain gated, apply `01-data-put.json` to the
    production namespace. Use the namespace ID configured as the
-   `SUB_KV_NAMESPACE_ID` production secret:
+   `MYSUB_KV_NAMESPACE_ID` production secret:
 
    ```powershell
-   npx wrangler kv bulk put D:\secure\mysub-v2-apply\01-data-put.json --remote --namespace-id $env:SUB_KV_NAMESPACE_ID
+   npx wrangler kv bulk put D:\secure\mysub-v2-apply\01-data-put.json --remote --namespace-id $env:MYSUB_KV_NAMESPACE_ID
    ```
 
 3. Read back every planned Source and Template key and compare it with the
@@ -105,7 +115,7 @@ Run the deploy phases manually at the prepared commit.
    namespace. Confirm `meta:version` contains `schema_version` `2.0.0`:
 
    ```powershell
-   npx wrangler kv bulk put D:\secure\mysub-v2-apply\02-version-put.json --remote --namespace-id $env:SUB_KV_NAMESPACE_ID
+   npx wrangler kv bulk put D:\secure\mysub-v2-apply\02-version-put.json --remote --namespace-id $env:MYSUB_KV_NAMESPACE_ID
    ```
 
 5. Dispatch phase `control-plane`, set `artifact_run_id` to the same prepare run
@@ -115,19 +125,17 @@ Run the deploy phases manually at the prepared commit.
 6. From an operator access path, verify public health reports schema `2.0.0`,
    admin health succeeds, and
    Cloudflare configuration still binds `CONVERTER_SERVICE` to
-   `my-sub-converter` and `SUB_KV` to the backed-up production namespace.
+   `my-sub-converter` and `MYSUB_KV` to the backed-up production namespace.
    Exercise at least one real Alias full-config delivery and one node-list
    delivery through production, and compare status/content type and expected
    source IDs with the release checklist. Inspect pull logs for the same
    deliveries. Reopen ingress and admin writes only after all checks pass.
 
-Do not use the preview namespace for the production migration. The workflow
-continues to inject `SUB_KV_NAMESPACE_ID` and
-`SUB_KV_PREVIEW_NAMESPACE_ID` into `apps/control-plane/wrangler.jsonc`; the
-Worker names and Service Binding remain defined in the checked-in Wrangler
-configuration.
-
 ## Rollback
+
+Keep the previous workflow's `SUB_KV_NAMESPACE_ID` and
+`SUB_KV_PREVIEW_NAMESPACE_ID` secrets available if you need to redeploy
+the old revision from source.
 
 Keep ingress and admin writes gated. Restore the backup to the same production
 namespace. Remove keys introduced during the release that are absent from the
@@ -135,8 +143,9 @@ backup, including `meta:version` if the backup was unmarked, and preserve
 expiration for still-live records. Verify the restored key set and schema.
 Roll back each Worker to its recorded Worker Version ID using Cloudflare or
 `wrangler rollback <version-id>` with the corresponding Worker's configuration.
-Verify the matching versions and Alias delivery through an operator access path
-before reopening traffic.
+Verify that the restored control plane's `SUB_KV` binding points to the
+backed-up production namespace. Check the matching versions and Alias
+delivery through an operator access path before reopening traffic.
 
 The migration plan is one-way; the backup is the rollback source. The schema
 guard rejects a missing, malformed, or unsupported marker and never initializes

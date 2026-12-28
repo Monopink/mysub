@@ -209,23 +209,17 @@ jobs:
         working-directory: apps/control-plane
         run: npm ci --no-audit --no-fund
 
-      - name: Inject KV Namespace IDs
+      - name: Inject production KV namespace ID
         working-directory: apps/control-plane
         env:
-          SUB_KV_NAMESPACE_ID: ${{ secrets.SUB_KV_NAMESPACE_ID }}
-          SUB_KV_PREVIEW_NAMESPACE_ID: ${{ secrets.SUB_KV_PREVIEW_NAMESPACE_ID }}
+          MYSUB_KV_NAMESPACE_ID: ${{ secrets.MYSUB_KV_NAMESPACE_ID }}
         shell: bash
         run: |
-          if [ -z "$SUB_KV_NAMESPACE_ID" ]; then
-            echo "Missing required secret: SUB_KV_NAMESPACE_ID"
+          if [ -z "$MYSUB_KV_NAMESPACE_ID" ]; then
+            echo "Missing required secret: MYSUB_KV_NAMESPACE_ID"
             exit 1
           fi
-          if [ -z "$SUB_KV_PREVIEW_NAMESPACE_ID" ]; then
-            echo "Missing required secret: SUB_KV_PREVIEW_NAMESPACE_ID"
-            exit 1
-          fi
-          sed -i "s/REPLACE_WITH_PROD_NAMESPACE_ID/${SUB_KV_NAMESPACE_ID}/g" wrangler.jsonc
-          sed -i "s/REPLACE_WITH_PREVIEW_NAMESPACE_ID/${SUB_KV_PREVIEW_NAMESPACE_ID}/g" wrangler.jsonc
+          sed -i "s/REPLACE_WITH_PROD_NAMESPACE_ID/${MYSUB_KV_NAMESPACE_ID}/g" wrangler.jsonc
 
       - name: Sync Control Plane Runtime Secrets
         working-directory: apps/control-plane
