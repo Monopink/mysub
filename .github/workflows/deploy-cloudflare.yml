@@ -1,29 +1,45 @@
 name: Deploy Cloudflare
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/deploy-cloudflare.yml"
-      - "workers/converter/**"
-      - "apps/control-plane/**"
-      - "src/**"
-      - "tests/**"
-      - "base/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
   workflow_dispatch:
+    inputs:
+      phase:
+        description: "Prepare one tested artifact, then deploy converter and control-plane from that artifact"
+        required: true
+        type: choice
+        options:
+          - prepare
+          - converter
+          - control-plane
+      artifact_run_id:
+        description: "Run ID printed by prepare; required for either deploy phase"
+        required: false
+        type: string
+        default: ""
+      maintenance_confirmed:
+        description: "Ingress and admin mutations are externally gated; backups and rollback revisions are recorded"
+        required: true
+        type: boolean
+        default: false
+      converter_and_kv_verified:
+        description: "For control-plane phase: matching converter is deployed and KV schema 2.0.0 is verified"
+        required: true
+        type: boolean
+        default: false
 
 concurrency:
-  group: deploy-cloudflare-${{ github.ref }}
-  cancel-in-progress: true
+  group: deploy-cloudflare-production
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
-  deploy-converter:
-    name: Deploy Converter Worker
+  prepare-release:
+    name: Test and build both Workers into one release artifact
     runs-on: ubuntu-latest
-    environment: production
+    if: inputs.phase == 'prepare'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -63,23 +79,11 @@ jobs:
       - name: Clear worker-build Cache
         run: rm -rf ~/.cache/worker-build
 
-      - name: Deploy Converter
+      - name: Build Converter Worker
         working-directory: workers/converter
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+        run: cargo install -q --locked worker-build --version 0.8.3 && worker-build --release
 
-  deploy-control-plane:
-    needs: deploy-converter
-    name: Deploy Control Plane Worker
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Node
+      - name: Setup Node for Control Plane
         uses: actions/setup-node@v6
         with:
           node-version: "22"
@@ -94,9 +98,116 @@ jobs:
         working-directory: apps/control-plane
         run: npm test
 
+      - name: Typecheck Control Plane
+        working-directory: apps/control-plane
+        run: npm run typecheck
+
       - name: Build Control Plane
         working-directory: apps/control-plane
         run: npm run build:cf
+
+      - name: Record prepared commit
+        shell: bash
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > release-metadata.txt
+          tar -czf mysub-v2-builds.tar.gz \
+            --exclude='apps/control-plane/.open-next/cache' \
+            workers/converter/build/worker/shim.mjs \
+            workers/converter/build/index.js \
+            workers/converter/build/index_bg.wasm \
+            apps/control-plane/.open-next
+          printf 'Prepared artifact run ID: %s\nCommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload both Worker builds
+        uses: actions/upload-artifact@v6
+        with:
+          name: mysub-v2-${{ github.run_id }}
+          path: |
+            release-metadata.txt
+            mysub-v2-builds.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy-converter:
+    name: Deploy Converter Worker
+    runs-on: ubuntu-latest
+    environment: production
+    if: inputs.phase == 'converter' && inputs.maintenance_confirmed && inputs.artifact_run_id != ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Download prepared release artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: mysub-v2-${{ inputs.artifact_run_id }}
+          path: .
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Unpack prepared Worker builds
+        run: tar -xzf mysub-v2-builds.tar.gz
+
+      - name: Verify artifact commit
+        shell: bash
+        run: |
+          test "$(cat release-metadata.txt)" = "$GITHUB_SHA" || {
+            echo "Prepared artifact SHA does not match this workflow commit"
+            exit 1
+          }
+
+      - name: Install Converter Dependencies
+        working-directory: workers/converter
+        run: npm install --no-audit --no-fund
+
+      - name: Deploy Converter
+        working-directory: workers/converter
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+
+  deploy-control-plane:
+    name: Deploy Control Plane Worker
+    runs-on: ubuntu-latest
+    environment: production
+    if: inputs.phase == 'control-plane' && inputs.maintenance_confirmed && inputs.converter_and_kv_verified && inputs.artifact_run_id != ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Download prepared release artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: mysub-v2-${{ inputs.artifact_run_id }}
+          path: .
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Unpack prepared Worker builds
+        run: tar -xzf mysub-v2-builds.tar.gz
+
+      - name: Verify artifact commit
+        shell: bash
+        run: |
+          test "$(cat release-metadata.txt)" = "$GITHUB_SHA" || {
+            echo "Prepared artifact SHA does not match this workflow commit"
+            exit 1
+          }
+
+      - name: Install Wrangler dependencies
+        working-directory: apps/control-plane
+        run: npm ci --no-audit --no-fund
 
       - name: Inject KV Namespace IDs
         working-directory: apps/control-plane
@@ -143,4 +254,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm run deploy:cf
+        run: npx wrangler deploy

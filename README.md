@@ -42,7 +42,8 @@ compatibility notes.
 
 ### Deploy
 
-Use the [Deploy Cloudflare workflow](.github/workflows/deploy-cloudflare.yml):
+Use the [Deploy Cloudflare workflow](.github/workflows/deploy-cloudflare.yml).
+For V2, follow the [two-Worker maintenance and migration runbook](docs/release-v2.md):
 
 1. Fork the repository and provision the Cloudflare resources referenced by the
    [control-plane settings](apps/control-plane/wrangler.jsonc) and
@@ -50,12 +51,15 @@ Use the [Deploy Cloudflare workflow](.github/workflows/deploy-cloudflare.yml):
    your account.
 2. Protect the admin UI and `/api/admin/*` with Cloudflare Access while keeping
    public subscription URLs available to clients.
-3. Add the workflow secrets to the GitHub `production` environment and run
-   **Deploy Cloudflare** in Actions.
+3. Add the workflow secrets to the GitHub `production` environment. During
+   release, gate ingress and admin writes, back up production KV, deploy the
+   converter phase, perform the offline migration, then deploy the control-plane
+   phase and verify real Alias deliveries before reopening access.
 
-The workflow deploys the converter before the control plane. The native
-converter can also run as a local HTTP service or perform a one-off conversion;
-see [standalone converter](docs/conversion.md#standalone-converter).
+The workflow prepares and checks both builds once, then deploys the recorded
+artifact in separate phases. The native converter can also run as a local HTTP
+service or perform a one-off conversion; see
+[standalone converter](docs/conversion.md#standalone-converter).
 
 ### Quick use
 
@@ -107,13 +111,13 @@ MySub 是基于 `subconverter-rs` 的自托管订阅转换与交付系统。它�
 
 ### 部署
 
-使用 [Deploy Cloudflare 工作流](.github/workflows/deploy-cloudflare.yml)：
+使用 [Deploy Cloudflare 工作流](.github/workflows/deploy-cloudflare.yml)，按 [V2 双 Worker 维护与迁移手册](docs/release-v2.md)发布。
 
 1. Fork 仓库，并创建[管理端设置](apps/control-plane/wrangler.jsonc)和[转换器设置](workers/converter/wrangler.toml)中引用的 Cloudflare 资源，将绑定改为自己的账户。
 2. 使用 Cloudflare Access 保护管理界面和 `/api/admin/*`；客户端使用的公开订阅地址保持可访问。
-3. 在 GitHub `production` 环境中配置工作流所需密钥，然后在 Actions 中运行 **Deploy Cloudflare**。
+3. 在 GitHub `production` 环境中配置工作流所需密钥。先手动运行 `prepare`，构建两端并记录产物运行 ID。进入维护窗口后暂停订阅入口与管理写入，备份 KV，然后用该产物运行 `converter`。完成 KV 离线迁移和核验后，用同一产物运行 `control-plane`。验证 Alias 交付后恢复服务。
 
-工作流会先部署转换器，再部署管理端。也可以在本地运行原生转换器 HTTP 服务或执行单次转换，参见[独立转换器说明](docs/conversion.md#standalone-converter)。
+也可以在本地运行原生转换器 HTTP 服务或执行单次转换，参见[独立转换器说明](docs/conversion.md#standalone-converter)。
 
 ### 快速使用
 
