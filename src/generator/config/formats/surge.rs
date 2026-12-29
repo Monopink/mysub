@@ -82,7 +82,7 @@ pub async fn proxy_to_surge(
     let mut nodelist = Vec::new();
     let mut local_port = 1080;
     let mut remarks_list = Vec::new();
-    let global = Settings::current();
+    let surge_resolve_hostname = Settings::current().surge_resolve_hostname;
 
     // Process each proxy node
     for node in nodes.iter_mut() {
@@ -254,7 +254,7 @@ pub async fn proxy_to_surge(
 
                 if is_ipv4(hostname) || is_ipv6(hostname) {
                     _proxy.push_str(&format!(", addresses={}", hostname));
-                } else if global.surge_resolve_hostname {
+                } else if surge_resolve_hostname {
                     if let Some(ip) = hostname_to_ip_addr(hostname) {
                         _proxy.push_str(&format!(", addresses={}", ip));
                     }
