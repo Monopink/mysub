@@ -149,13 +149,7 @@ export default function ProfilesPage() {
                     <Fragment key={item.id}>
                       <TR className={profileAliases ? "border-b-0" : undefined}>
                         <TD>
-                          <LinkButton
-                            href={`/admin/profiles/${encodeURIComponent(item.id)}/edit`}
-                            variant="ghost"
-                            className="h-auto px-0 py-0 font-medium"
-                          >
-                            {item.name}
-                          </LinkButton>
+                          <div className="font-medium">{item.name}</div>
                           <div className="text-xs text-[var(--muted-foreground)]">{item.id}</div>
                         </TD>
                         <TD>{item.target}</TD>
@@ -167,6 +161,12 @@ export default function ProfilesPage() {
                         <TD>{new Date(item.updatedAt).toLocaleString()}</TD>
                         <TD>
                           <div className="flex justify-end gap-2 whitespace-nowrap">
+                            <LinkButton
+                              href={`/admin/profiles/${encodeURIComponent(item.id)}/edit`}
+                              variant="outline"
+                            >
+                              Edit
+                            </LinkButton>
                             <Button variant="outline" onClick={(event) => { previewTrigger.current = event.currentTarget; setPreviewProfile(item); }}>
                               Preview
                             </Button>
